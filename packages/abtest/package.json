@@ -3,6 +3,7 @@
 	"version": "0.10.1",
 	"type": "module",
 	"description": "A/B testing orchestration and statistical analysis for Listmonk",
+	"license": "MIT",
 	"sideEffects": false,
 	"repository": {
 		"type": "git",

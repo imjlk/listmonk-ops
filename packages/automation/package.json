@@ -3,6 +3,7 @@
 	"version": "0.11.0",
 	"type": "module",
 	"description": "High-level Listmonk operational automation workflows",
+	"license": "MIT",
 	"sideEffects": false,
 	"repository": {
 		"type": "git",

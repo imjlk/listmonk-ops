@@ -2,6 +2,7 @@
 	"name": "@listmonk-ops/cli",
 	"version": "0.20.0",
 	"description": "Listmonk operations CLI built with Gunshi and Bun",
+	"license": "MIT",
 	"type": "module",
 	"repository": {
 		"type": "git",

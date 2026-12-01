@@ -2352,3 +2352,7 @@ is a no-op, and one that finished or was cancelled in that instant fails closed
 without a status write. Scheduled campaigns are never directly paused. Manual
 `campaigns pause --expected-updated-at` keeps its exact revision check, so omit
 the flag to pause a campaign that is still sending.
+
+## License
+
+[MIT](LICENSE) © imjlk
