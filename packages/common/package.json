@@ -3,6 +3,7 @@
 	"version": "0.7.3",
 	"type": "module",
 	"description": "Shared utilities for listmonk-ops packages",
+	"license": "MIT",
 	"sideEffects": false,
 	"repository": {
 		"type": "git",

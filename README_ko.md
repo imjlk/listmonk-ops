@@ -2232,3 +2232,7 @@ MCP에서도 대응되는 `pause_on_breach`, `pause_on_engagement_breach`,
 없이 실패합니다. scheduled 캠페인은 직접 정지하지 않습니다. 수동
 `campaigns pause --expected-updated-at`은 정확한 버전 검사를 그대로 유지하므로,
 발송 중인 캠페인은 이 옵션 없이 정지하세요.
+
+## 라이선스
+
+[MIT](LICENSE) © imjlk

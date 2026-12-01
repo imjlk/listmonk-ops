@@ -1,5 +1,6 @@
 {
 	"name": "listmonk-ops",
+	"license": "MIT",
 	"type": "module",
 	"private": true,
 	"devDependencies": {
