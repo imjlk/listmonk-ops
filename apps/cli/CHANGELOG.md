@@ -1,5 +1,16 @@
 # @listmonk-ops/cli
 
+## 0.21.0 — 2026-12-01
+
+### Minor changes
+
+- [717a007](https://github.com/imjlk/listmonk-ops/commit/717a007e0952f405f4cd53261b33a4a0dbda5d56) `sequences simulate --id` (CLI) and `listmonk_sequences_simulate` with `id` (MCP) now read Postgres-backed sequence state instead of refusing it. The definition (and optional enrollment) `jsonb` document is read by primary key through the internal read-only reader in one `REPEATABLE READ, READ ONLY` transaction with statement and lock timeouts, after a schema check; documents over 4 MiB are refused in SQL. The runtime repository is never opened, so no DDL, migration, advisory or row lock, or row write happens. Documents are parsed exactly like the runtime repository, so results match the file store for the same data. Missing, outdated or unsupported schemas and unreachable, auth, timeout or permission failures are refused with a sanitized code (for example `schema_outdated` or `postgres_timeout`) and never include the connection string. New exports: `resolveSequenceSimulationSource`, `SequenceSimulationSource`, `SequenceSimulationSourceError` and `SequenceOperationContext.simulationSource`. The `sequences.simulate` operation spec text is updated to match. — Thanks @imjlk!
+
+### Patch changes
+
+- [b761c15](https://github.com/imjlk/listmonk-ops/commit/b761c15430de81a49eab993b33cbdd757653b7de) Packages are now published under the MIT license: each package declares `"license": "MIT"` and ships a `LICENSE` file. No code changes. — Thanks @imjlk!
+- Updated dependencies: abtest@0.10.2, automation@0.12.0, common@0.7.4, openapi@0.11.2, operations@0.21.2
+
 ## 0.20.0 — 2026-11-26
 
 ### Minor changes
