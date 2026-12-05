@@ -70,9 +70,13 @@ export interface ProviderProfileSummary {
 	credential_reference_configured: boolean;
 }
 
+export type FromEmailSettingError = "unexpected_type" | "empty";
+
 export interface ProviderListmonkSnapshot {
-	from_email?: string | undefined;
+	from_email?: string | string[] | undefined;
 	from_domain?: string | undefined;
+	from_domains?: string[] | undefined;
+	from_email_error?: FromEmailSettingError | undefined;
 	messenger: string;
 	messenger_binding_ambiguous: boolean;
 	messenger_configured: boolean;
@@ -152,6 +156,7 @@ export interface ProviderDnsSnapshot {
 	provider_id: string;
 	sending_domain: string;
 	from_domain: string;
+	from_domains?: string[] | undefined;
 	mail_from_domain?: string | undefined;
 	checked_at: string;
 	observations: DnsObservation[];
@@ -496,6 +501,63 @@ function hasAmbiguousMessengerBinding(
 	);
 }
 
+function uniqueDomains(domains: readonly (string | undefined)[]): string[] {
+	const seen = new Set<string>();
+	const unique: string[] = [];
+	for (const domain of domains) {
+		if (domain === undefined || seen.has(domain)) continue;
+		seen.add(domain);
+		unique.push(domain);
+	}
+	return unique;
+}
+
+/**
+ * Read Listmonk's `app.from_email`. v6 stores a string; v7 stores a list of
+ * addresses. Anything else is an error, never treated as "missing".
+ */
+function inspectConfiguredFromEmail(
+	settings: Readonly<Record<string, unknown>>,
+): {
+	from_email?: string | string[];
+	from_domain?: string;
+	from_domains?: string[];
+	from_email_error?: FromEmailSettingError;
+} {
+	const raw = settings["app.from_email"];
+	if (raw === undefined) return {};
+	if (typeof raw === "string") {
+		const domain = fromDomain(raw);
+		return {
+			from_email: redactUrlCredentials(raw),
+			...(domain === undefined ? {} : { from_domain: domain }),
+		};
+	}
+	if (Array.isArray(raw)) {
+		if (raw.length === 0) {
+			return { from_email: [], from_email_error: "empty" };
+		}
+		if (!raw.every((entry) => typeof entry === "string")) {
+			return { from_email_error: "unexpected_type" };
+		}
+		const emails = raw.map((entry) => redactUrlCredentials(entry));
+		const parsedDomains = raw.map((entry) => fromDomain(entry));
+		// A single invalid mailbox must fail the alignment check. Dropping
+		// only the unparsable entries would let a mixed list pass on the
+		// remaining valid domains.
+		if (parsedDomains.some((domain) => domain === undefined)) {
+			return { from_email: emails };
+		}
+		const domains = uniqueDomains(parsedDomains);
+		return {
+			from_email: emails,
+			...(domains.length === 1 ? { from_domain: domains[0] } : {}),
+			...(domains.length > 1 ? { from_domains: domains } : {}),
+		};
+	}
+	return { from_email_error: "unexpected_type" };
+}
+
 export function inspectListmonkProviderSettings(
 	profile: ProviderProfile,
 	settings: Readonly<Record<string, unknown>>,
@@ -533,20 +595,11 @@ export function inspectListmonkProviderSettings(
 		profile,
 		profiles,
 	);
-	const configuredFrom =
-		typeof settings["app.from_email"] === "string"
-			? settings["app.from_email"]
-			: undefined;
-	const configuredFromDomain = fromDomain(configuredFrom);
+	const configuredFrom = inspectConfiguredFromEmail(settings);
 	const nativeBounceEnabled = providerBounceEnabled(profile, settings);
 
 	return {
-		...(configuredFrom === undefined
-			? {}
-			: { from_email: redactUrlCredentials(configuredFrom) }),
-		...(configuredFromDomain === undefined
-			? {}
-			: { from_domain: configuredFromDomain }),
+		...configuredFrom,
 		messenger: profile.messenger,
 		messenger_binding_ambiguous: messengerBindingAmbiguous,
 		messenger_configured:
@@ -609,9 +662,19 @@ function settingsChecks(
 	profile: ProviderProfile,
 	snapshot: ProviderListmonkSnapshot,
 ): DoctorCheck[] {
+	const inspectedFromDomains =
+		snapshot.from_domains ??
+		(snapshot.from_domain === undefined ? [] : [snapshot.from_domain]);
 	let fromAlignmentStatus: DoctorCheckStatus;
 	let fromAlignmentMessage: string;
-	if (snapshot.from_domain === undefined) {
+	if (snapshot.from_email_error === "unexpected_type") {
+		fromAlignmentStatus = "fail";
+		fromAlignmentMessage =
+			"Listmonk app.from_email is not a string or a list of strings.";
+	} else if (snapshot.from_email_error === "empty") {
+		fromAlignmentStatus = "fail";
+		fromAlignmentMessage = "Listmonk app.from_email is an empty list.";
+	} else if (inspectedFromDomains.length === 0) {
 		fromAlignmentStatus =
 			snapshot.from_email === undefined ? "unknown" : "fail";
 		fromAlignmentMessage =
@@ -619,15 +682,21 @@ function settingsChecks(
 				? "Listmonk did not return an app.from_email setting."
 				: "Listmonk app.from_email is not a valid email address.";
 	} else if (
-		isSameOrSubdomain(snapshot.from_domain, profile.sending_domain)
+		inspectedFromDomains.every((domain) =>
+			isSameOrSubdomain(domain, profile.sending_domain),
+		)
 	) {
 		fromAlignmentStatus = "pass";
 		fromAlignmentMessage =
-			"Listmonk From domain aligns with the provider sending domain.";
+			inspectedFromDomains.length === 1
+				? "Listmonk From domain aligns with the provider sending domain."
+				: "All Listmonk From domains align with the provider sending domain.";
 	} else {
 		fromAlignmentStatus = "fail";
 		fromAlignmentMessage =
-			"Listmonk From domain does not align with the provider sending domain.";
+			inspectedFromDomains.length === 1
+				? "Listmonk From domain does not align with the provider sending domain."
+				: "A Listmonk From domain does not align with the provider sending domain.";
 	}
 	let messengerStatus: DoctorCheckStatus;
 	let messengerMessage: string;
@@ -678,6 +747,9 @@ function settingsChecks(
 			message: fromAlignmentMessage,
 			details: {
 				from_domain: snapshot.from_domain,
+				...(snapshot.from_domains === undefined
+					? {}
+					: { from_domains: snapshot.from_domains }),
 				sending_domain: profile.sending_domain,
 			},
 		},
@@ -3742,6 +3814,114 @@ export async function inspectProviderDns(
 	}
 }
 
+const DOCTOR_CHECK_STATUS_RANK: Record<DoctorCheckStatus, number> = {
+	pass: 0,
+	warn: 1,
+	unknown: 2,
+	fail: 3,
+};
+
+function mergeDoctorChecks(
+	snapshots: readonly {
+		from_domain: string;
+		checks: readonly DoctorCheck[];
+	}[],
+): DoctorCheck[] {
+	const order: string[] = [];
+	const byId = new Map<
+		string,
+		{ from_domain: string; check: DoctorCheck }[]
+	>();
+	for (const snapshot of snapshots) {
+		for (const check of snapshot.checks) {
+			const group = byId.get(check.id) ?? [];
+			if (group.length === 0) order.push(check.id);
+			group.push({ from_domain: snapshot.from_domain, check });
+			byId.set(check.id, group);
+		}
+	}
+	return order.map((id) => {
+		const group = byId.get(id)!;
+		let status: DoctorCheckStatus = "pass";
+		for (const item of group) {
+			if (
+				DOCTOR_CHECK_STATUS_RANK[item.check.status] >
+				DOCTOR_CHECK_STATUS_RANK[status]
+			) {
+				status = item.check.status;
+			}
+		}
+		const messages = [...new Set(group.map((item) => item.check.message))];
+		const message =
+			messages.length === 1
+				? messages[0]!
+				: group
+						.map((item) => `${item.from_domain}: ${item.check.message}`)
+						.join(" ");
+		return {
+			id,
+			status,
+			message,
+			details: {
+				from_domains: group.map((item) => item.from_domain),
+			},
+		};
+	});
+}
+
+function mergeProviderDnsSnapshots(
+	snapshots: readonly ProviderDnsSnapshot[],
+): ProviderDnsSnapshot {
+	const first = snapshots[0];
+	if (first === undefined) {
+		throw new TypeError("DNS inspection produced no snapshots to merge");
+	}
+	if (snapshots.length === 1) return first;
+	const fromDomains = snapshots.map((snapshot) => snapshot.from_domain);
+	const checks = mergeDoctorChecks(snapshots);
+	const mailFromDomain = snapshots.every(
+		(snapshot) => snapshot.mail_from_domain === first.mail_from_domain,
+	)
+		? first.mail_from_domain
+		: undefined;
+	return {
+		provider_id: first.provider_id,
+		sending_domain: first.sending_domain,
+		from_domain: first.from_domain,
+		from_domains: fromDomains,
+		...(mailFromDomain === undefined ? {} : { mail_from_domain: mailFromDomain }),
+		checked_at: first.checked_at,
+		observations: snapshots.flatMap((snapshot) => snapshot.observations),
+		checks,
+		healthy: !hasReadinessBlocker(checks),
+	};
+}
+
+async function inspectProviderDnsForFromDomains(
+	profile: ProviderProfile,
+	context: ProviderInspectionContext,
+	identity: SesIdentitySnapshot | undefined,
+	listmonk: ProviderListmonkSnapshot | undefined,
+): Promise<ProviderDnsSnapshot> {
+	const domains =
+		listmonk?.from_domains ??
+		(listmonk?.from_domain === undefined ? [] : [listmonk.from_domain]);
+	if (domains.length <= 1) {
+		return inspectProviderDns(
+			profile,
+			context,
+			identity,
+			domains[0] ?? listmonk?.from_domain,
+		);
+	}
+	const snapshots = await Promise.all(
+		domains.map((domain) =>
+			inspectProviderDns(profile, context, identity, domain),
+		),
+	);
+	return mergeProviderDnsSnapshots(snapshots);
+}
+
 export async function runProviderDoctor(
 	profile: ProviderProfile,
 	context: ProviderInspectionContext,
@@ -3797,11 +3977,11 @@ export async function runProviderDoctor(
 			// The provider status check already reports the sanitized API failure.
 		}
 	}
-	const dns = await inspectProviderDns(
+	const dns = await inspectProviderDnsForFromDomains(
 		profile,
 		snapshotContext,
 		identity,
-		status.listmonk?.from_domain,
+		status.listmonk,
 	);
 	const checks = [
 		...status.checks,

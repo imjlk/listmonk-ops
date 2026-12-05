@@ -205,8 +205,10 @@ const providerIdentitySchema = z.object({
 	mail_from_behavior: z.string().min(1).optional(),
 });
 const listmonkProviderSchema = z.object({
-	from_email: z.string().optional(),
+	from_email: z.union([z.string(), z.array(z.string())]).optional(),
 	from_domain: z.string().min(1).optional(),
+	from_domains: z.array(z.string().min(1)).optional(),
+	from_email_error: z.enum(["unexpected_type", "empty"]).optional(),
 	messenger: z.string().min(1),
 	messenger_binding_ambiguous: z.boolean(),
 	messenger_configured: z.boolean(),
@@ -277,6 +279,7 @@ const providerDnsOutputSchema = z.object({
 	provider_id: providerIdInput,
 	sending_domain: z.string().min(1),
 	from_domain: z.string().min(1),
+	from_domains: z.array(z.string().min(1)).optional(),
 	mail_from_domain: z.string().min(1).optional(),
 	checked_at: z.iso.datetime({ offset: true }),
 	observations: z.array(dnsObservationSchema),

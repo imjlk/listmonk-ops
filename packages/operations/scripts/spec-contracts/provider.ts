@@ -59,9 +59,13 @@ export interface ProviderApiProbe {
 	error_message?: NonEmptyString | undefined;
 }
 
+export type FromEmailSettingError = "unexpected_type" | "empty";
+
 export interface ProviderListmonkSnapshot {
-	from_email?: string | undefined;
+	from_email?: string | string[] | undefined;
 	from_domain?: NonEmptyString | undefined;
+	from_domains?: NonEmptyString[] | undefined;
+	from_email_error?: FromEmailSettingError | undefined;
 	messenger: NonEmptyString;
 	messenger_binding_ambiguous: boolean;
 	messenger_configured: boolean;
@@ -131,6 +135,7 @@ export interface DeliverabilityDnsCheckOutput {
 	provider_id: ProviderProfileId;
 	sending_domain: NonEmptyString;
 	from_domain: NonEmptyString;
+	from_domains?: NonEmptyString[] | undefined;
 	mail_from_domain?: NonEmptyString | undefined;
 	checked_at: IsoDateTime;
 	observations: DnsObservation[];

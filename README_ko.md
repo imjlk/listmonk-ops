@@ -2078,7 +2078,9 @@ Doctor는 Listmonk messenger·bounce 설정, SES 계정 quota·identity 상태,
 DMARC/DKIM/custom MAIL FROM DNS, From-domain 정렬, Listmonk의 최신 일치
 bounce event를 하나의 보고서로 합칩니다. Provider event가 아직 한 번도 없다면
 webhook freshness를 실패로 추측하지 않고 `unknown`으로 보고합니다. 설정된
-Listmonk messenger와 실제 `app.from_email`을 검증하고, 제한된 DMARC DNS
+Listmonk messenger와 실제 `app.from_email`을 검증하고(v6는 문자열, v7은
+주소 목록이며 둘 다 허용하고 모든 주소를 provider sending domain과
+대조합니다), 제한된 DMARC DNS
 tree walk로 상속 policy와 strict/relaxed 정렬을 판정하며, CNAME 위임과 직접
 TXT DKIM 레코드 중 모호하지 않은 단일 구성을 검증합니다. Campaign은 provider
 profile이 아니라 messenger를 선택하므로, SMTP endpoint가 달라도 같은 messenger
