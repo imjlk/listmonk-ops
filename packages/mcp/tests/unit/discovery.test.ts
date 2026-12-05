@@ -134,6 +134,27 @@ describe("agent discovery MCP adapter", () => {
 			},
 		});
 
+		const unauthenticated = await handleDiscoveryTools(
+			request("listmonk_status"),
+			healthyClient,
+			{
+				url: "http://127.0.0.1:9000/api",
+				auth: "none",
+			},
+		);
+		expect(unauthenticated.structuredContent).toMatchObject({
+			listmonk: {
+				configured: true,
+				credentials_configured: false,
+			},
+			next_actions: [
+				{
+					command: "listmonk_status",
+					mode: "read",
+				},
+			],
+		});
+
 		const invalid = await handleDiscoveryTools(
 			request("listmonk_schema_describe", { operation: " " }),
 			healthyClient,

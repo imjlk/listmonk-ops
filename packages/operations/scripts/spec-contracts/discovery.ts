@@ -197,6 +197,8 @@ export interface ControlStatusOutput {
 	} | undefined;
 	listmonk: {
 		configured: boolean;
+		/** True when target.auth is "token". Optional and additive; configured still means a target URL was resolved. */
+		credentials_configured?: boolean | undefined;
 		reachable: boolean;
 		health_error?: string | undefined;
 		connectivity: "reachable" | "unreachable" | "unknown";
@@ -216,6 +218,11 @@ export interface ControlStatusOutput {
 		specs: boolean;
 		listmonk: boolean;
 	};
+	next_actions?: {
+		command: NonEmptyString;
+		mode: "read";
+		reason?: NonEmptyString | undefined;
+	}[] & tags.MaxItems<2> | undefined;
 }
 
 export interface ConfigurationSource {

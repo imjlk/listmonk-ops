@@ -65,7 +65,7 @@ export default defineGroup({
  name: "health", operationId: "ops.health",
  description: "Inspect bounded read-only sequence and webhook health; never recover or send",
  options: {
- scope: option(z.enum(["all", "sequences", "webhooks"]).default("all"), { description: "File-state components to inspect" }),
+ scope: option(z.enum(["all", "sequences", "webhooks"]).default("all"), { description: "Components to inspect (file- or Postgres-backed sequences and webhooks)" }),
  at: option(z.iso.datetime({ offset: true }).optional(), { description: "Fixed observation clock (ISO timestamp)" }),
  "worker-stale-ms": option(z.coerce.number().int().min(1000).max(86400000).default(90000), { description: "Heartbeat staleness threshold" }),
  "scan-limit": option(z.coerce.number().int().min(1).max(10000).default(1000), { description: "Maximum rows inspected per collection (4 MiB file cap)" }),

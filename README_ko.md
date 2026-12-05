@@ -42,6 +42,25 @@
 - Bun 1.3+ (CI/빌드: 1.4.2)
 - Docker, Docker Compose
 
+## 이미 운영 중인 Listmonk에 연결
+
+최신 CLI를 설치한 뒤 Listmonk를 가리키고 연결을 확인합니다:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/imjlk/listmonk-ops/main/scripts/install-listmonk-cli.sh | bash
+
+export LISTMONK_API_URL="https://listmonk.example.com/api"
+export LISTMONK_USERNAME="api-admin"
+export LISTMONK_API_TOKEN="your-token"
+listmonk-cli status --check
+```
+
+`status`는 항상 JSON 보고서를 출력합니다. `--check`는 catalog, specs, Listmonk 준비 상태가 모두 통과할 때만 성공 종료하며, 이를 위해서는 API 토큰이 설정되어 있고 대상이 도달 가능하며 인증되어야 합니다. 토큰이 없어도 기본 종료 코드는 0입니다.
+
+대상 URL이 해석되면(기본값은 `http://localhost:9000/api`) `listmonk.configured`는 true로 남습니다. 이 필드는 "바로 사용 가능"을 뜻하지 않습니다. 자격 증명이 없으면 `listmonk.credentials_configured`는 false이고, `next_actions`에 `LISTMONK_API_URL`, `LISTMONK_USERNAME`, 그리고 `LISTMONK_API_TOKEN` 또는 `LISTMONK_API_TOKEN_FILE`이 안내됩니다.
+
+아래 빠른 시작은 이 저장소의 로컬 Docker 스택을 위한 기여자용 경로입니다.
+
 ## 빠른 시작
 
 ```bash
@@ -517,8 +536,11 @@ curl -fsSL https://raw.githubusercontent.com/imjlk/listmonk-ops/main/scripts/ins
 버전 고정 설치:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/imjlk/listmonk-ops/main/scripts/install-listmonk-cli.sh | bash -s -- --version 0.3.0
+curl -fsSL https://raw.githubusercontent.com/imjlk/listmonk-ops/main/scripts/install-listmonk-cli.sh | bash -s -- --version <version>
 ```
+
+`<version>`을 실제 게시된 CLI 버전(예: `0.21.0`)으로 바꾸세요. `--version`을 생략하면 최신 릴리즈가 설치됩니다.
+
 
 설치 전에 스크립트가 릴리즈의 `checksums.txt`를 내려받아 `sha256sum` 또는
 `shasum -a 256`으로 아카이브의 SHA-256 다이제스트를 비교합니다.

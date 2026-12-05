@@ -258,6 +258,7 @@ const controlStatusOutputSchema = z.object({
 		.optional(),
 	listmonk: z.object({
 		configured: z.boolean(),
+		credentials_configured: z.boolean().optional(),
 		reachable: z.boolean(),
 		health_error: z.string().optional(),
 		connectivity: z.enum(["reachable", "unreachable", "unknown"]),
@@ -277,6 +278,16 @@ const controlStatusOutputSchema = z.object({
 		specs: z.boolean(),
 		listmonk: z.boolean(),
 	}),
+	next_actions: z
+		.array(
+			z.object({
+				command: z.string().min(1),
+				mode: z.literal("read"),
+				reason: z.string().min(1).optional(),
+			}),
+		)
+		.max(2)
+		.optional(),
 });
 
 export interface DiscoveryOperationContext {
@@ -727,12 +738,40 @@ function sanitizeTargetUrl(url: string): string {
 	}
 }
 
+function missingCredentialNextActions(
+	surface: "cli" | "mcp",
+): {
+	command: string;
+	mode: "read";
+	reason: string;
+}[] {
+	if (surface === "mcp") {
+		return [
+			{
+				command: "listmonk_status",
+				mode: "read",
+				reason:
+					"No API token is configured. Set LISTMONK_API_URL, LISTMONK_USERNAME, and LISTMONK_API_TOKEN or LISTMONK_API_TOKEN_FILE (or a connection profile), then rerun listmonk_status.",
+			},
+		];
+	}
+	return [
+		{
+			command: "listmonk-cli status --check",
+			mode: "read",
+			reason:
+				"No API token is configured. Set LISTMONK_API_URL, LISTMONK_USERNAME, and LISTMONK_API_TOKEN or LISTMONK_API_TOKEN_FILE (or a connection profile), then rerun listmonk-cli status --check. Without --check, status still prints a report and exits 0.",
+		},
+	];
+}
+
 export async function getControlStatus(
 	context: ControlStatusOperationContext,
 	input: z.output<typeof controlStatusInputSchema> = {},
 ): Promise<z.output<typeof controlStatusOutputSchema>> {
 	const capabilities = await getControlCapabilities(context);
 	const configured = context.target !== undefined;
+	const credentialsConfigured = context.target?.auth === "token";
 	let diagnostics: ListmonkReadiness = {
 		connectivity: "unknown",
 		health: { state: "not_checked" },
@@ -773,6 +812,7 @@ export async function getControlStatus(
 				}),
 		listmonk: {
 			configured,
+			credentials_configured: credentialsConfigured,
 			reachable,
 			...diagnostics,
 			...(healthError === undefined ? {} : { health_error: healthError }),
@@ -789,6 +829,11 @@ export async function getControlStatus(
 			specs: capabilities.described_operations > 0,
 			listmonk: ready,
 		},
+		...(credentialsConfigured
+			? {}
+			: {
+					next_actions: missingCredentialNextActions(context.surface),
+				}),
 	};
 }
 

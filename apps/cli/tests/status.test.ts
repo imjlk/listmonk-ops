@@ -70,7 +70,35 @@ describe("CLI status check", () => {
 		const result = await status("", ["--check"]);
 		expect(result.exitCode).toBe(1);
 		expect(result.output.target.auth).toBe("none");
+		expect(result.output.listmonk.configured).toBe(true);
+		expect(result.output.listmonk.credentials_configured).toBe(false);
 		expect(result.output.listmonk.connectivity).toBe("reachable");
 		expect(result.output.listmonk.authentication.state).toBe("not_checked");
+		expect(result.output.next_actions).toEqual([
+			expect.objectContaining({
+				command: "listmonk-cli status --check",
+				mode: "read",
+			}),
+		]);
+		expect(result.output.next_actions[0].reason).toContain("LISTMONK_API_URL");
+		expect(result.output.next_actions[0].reason).toContain("LISTMONK_USERNAME");
+		expect(result.output.next_actions[0].reason).toContain("LISTMONK_API_TOKEN");
+		expect(result.output.next_actions[0].reason).toContain(
+			"LISTMONK_API_TOKEN_FILE",
+		);
+	});
+	test("exits 0 without --check when a token is missing, and omits next_actions when it is present", async () => {
+		const missing = await status("", []);
+		expect(missing.exitCode).toBe(0);
+		expect(missing.output.listmonk.credentials_configured).toBe(false);
+		expect(missing.output.readiness.listmonk).toBe(false);
+		expect(missing.output.next_actions[0].command).toBe(
+			"listmonk-cli status --check",
+		);
+
+		const present = await status("valid", []);
+		expect(present.exitCode).toBe(0);
+		expect(present.output.listmonk.credentials_configured).toBe(true);
+		expect(present.output).not.toHaveProperty("next_actions");
 	});
 });

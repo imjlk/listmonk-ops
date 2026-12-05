@@ -12,7 +12,7 @@ export default defineCommand({
 	description: "Check connectivity, authentication, and selected read access",
 	operationId: "control.status",
 	options: {
-		check: option(z.boolean().default(false), { description: "Exit nonzero unless all requested readiness checks pass" }),
+		check: option(z.boolean().default(false), { description: "Exit nonzero unless catalog, specs, and Listmonk readiness all pass (requires a configured API token). Still prints the report. Default exit 0 after printing, even when a token is missing" }),
 		permissions: option(z.string().optional(), { description: "Comma-separated collection reads to check: lists,subscribers,campaigns" }),
 	},
 	handler: async (args) => {
