@@ -47,8 +47,9 @@ system runtime such as Bun.
 4. If a PR changes a releasable workspace under `apps/cli` or the listed
    `packages/*`, add a Sampo changeset with `bun run release:add`. The current
    guard treats package READMEs and other package documentation as releasable
-   changes too. Root documentation and repository infrastructure outside those
-   workspaces do not need a changeset.
+   changes too. Package test files (`tests/`, `__tests__/`, and `*.test.*` /
+   `*.spec.*`) do not need a changeset. Root documentation and repository
+   infrastructure outside those workspaces also do not need a changeset.
 5. Open a PR against `main`, wait for CI and review, address actionable
    findings, and request review again. Merge only after required checks pass.
 6. After merge, fast-forward local `main` from `origin/main`. The release
@@ -265,7 +266,8 @@ At minimum:
 2. Run formatting, checks, tests, and builds in proportion to the change.
 3. Run OpenCodeReview on each logical commit and address valid high/medium
    findings.
-4. Add a Sampo changeset when a releasable package changed.
+4. Add a Sampo changeset when a releasable package changed. Test-only
+   package changes do not need one.
 5. Push the branch and open the PR as ready for review, not draft, unless work
    is intentionally incomplete.
 6. Verify all required CI checks and unresolved review threads before merging.
