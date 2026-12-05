@@ -293,6 +293,58 @@ describe("agent discovery operations", () => {
 
 describe("status readiness policy", () => {
 	const statusContext = { ...context, surface: "cli" as const, version: "test", runtime: {}, target: { url: "https://example.test/api", auth: "token" as const } };
+	test("keeps configured for a resolved URL and adds credential next_actions when auth is missing", async () => {
+		const missing = await invokeControlStatusOperation({
+			...statusContext,
+			target: { url: "https://example.test/api", auth: "none" },
+		}, {});
+		expect(missing.listmonk.configured).toBe(true);
+		expect(missing.listmonk.credentials_configured).toBe(false);
+		expect(missing.target?.auth).toBe("none");
+		expect(missing.next_actions).toEqual([
+			{
+				command: "listmonk-cli status --check",
+				mode: "read",
+				reason: expect.stringContaining("LISTMONK_API_TOKEN"),
+			},
+		]);
+		expect(missing.next_actions?.[0]?.reason).toContain("LISTMONK_API_URL");
+		expect(missing.next_actions?.[0]?.reason).toContain("LISTMONK_USERNAME");
+		expect(missing.next_actions?.[0]?.reason).toContain("LISTMONK_API_TOKEN_FILE");
+		expect(missing.next_actions?.[0]?.reason).toContain("status --check");
+
+		const mcpMissing = await invokeControlStatusOperation({
+			...statusContext,
+			surface: "mcp",
+			target: { url: "https://example.test/api", auth: "none" },
+		}, {});
+		expect(mcpMissing.listmonk.credentials_configured).toBe(false);
+		expect(mcpMissing.next_actions?.[0]?.command).toBe("listmonk_status");
+		expect(mcpMissing.next_actions?.[0]?.reason).toContain("LISTMONK_API_TOKEN");
+
+		const noTarget = await invokeControlStatusOperation({
+			...context,
+			surface: "cli",
+			version: "test",
+			runtime: {},
+		}, {});
+		expect(noTarget.listmonk.configured).toBe(false);
+		expect(noTarget.listmonk.credentials_configured).toBe(false);
+		expect(noTarget.next_actions?.[0]?.command).toBe("listmonk-cli status --check");
+
+		const ready = await invokeControlStatusOperation({
+			...statusContext,
+			probeReadiness: async () => ({
+				connectivity: "reachable",
+				health: { state: "ok" },
+				authentication: { state: "ok" },
+				permissions: [],
+			}),
+		}, {});
+		expect(ready.listmonk.configured).toBe(true);
+		expect(ready.listmonk.credentials_configured).toBe(true);
+		expect(ready).not.toHaveProperty("next_actions");
+	});
 	test("does not infer authentication from a legacy public health probe", async () => {
 		const status = await invokeControlStatusOperation({ ...statusContext, probeListmonk: async () => true }, {});
 		expect(status.listmonk.reachable).toBe(true);

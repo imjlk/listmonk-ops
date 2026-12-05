@@ -42,6 +42,25 @@ Runtime policy:
 - Bun 1.3+ (CI/build: 1.4.2)
 - Docker and Docker Compose
 
+## Connect to an existing Listmonk
+
+Install the latest CLI, point it at your Listmonk, and verify the connection:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/imjlk/listmonk-ops/main/scripts/install-listmonk-cli.sh | bash
+
+export LISTMONK_API_URL="https://listmonk.example.com/api"
+export LISTMONK_USERNAME="api-admin"
+export LISTMONK_API_TOKEN="your-token"
+listmonk-cli status --check
+```
+
+`status` always prints a JSON report. `--check` exits nonzero unless catalog, specs, and Listmonk readiness all pass, which requires a configured API token and a reachable, authenticated target. Without a token the default exit is still 0.
+
+`listmonk.configured` stays true when a target URL is resolved, including the default `http://localhost:9000/api`. That field is not a "ready to use" flag. Missing credentials set `listmonk.credentials_configured` to false and add `next_actions` naming `LISTMONK_API_URL`, `LISTMONK_USERNAME`, and `LISTMONK_API_TOKEN` or `LISTMONK_API_TOKEN_FILE`.
+
+The contributor Quick Start below is for the local Docker stack in this repository.
+
 ## Quick Start
 
 ```bash
@@ -534,8 +553,11 @@ curl -fsSL https://raw.githubusercontent.com/imjlk/listmonk-ops/main/scripts/ins
 Optional version pin:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/imjlk/listmonk-ops/main/scripts/install-listmonk-cli.sh | bash -s -- --version 0.3.0
+curl -fsSL https://raw.githubusercontent.com/imjlk/listmonk-ops/main/scripts/install-listmonk-cli.sh | bash -s -- --version <version>
 ```
+
+Replace `<version>` with a published CLI version (for example `0.21.0`). Omit `--version` to install the latest release.
+
 
 Before installing, the script downloads the release's `checksums.txt` and
 compares the archive's SHA-256 digest using `sha256sum` or `shasum -a 256`.

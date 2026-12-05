@@ -4588,6 +4588,10 @@
                           }
                         ]
                       },
+                      "credentials_configured": {
+                        "description": "True when target.auth is \"token\". Optional and additive; configured still means a target URL was resolved.",
+                        "type": "boolean"
+                      },
                       "health": {
                         "$ref": "#/components/schemas/ReadinessProbeResult"
                       },
@@ -4613,6 +4617,29 @@
                       "permissions"
                     ],
                     "type": "object"
+                  },
+                  "next_actions": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "$ref": "#/components/schemas/NonEmptyString"
+                        },
+                        "mode": {
+                          "const": "read"
+                        },
+                        "reason": {
+                          "$ref": "#/components/schemas/NonEmptyString"
+                        }
+                      },
+                      "required": [
+                        "command",
+                        "mode"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 2,
+                    "type": "array"
                   },
                   "readiness": {
                     "additionalProperties": false,
@@ -4835,6 +4862,10 @@
                       }
                     ]
                   },
+                  "credentials_configured": {
+                    "description": "True when target.auth is \"token\". Optional and additive; configured still means a target URL was resolved.",
+                    "type": "boolean"
+                  },
                   "health": {
                     "$ref": "#/components/schemas/ReadinessProbeResult"
                   },
@@ -4860,6 +4891,29 @@
                   "permissions"
                 ],
                 "type": "object"
+              },
+              "next_actions": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "command": {
+                      "$ref": "#/components/schemas/NonEmptyString"
+                    },
+                    "mode": {
+                      "const": "read"
+                    },
+                    "reason": {
+                      "$ref": "#/components/schemas/NonEmptyString"
+                    }
+                  },
+                  "required": [
+                    "command",
+                    "mode"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 2,
+                "type": "array"
               },
               "readiness": {
                 "additionalProperties": false,
@@ -35013,6 +35067,7 @@
                     "type": "integer"
                   },
                   "scope": {
+                    "description": "Components to inspect: file- or Postgres-backed sequences and webhooks.",
                     "oneOf": [
                       {
                         "const": "all"
@@ -35050,6 +35105,7 @@
                 "type": "integer"
               },
               "scope": {
+                "description": "Components to inspect: file- or Postgres-backed sequences and webhooks.",
                 "oneOf": [
                   {
                     "const": "all"

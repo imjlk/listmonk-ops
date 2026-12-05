@@ -217,6 +217,7 @@ export interface CampaignReviewOutput {
 }
 
 export interface OpsHealthInput {
+	/** Components to inspect: file- or Postgres-backed sequences and webhooks. */
 	scope?: "all" | "sequences" | "webhooks";
 	at?: string & tags.Format<"date-time">;
 	worker_stale_ms?: number & tags.Type<"int64"> & tags.Minimum<1000> & tags.Maximum<86400000>;

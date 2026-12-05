@@ -640,10 +640,20 @@ export class ListmonkMCPServer {
 		try {
 			let client = this.client;
 			const localTransactionalTool = name === "listmonk_transactional_records" || name === "listmonk_reconcile_transactional";
+			let discoveryAuth: "token" | "none" =
+				this.configuration.authentication.kind === "none" ? "none" : "token";
 			if (this.credentialProvider && name !== "listmonk_ops_health" && !localTransactionalTool && !toolNameSets.catalog.has(name) && (!toolNameSets.discovery.has(name) || name === "listmonk_status")) {
 				const credential = await this.credentialProvider();
-				if (!credential) throw new Error("Missing Listmonk API credential");
-				client = createListmonkClient({ baseUrl: this.baseUrl, headers: { Authorization: `token ${this.username}:${credential}` } });
+				if (!credential) {
+					if (name !== "listmonk_status") {
+						throw new Error("Missing Listmonk API credential");
+					}
+					discoveryAuth = "none";
+					client = createListmonkClient({ baseUrl: this.baseUrl });
+				} else {
+					discoveryAuth = "token";
+					client = createListmonkClient({ baseUrl: this.baseUrl, headers: { Authorization: `token ${this.username}:${credential}` } });
+				}
 			}
 			// Route to appropriate handler based on tool name prefix
 			let result: CallToolResult;
@@ -672,7 +682,7 @@ export class ListmonkMCPServer {
 			} else if (toolNameSets.discovery.has(name)) {
 				result = await handleDiscoveryTools(operationRequest, client, {
 					url: this.baseUrl,
-					auth: "token",
+					auth: discoveryAuth,
 					configuration: this.configuration,
 				});
 			} else if (toolNameSets.dashboard.has(name)) {

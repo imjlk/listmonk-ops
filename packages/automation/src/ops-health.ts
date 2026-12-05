@@ -27,7 +27,9 @@ import {
 
 export const MAX_OPS_HEALTH_FILE_BYTES = 4 * 1024 * 1024;
 export const opsHealthInputSchema = z.object({
-	scope: z.enum(["all", "sequences", "webhooks"]).default("all"),
+	scope: z.enum(["all", "sequences", "webhooks"]).default("all").describe(
+		"Components to inspect (file- or Postgres-backed sequences and webhooks)",
+	),
 	at: z.iso.datetime({ offset: true }).optional(),
 	worker_stale_ms: z.number().int().min(1000).max(86400000).default(90000),
 	scan_limit: z.number().int().min(1).max(10000).default(1000),
