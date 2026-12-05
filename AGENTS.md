@@ -245,8 +245,10 @@ refreshes the `sampo/release` PR, it also calls the `CI` workflow on that
 commit and posts the `build-and-test` and `local-stack-smoke` checks there,
 because a PR created with the default `GITHUB_TOKEN` does not reliably
 trigger `pull_request` workflows. The release PR's own `CI` check can show
-`action_required` or `UNSTABLE`; that is expected. The merge gate is
-`verify-release-pr` / `report-release-pr-ci`. Configuring a personal access
+`action_required` or `UNSTABLE`; that is expected and is not the gate.
+The checks that must pass are `build-and-test` and `local-stack-smoke`
+on the release commit, which `verify-release-pr` / `report-release-pr-ci`
+post there. Configuring a personal access
 token or GitHub App token so ordinary `pull_request` CI also runs is an
 owner decision and is not done from this documentation. It also runs
 `bun run check` and `bun run test` internally before publishing. A manual

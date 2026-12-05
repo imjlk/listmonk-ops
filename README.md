@@ -637,9 +637,10 @@ After a PR is merged into `main` and its CI succeeds, workflow
    then runs the full CI jobs on that release commit and posts the checks on
    the PR, because a `GITHUB_TOKEN`-created PR does not reliably trigger
    `pull_request` CI. The release PR's own `CI` check can show
-   `action_required` or `UNSTABLE`; that is expected. The gate is
-   `verify-release-pr` / `report-release-pr-ci`, which post `build-and-test`
-   and `local-stack-smoke` on the release commit. Using a personal access
+   `action_required` or `UNSTABLE`; that is expected and is not the gate.
+   The checks that must pass are `build-and-test` and `local-stack-smoke`
+   on the release commit, posted by `verify-release-pr` /
+   `report-release-pr-ci`. Using a personal access
    token or GitHub App token so ordinary `pull_request` CI runs is an owner
    decision and is not configured here.
 2. After that release PR is merged, the workflow builds, checks, and tests the

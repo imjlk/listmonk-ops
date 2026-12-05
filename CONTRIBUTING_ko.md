@@ -81,9 +81,9 @@ PR 검증:
    신뢰성 있게 시작하지 않기 때문에, 이 단계는 `pull_request` 이벤트에
    의존하지 않습니다. 따라서 릴리즈 PR의 직접 `CI` 체크는
    `action_required` 또는 `UNSTABLE`로 보일 수 있습니다. 이는 예상된
-   동작이며 통과 기준이 아닙니다. 통과 기준은 `verify-release-pr` /
-   `report-release-pr-ci`가 릴리즈 커밋에 게시하는 `build-and-test`와
-   `local-stack-smoke`입니다. 일반 `pull_request` CI가 돌도록 PAT나
+   동작이며 통과 기준이 아닙니다. 통과해야 하는 체크는 릴리즈 커밋의
+   `build-and-test`와 `local-stack-smoke`이며, `verify-release-pr` /
+   `report-release-pr-ci`가 그 커밋에 게시합니다. 일반 `pull_request` CI가 돌도록 PAT나
    GitHub App 토큰을 쓰는 것은 저장소 소유자의 선택이며, 이 저장소에는
    설정되어 있지 않습니다.
 4. 그 체크가 통과하고 모인 변경을 배포할 준비가 되면 릴리즈 PR을 머지합니다.

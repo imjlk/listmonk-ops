@@ -81,9 +81,9 @@ After a merge to `main`:
    updated with the default `GITHUB_TOKEN` does not reliably start other
    workflows. The release PR's own `CI` check can therefore show
    `action_required` or `UNSTABLE`. That is expected and is not the gate.
-   Merge when `verify-release-pr` / `report-release-pr-ci` have posted
-   passing `build-and-test` and `local-stack-smoke` checks on the release
-   commit. Using a personal access token or GitHub App token so ordinary
+   Merge when the `build-and-test` and `local-stack-smoke` checks posted
+   on the release commit (by `verify-release-pr` / `report-release-pr-ci`)
+   have passed. Using a personal access token or GitHub App token so ordinary
    `pull_request` CI also runs is an owner decision and is not configured
    in this repository.
 4. Merge the release PR when those checks have passed and the accumulated

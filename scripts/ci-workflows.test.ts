@@ -166,11 +166,12 @@ test("third-party GitHub Actions are pinned to full commit SHAs", () => {
 		expect(() => Bun.YAML.parse(source), name).not.toThrow();
 		for (const line of source.split("\n")) {
 			const trimmed = line.trim();
-			if (!trimmed.startsWith("uses:")) continue;
-			const value = trimmed.slice("uses:".length).trim();
+			const step = trimmed.replace(/^-\s+/, "");
+			if (!step.startsWith("uses:")) continue;
+			const value = step.slice("uses:".length).trim();
 			if (value.startsWith("./")) continue;
-			expect(trimmed, `${name}: ${trimmed}`).toMatch(commentedUse);
-			const pin = trimmed.match(commentedUse)?.[1];
+			expect(step, `${name}: ${trimmed}`).toMatch(commentedUse);
+			const pin = step.match(commentedUse)?.[1];
 			expect(pin, `${name}: ${trimmed}`).toMatch(shaUse);
 		}
 	}

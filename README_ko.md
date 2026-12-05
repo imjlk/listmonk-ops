@@ -621,9 +621,10 @@ PR이 `main`에 머지되고 해당 CI가 성공하면
    커밋에서 전체 CI 작업을 실행하고 체크를 PR에 게시합니다. 기본
    `GITHUB_TOKEN`으로 만든 PR은 `pull_request` CI를 신뢰성 있게 시작하지
    않기 때문입니다. 릴리스 PR의 직접 `CI` 체크는 `action_required` 또는
-   `UNSTABLE`로 보일 수 있으며, 이는 예상된 동작입니다. 통과 기준은
-   `verify-release-pr` / `report-release-pr-ci`가 릴리스 커밋에 게시하는
-   `build-and-test`와 `local-stack-smoke`입니다. 일반 `pull_request` CI가
+   `UNSTABLE`로 보일 수 있으며, 이는 예상된 동작이고 통과 기준이
+   아닙니다. 통과해야 하는 체크는 릴리스 커밋의 `build-and-test`와
+   `local-stack-smoke`이며, `verify-release-pr` /
+   `report-release-pr-ci`가 그 커밋에 게시합니다. 일반 `pull_request` CI가
    돌도록 PAT나 GitHub App 토큰을 쓰는 것은 저장소 소유자의 선택이며,
    이 저장소에는 설정되어 있지 않습니다.
 2. 릴리스 PR이 머지되면 워크스페이스 빌드·검사·테스트를 거쳐
