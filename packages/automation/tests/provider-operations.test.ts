@@ -1593,6 +1593,75 @@ describe("provider and deliverability operations", () => {
 					"Listmonk app.from_email is not a valid email address.",
 			}),
 		);
+
+		const mixedValidity = inspectListmonkProviderSettings(profile, {
+			"app.from_email": [
+				"newsletter@news.example.com",
+				"not-an-email",
+			],
+		});
+		expect(mixedValidity.from_email).toEqual([
+			"newsletter@news.example.com",
+			"not-an-email",
+		]);
+		expect(mixedValidity).not.toHaveProperty("from_domain");
+		expect(mixedValidity).not.toHaveProperty("from_domains");
+		const mixedValidityStatus = await statusForFrom([
+			"newsletter@news.example.com",
+			"not-an-email",
+		]);
+		expect(mixedValidityStatus.checks).toContainEqual(
+			expect.objectContaining({
+				id: "listmonk.from-alignment",
+				status: "fail",
+				message:
+					"Listmonk app.from_email is not a valid email address.",
+			}),
+		);
+	});
+
+	test("inspects DNS for every distinct Listmonk From domain", async () => {
+		const queried: string[] = [];
+		const recordingDns: ProviderDnsResolver = {
+			async txt(name) {
+				queried.push(name);
+				return dns.txt(name);
+			},
+			async cname(name) {
+				return dns.cname(name);
+			},
+			async mx(name) {
+				return dns.mx(name);
+			},
+		};
+		const settings = await context().client!.settings.get();
+		const client = {
+			...context().client!,
+			settings: {
+				async get() {
+					return {
+						...settings,
+						data: {
+							...(settings.data as Readonly<Record<string, unknown>>),
+							"app.from_email": [
+								"newsletter@news.example.com",
+								"ops@mail.news.example.com",
+							],
+						},
+					} as never;
+				},
+			},
+		};
+		const output = await invokeDeliverabilityDoctorOperation(
+			context({ client, dns: recordingDns }),
+			{ provider_id: profile.id },
+		);
+		expect(output.dns.from_domains).toEqual([
+			"news.example.com",
+			"mail.news.example.com",
+		]);
+		expect(queried).toContain("_dmarc.news.example.com");
+		expect(queried).toContain("_dmarc.mail.news.example.com");
 	});
 
 	test("does not accept future webhook timestamps as freshness evidence", async () => {

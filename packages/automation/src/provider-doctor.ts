@@ -156,6 +156,7 @@ export interface ProviderDnsSnapshot {
 	provider_id: string;
 	sending_domain: string;
 	from_domain: string;
+	from_domains?: string[] | undefined;
 	mail_from_domain?: string | undefined;
 	checked_at: string;
 	observations: DnsObservation[];
@@ -540,7 +541,14 @@ function inspectConfiguredFromEmail(
 			return { from_email_error: "unexpected_type" };
 		}
 		const emails = raw.map((entry) => redactUrlCredentials(entry));
-		const domains = uniqueDomains(raw.map((entry) => fromDomain(entry)));
+		const parsedDomains = raw.map((entry) => fromDomain(entry));
+		// A single invalid mailbox must fail the alignment check. Dropping
+		// only the unparsable entries would let a mixed list pass on the
+		// remaining valid domains.
+		if (parsedDomains.some((domain) => domain === undefined)) {
+			return { from_email: emails };
+		}
+		const domains = uniqueDomains(parsedDomains);
 		return {
 			from_email: emails,
 			...(domains.length === 1 ? { from_domain: domains[0] } : {}),
@@ -3806,6 +3814,114 @@ export async function inspectProviderDns(
 	}
 }
 
+const DOCTOR_CHECK_STATUS_RANK: Record<DoctorCheckStatus, number> = {
+	pass: 0,
+	warn: 1,
+	unknown: 2,
+	fail: 3,
+};
+
+function mergeDoctorChecks(
+	snapshots: readonly {
+		from_domain: string;
+		checks: readonly DoctorCheck[];
+	}[],
+): DoctorCheck[] {
+	const order: string[] = [];
+	const byId = new Map<
+		string,
+		{ from_domain: string; check: DoctorCheck }[]
+	>();
+	for (const snapshot of snapshots) {
+		for (const check of snapshot.checks) {
+			const group = byId.get(check.id) ?? [];
+			if (group.length === 0) order.push(check.id);
+			group.push({ from_domain: snapshot.from_domain, check });
+			byId.set(check.id, group);
+		}
+	}
+	return order.map((id) => {
+		const group = byId.get(id)!;
+		let status: DoctorCheckStatus = "pass";
+		for (const item of group) {
+			if (
+				DOCTOR_CHECK_STATUS_RANK[item.check.status] >
+				DOCTOR_CHECK_STATUS_RANK[status]
+			) {
+				status = item.check.status;
+			}
+		}
+		const messages = [...new Set(group.map((item) => item.check.message))];
+		const message =
+			messages.length === 1
+				? messages[0]!
+				: group
+						.map((item) => `${item.from_domain}: ${item.check.message}`)
+						.join(" ");
+		return {
+			id,
+			status,
+			message,
+			details: {
+				from_domains: group.map((item) => item.from_domain),
+			},
+		};
+	});
+}
+
+function mergeProviderDnsSnapshots(
+	snapshots: readonly ProviderDnsSnapshot[],
+): ProviderDnsSnapshot {
+	const first = snapshots[0];
+	if (first === undefined) {
+		throw new TypeError("DNS inspection produced no snapshots to merge");
+	}
+	if (snapshots.length === 1) return first;
+	const fromDomains = snapshots.map((snapshot) => snapshot.from_domain);
+	const checks = mergeDoctorChecks(snapshots);
+	const mailFromDomain = snapshots.every(
+		(snapshot) => snapshot.mail_from_domain === first.mail_from_domain,
+	)
+		? first.mail_from_domain
+		: undefined;
+	return {
+		provider_id: first.provider_id,
+		sending_domain: first.sending_domain,
+		from_domain: first.from_domain,
+		from_domains: fromDomains,
+		...(mailFromDomain === undefined ? {} : { mail_from_domain: mailFromDomain }),
+		checked_at: first.checked_at,
+		observations: snapshots.flatMap((snapshot) => snapshot.observations),
+		checks,
+		healthy: !hasReadinessBlocker(checks),
+	};
+}
+
+async function inspectProviderDnsForFromDomains(
+	profile: ProviderProfile,
+	context: ProviderInspectionContext,
+	identity: SesIdentitySnapshot | undefined,
+	listmonk: ProviderListmonkSnapshot | undefined,
+): Promise<ProviderDnsSnapshot> {
+	const domains =
+		listmonk?.from_domains ??
+		(listmonk?.from_domain === undefined ? [] : [listmonk.from_domain]);
+	if (domains.length <= 1) {
+		return inspectProviderDns(
+			profile,
+			context,
+			identity,
+			domains[0] ?? listmonk?.from_domain,
+		);
+	}
+	const snapshots = await Promise.all(
+		domains.map((domain) =>
+			inspectProviderDns(profile, context, identity, domain),
+		),
+	);
+	return mergeProviderDnsSnapshots(snapshots);
+}
+
 export async function runProviderDoctor(
 	profile: ProviderProfile,
 	context: ProviderInspectionContext,
@@ -3861,11 +3977,11 @@ export async function runProviderDoctor(
 			// The provider status check already reports the sanitized API failure.
 		}
 	}
-	const dns = await inspectProviderDns(
+	const dns = await inspectProviderDnsForFromDomains(
 		profile,
 		snapshotContext,
 		identity,
-		status.listmonk?.from_domain,
+		status.listmonk,
 	);
 	const checks = [
 		...status.checks,

@@ -15824,6 +15824,12 @@
                   "from_domain": {
                     "$ref": "#/components/schemas/NonEmptyString"
                   },
+                  "from_domains": {
+                    "items": {
+                      "$ref": "#/components/schemas/NonEmptyString"
+                    },
+                    "type": "array"
+                  },
                   "healthy": {
                     "type": "boolean"
                   },
@@ -15965,6 +15971,12 @@
               "from_domain": {
                 "$ref": "#/components/schemas/NonEmptyString"
               },
+              "from_domains": {
+                "items": {
+                  "$ref": "#/components/schemas/NonEmptyString"
+                },
+                "type": "array"
+              },
               "healthy": {
                 "type": "boolean"
               },
@@ -16088,6 +16100,12 @@
                   },
                   "from_domain": {
                     "$ref": "#/components/schemas/NonEmptyString"
+                  },
+                  "from_domains": {
+                    "items": {
+                      "$ref": "#/components/schemas/NonEmptyString"
+                    },
+                    "type": "array"
                   },
                   "healthy": {
                     "type": "boolean"

@@ -135,6 +135,7 @@ export interface DeliverabilityDnsCheckOutput {
 	provider_id: ProviderProfileId;
 	sending_domain: NonEmptyString;
 	from_domain: NonEmptyString;
+	from_domains?: NonEmptyString[] | undefined;
 	mail_from_domain?: NonEmptyString | undefined;
 	checked_at: IsoDateTime;
 	observations: DnsObservation[];

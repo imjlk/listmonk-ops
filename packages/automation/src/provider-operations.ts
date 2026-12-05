@@ -279,6 +279,7 @@ const providerDnsOutputSchema = z.object({
 	provider_id: providerIdInput,
 	sending_domain: z.string().min(1),
 	from_domain: z.string().min(1),
+	from_domains: z.array(z.string().min(1)).optional(),
 	mail_from_domain: z.string().min(1).optional(),
 	checked_at: z.iso.datetime({ offset: true }),
 	observations: z.array(dnsObservationSchema),
