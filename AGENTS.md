@@ -47,9 +47,11 @@ system runtime such as Bun.
 4. If a PR changes a releasable workspace under `apps/cli` or the listed
    `packages/*`, add a Sampo changeset with `bun run release:add`. The current
    guard treats package READMEs and other package documentation as releasable
-   changes too. Package test files (`tests/`, `__tests__/`, and `*.test.*` /
-   `*.spec.*`) do not need a changeset. Root documentation and repository
-   infrastructure outside those workspaces also do not need a changeset.
+   changes too. Package test files do not need a changeset: paths under
+   `tests/` or `__tests__/`, and files named `*.test.*` or `*.spec.*` with a
+   TypeScript or JavaScript suffix (`ts`, `tsx`, `js`, `jsx`, `mts`, `cts`).
+   Root documentation and repository infrastructure outside those workspaces
+   also do not need a changeset.
 5. Open a PR against `main`, wait for CI and review, address actionable
    findings, and request review again. Merge only after required checks pass.
 6. After merge, fast-forward local `main` from `origin/main`. The release

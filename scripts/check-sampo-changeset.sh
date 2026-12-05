@@ -11,9 +11,9 @@ if ! git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
 fi
 
 if [[ -n "$HEAD_REF" ]]; then
-	changed_files="$(git diff --name-only "$BASE_REF" "$HEAD_REF")"
+	changed_files="$(git diff --name-only --no-renames "$BASE_REF" "$HEAD_REF")"
 else
-	changed_files="$(git diff --name-only "$BASE_REF")"
+	changed_files="$(git diff --name-only --no-renames "$BASE_REF")"
 	untracked_files="$(git ls-files --others --exclude-standard)"
 	if [[ -n "$untracked_files" ]]; then
 		changed_files="${changed_files}"$'\n'"${untracked_files}"
