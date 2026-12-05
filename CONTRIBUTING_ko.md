@@ -4,6 +4,8 @@
 
 이 저장소는 PR 중심 흐름으로 운영합니다.
 
+보안 신고는 [SECURITY.md](./SECURITY.md)를 따르세요. 의심되는 취약점을 공개 이슈로 올리지 마세요.
+
 ## 기본 흐름
 
 1. 최신 `main`에서 시작합니다.
@@ -77,7 +79,13 @@ PR 검증:
    `build-and-test`와 `local-stack-smoke` 체크를 해당 커밋에 게시합니다.
    기본 `GITHUB_TOKEN`으로 열거나 갱신한 PR은 `pull_request` 워크플로를
    신뢰성 있게 시작하지 않기 때문에, 이 단계는 `pull_request` 이벤트에
-   의존하지 않습니다.
+   의존하지 않습니다. 따라서 릴리즈 PR의 직접 `CI` 체크는
+   `action_required` 또는 `UNSTABLE`로 보일 수 있습니다. 이는 예상된
+   동작이며 통과 기준이 아닙니다. 통과 기준은 `verify-release-pr` /
+   `report-release-pr-ci`가 릴리즈 커밋에 게시하는 `build-and-test`와
+   `local-stack-smoke`입니다. 일반 `pull_request` CI가 돌도록 PAT나
+   GitHub App 토큰을 쓰는 것은 저장소 소유자의 선택이며, 이 저장소에는
+   설정되어 있지 않습니다.
 4. 그 체크가 통과하고 모인 변경을 배포할 준비가 되면 릴리즈 PR을 머지합니다.
 5. 그 머지의 CI가 성공하면 워크플로가 워크스페이스를 빌드하고
    `bun run check`와 `bun run test`를 실행한 뒤, OIDC trusted publishing과

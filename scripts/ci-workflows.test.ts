@@ -143,7 +143,84 @@ test("every CI job restores and prepares ttsc plugins before its first ttsc run"
 			true,
 		]);
 		expect(prepare, name).toBeLessThan(firstCompile);
-		expect(job.steps[restore]?.uses, name).toMatch(/^actions\/cache@v\d+$/);
+		expect(job.steps[restore]?.uses, name).toMatch(/^actions\/cache@[0-9a-f]{40}$/);
 		expect(job.steps[prepare]?.run, name).toBe("bunx ttsc prepare");
 	}
+});
+
+test("third-party GitHub Actions are pinned to full commit SHAs", () => {
+	// Floating tags can be moved. Local reusable workflows stay path refs.
+	const shaUse =
+		/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$/;
+	const commentedUse =
+		/uses:\s+(\S+@[0-9a-f]{40})\s+#\s+\S+/;
+	for (const name of [
+		"ci.yml",
+		"cli-github-release.yml",
+		"dependency-audit.yml",
+		"renovate-changeset.yml",
+		"sampo-changeset-check.yml",
+		"sampo-release-publish.yml",
+	]) {
+		const source = read(`.github/workflows/${name}`);
+		expect(() => Bun.YAML.parse(source), name).not.toThrow();
+		for (const line of source.split("\n")) {
+			const trimmed = line.trim();
+			if (!trimmed.startsWith("uses:")) continue;
+			const value = trimmed.slice("uses:".length).trim();
+			if (value.startsWith("./")) continue;
+			expect(trimmed, `${name}: ${trimmed}`).toMatch(commentedUse);
+			const pin = trimmed.match(commentedUse)?.[1];
+			expect(pin, `${name}: ${trimmed}`).toMatch(shaUse);
+		}
+	}
+});
+
+test("the rust-toolchain pin passes an explicit toolchain input", () => {
+	// The @stable ref selects the toolchain by ref name. A SHA pin must set
+	// toolchain: stable so rustup still installs the stable compiler.
+	const workflow = Bun.YAML.parse(
+		read(".github/workflows/sampo-changeset-check.yml"),
+	) as {
+		jobs: Record<
+			string,
+			{
+				steps: Array<{
+					uses?: string;
+					with?: Record<string, unknown>;
+				}>;
+			}
+		>;
+	};
+	const steps = Object.values(workflow.jobs).flatMap((job) => job.steps);
+	const rust = steps.filter((step) =>
+		(step.uses ?? "").startsWith("dtolnay/rust-toolchain@"),
+	);
+	expect(rust).toHaveLength(1);
+	expect(rust[0]?.uses).toMatch(/^dtolnay\/rust-toolchain@[0-9a-f]{40}$/);
+	expect(rust[0]?.with).toEqual({ toolchain: "stable" });
+});
+
+test("the weekly dependency audit is scheduled, dispatch-only, and non-blocking", () => {
+	const source = read(".github/workflows/dependency-audit.yml");
+	const workflow = Bun.YAML.parse(source) as {
+		on?: Record<string, unknown>;
+		permissions?: Record<string, unknown>;
+		jobs?: Record<string, { steps?: Array<{ run?: string }> }>;
+	};
+	expect(workflow.permissions).toEqual({ contents: "read" });
+	expect(workflow.on).toEqual(
+		expect.objectContaining({
+			workflow_dispatch: {},
+		}),
+	);
+	expect(workflow.on).toHaveProperty("schedule");
+	expect(JSON.stringify(workflow.on)).not.toContain("pull_request");
+	expect(JSON.stringify(workflow.on)).not.toContain("push");
+	const commands = Object.values(workflow.jobs ?? {}).flatMap((job) =>
+		(job.steps ?? []).map((step) => step.run ?? ""),
+	);
+	expect(commands.some((run) => run.includes("bun audit --audit-level=high"))).toBe(
+		true,
+	);
 });

@@ -5,6 +5,7 @@
 [Listmonk](https://listmonk.app/) 운영 자동화를 위한 TypeScript/Bun 기반 모노레포입니다.
 
 기여 가이드: [English](./CONTRIBUTING.md) | [한국어](./CONTRIBUTING_ko.md)
+보안 정책: [SECURITY.md](./SECURITY.md)
 
 이 저장소에는 다음이 포함되어 있습니다.
 - OpenAPI 스펙 기반 SDK 생성 (Hey API)
@@ -619,7 +620,12 @@ PR이 `main`에 머지되고 해당 CI가 성공하면
    릴리스 PR을 만들거나 업데이트합니다. 같은 워크플로가 이어서 그 릴리스
    커밋에서 전체 CI 작업을 실행하고 체크를 PR에 게시합니다. 기본
    `GITHUB_TOKEN`으로 만든 PR은 `pull_request` CI를 신뢰성 있게 시작하지
-   않기 때문입니다.
+   않기 때문입니다. 릴리스 PR의 직접 `CI` 체크는 `action_required` 또는
+   `UNSTABLE`로 보일 수 있으며, 이는 예상된 동작입니다. 통과 기준은
+   `verify-release-pr` / `report-release-pr-ci`가 릴리스 커밋에 게시하는
+   `build-and-test`와 `local-stack-smoke`입니다. 일반 `pull_request` CI가
+   돌도록 PAT나 GitHub App 토큰을 쓰는 것은 저장소 소유자의 선택이며,
+   이 저장소에는 설정되어 있지 않습니다.
 2. 릴리스 PR이 머지되면 워크스페이스 빌드·검사·테스트를 거쳐
    npm trusted publishing(OIDC)으로 패키지를 배포합니다.
 3. 배포 성공 후 태그를 만들고 별도의 네이티브 CLI 릴리스 워크플로를 실행합니다.
@@ -646,6 +652,9 @@ npm Trusted Publishing 사전 설정(1회 필요):
 - 스케줄: `Asia/Seoul` 기준 매월 첫째/셋째 월요일 오전 (격주 근사)
 - 자동 머지: required checks 통과 후 patch/pin/digest/lockfile maintenance 업데이트만 허용
 - `gunshi`와 `@gunshi/plugin-completion` 업데이트는 dependency dashboard approval이 필요하며 CLI 계약·바이너리·패키지 크기 검증을 통과해야 함
+- 주간 비차단 `Dependency audit` 워크플로가 일정(및 `workflow_dispatch`)으로 `bun audit --audit-level=high`를 실행합니다. pull request나 required check가 아닙니다.
+
+`.github/workflows`의 GitHub Actions는 커밋 SHA로 고정되어 있습니다. `renovate.json`은 이미 `github-actions` 매니저에 `pinDigests: true`를 두고 있어 이 핀을 갱신할 수 있습니다.
 
 ## 운영 베이스라인
 

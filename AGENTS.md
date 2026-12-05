@@ -244,9 +244,14 @@ CI run originated from the same repository (not a fork). When it opens or
 refreshes the `sampo/release` PR, it also calls the `CI` workflow on that
 commit and posts the `build-and-test` and `local-stack-smoke` checks there,
 because a PR created with the default `GITHUB_TOKEN` does not reliably
-trigger `pull_request` workflows. It also runs `bun run check` and
-`bun run test` internally before publishing. A manual `workflow_dispatch`
-can bypass the CI-success gate but the internal checks still run.
+trigger `pull_request` workflows. The release PR's own `CI` check can show
+`action_required` or `UNSTABLE`; that is expected. The merge gate is
+`verify-release-pr` / `report-release-pr-ci`. Configuring a personal access
+token or GitHub App token so ordinary `pull_request` CI also runs is an
+owner decision and is not done from this documentation. It also runs
+`bun run check` and `bun run test` internally before publishing. A manual
+`workflow_dispatch` can bypass the CI-success gate but the internal checks
+still run.
 
 ## Documentation and generated artifacts
 

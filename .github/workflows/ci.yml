@@ -33,19 +33,19 @@ jobs:
     steps:
       - name: Checkout
         if: inputs.ref == ''
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # github.event_name in a called workflow is the caller's event
       # (workflow_run / workflow_dispatch), not workflow_call. Select
       # the release commit from the input instead.
       - name: Checkout requested ref
         if: inputs.ref != ''
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.ref }}
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.2"
 
@@ -60,7 +60,7 @@ jobs:
         run: echo "plugins=$(bunx ttsc cache paths --json | jq -r '.pluginCacheRoot')" >> "$GITHUB_OUTPUT"
 
       - name: Restore ttsc plugin binaries
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ steps.ttsc-cache.outputs.plugins }}
           key: ttsc-plugins-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'apps/*/tsconfig*.json', 'packages/*/tsconfig*.json') }}
@@ -107,19 +107,19 @@ jobs:
     steps:
       - name: Checkout
         if: inputs.ref == ''
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # github.event_name in a called workflow is the caller's event
       # (workflow_run / workflow_dispatch), not workflow_call. Select
       # the release commit from the input instead.
       - name: Checkout requested ref
         if: inputs.ref != ''
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.ref }}
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.2"
 
@@ -134,7 +134,7 @@ jobs:
         run: echo "plugins=$(bunx ttsc cache paths --json | jq -r '.pluginCacheRoot')" >> "$GITHUB_OUTPUT"
 
       - name: Restore ttsc plugin binaries
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ steps.ttsc-cache.outputs.plugins }}
           key: ttsc-plugins-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'apps/*/tsconfig*.json', 'packages/*/tsconfig*.json') }}
@@ -193,7 +193,7 @@ jobs:
 
       - name: Upload smoke artifacts on failure
         if: failure() || cancelled()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: local-stack-smoke
           path: /tmp/listmonk-ops-smoke

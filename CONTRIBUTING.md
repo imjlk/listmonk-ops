@@ -4,6 +4,8 @@ English | [한국어](./CONTRIBUTING_ko.md)
 
 This repository uses a PR-first workflow.
 
+Security reports: see [SECURITY.md](./SECURITY.md). Do not open a public issue for a suspected vulnerability.
+
 ## Default Flow
 
 1. Start from the latest `main`.
@@ -77,7 +79,13 @@ After a merge to `main`:
    commit and posts the `build-and-test` and `local-stack-smoke` checks on
    it. This does not depend on a `pull_request` event: a PR opened or
    updated with the default `GITHUB_TOKEN` does not reliably start other
-   workflows.
+   workflows. The release PR's own `CI` check can therefore show
+   `action_required` or `UNSTABLE`. That is expected and is not the gate.
+   Merge when `verify-release-pr` / `report-release-pr-ci` have posted
+   passing `build-and-test` and `local-stack-smoke` checks on the release
+   commit. Using a personal access token or GitHub App token so ordinary
+   `pull_request` CI also runs is an owner decision and is not configured
+   in this repository.
 4. Merge the release PR when those checks have passed and the accumulated
    changes are ready to ship.
 5. After CI succeeds on that merge, the workflow builds the workspaces, runs
