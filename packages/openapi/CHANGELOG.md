@@ -1,5 +1,11 @@
 # @listmonk-ops/openapi
 
+## 0.11.2 — 2026-12-01
+
+### Patch changes
+
+- [b761c15](https://github.com/imjlk/listmonk-ops/commit/b761c15430de81a49eab993b33cbdd757653b7de) Packages are now published under the MIT license: each package declares `"license": "MIT"` and ships a `LICENSE` file. No code changes. — Thanks @imjlk!
+
 ## 0.11.1 — 2026-11-09
 
 ### Changed
