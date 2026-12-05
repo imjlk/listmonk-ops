@@ -344,6 +344,14 @@ describe("automation persistence", () => {
 		expect(unkeyed.replaced).toBe(0);
 		expect(unkeyed.comparisons[0]?.previousCount).toBeUndefined();
 
+		// Comparison history uses a strict capturedAt < current. Capture
+		// timestamps are Date.toISOString() (millisecond precision), so a
+		// same-tick keyed sample would not see the unkeyed predecessor.
+		const unkeyedTick = Date.now();
+		while (Date.now() <= unkeyedTick) {
+			await Bun.sleep(1);
+		}
+
 		const firstKeyed = await runSegmentDriftSnapshot(client, {
 			sampleKey: "2026-08-19",
 		});
