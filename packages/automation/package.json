@@ -42,7 +42,7 @@
 		"@listmonk-ops/operations": "workspace:^0.21.2",
 		"parse5": "8.0.0",
 		"postgres": "3.4.9",
-		"zod": "4.6.5"
+		"zod": "4.6.7"
 	},
 	"devDependencies": {
 		"@types/bun": "1.4.2",

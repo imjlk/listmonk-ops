@@ -427,4 +427,23 @@ describe("MCP HTTP transport boundary", () => {
 		const remoteListener = await remoteServer.listen(0, "0.0.0.0");
 		await remoteListener.stop(true);
 	});
+	test("accepts a maximum-size media upload body and refuses larger bodies with 413", async () => {
+		const server = createServer();
+		const request = (padding: number) =>
+			postJson(server, "/mcp", {
+				jsonrpc: "2.0",
+				id: 1,
+				method: "tools/list",
+				params: { padding: "a".repeat(padding) },
+			});
+
+		// A 10 MiB media file is about 14 MiB of base64 inside the JSON-RPC body,
+		// above the MCP SDK's 4 MiB default.
+		const maxMediaBase64 = Math.ceil((10 * 1024 * 1024 * 4) / 3);
+		const accepted = await request(maxMediaBase64);
+		expect(accepted.status).not.toBe(413);
+
+		const refused = await request(17 * 1024 * 1024);
+		expect(refused.status).toBe(413);
+	});
 });

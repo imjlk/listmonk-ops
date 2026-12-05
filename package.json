@@ -57,6 +57,10 @@
 		"graph:openapi:view": "ttsc-graph view --cwd . --tsconfig tsconfig.graph.openapi.json",
 		"test:built": "bash ./scripts/test-built-workspaces.sh"
 	},
+	"overrides": {
+		"cross-spawn": "7.1.2",
+		"js-yaml": "4.3.2"
+	},
 	"workspaces": {
 		"packages": [
 			"packages/*",
