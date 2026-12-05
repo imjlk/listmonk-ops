@@ -37,8 +37,8 @@
 		"@listmonk-ops/common": "workspace:^0.7.4",
 		"@listmonk-ops/openapi": "workspace:^0.11.2",
 		"@listmonk-ops/operations": "workspace:^0.21.2",
-		"@modelcontextprotocol/sdk": "1.30.0",
-		"hono": "4.13.8"
+		"@modelcontextprotocol/sdk": "1.32.2",
+		"hono": "4.13.23"
 	},
 	"devDependencies": {
 		"@types/node": "26.6.2",
