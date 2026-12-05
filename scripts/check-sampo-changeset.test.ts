@@ -75,4 +75,91 @@ describe("Sampo changeset guard", () => {
 			await rm(repository, { recursive: true, force: true });
 		}
 	});
+
+	test("test-only package changes do not require a changeset", async () => {
+		const repository = await mkdtemp(
+			join(tmpdir(), "listmonk-ops-sampo-check-"),
+		);
+		try {
+			await run(["git", "init", "--initial-branch=main"], repository);
+			await run(["git", "config", "user.name", "Test"], repository);
+			await run(
+				["git", "config", "user.email", "test@example.com"],
+				repository,
+			);
+			const testsDirectory = join(
+				repository,
+				"packages",
+				"automation",
+				"tests",
+			);
+			await mkdir(testsDirectory, { recursive: true });
+			const testFile = join(testsDirectory, "persistence.test.ts");
+			await writeFile(testFile, "test('placeholder', () => {});\n");
+			await run(["git", "add", "."], repository);
+			await run(["git", "commit", "-m", "initial"], repository);
+			const base = (await run(["git", "rev-parse", "HEAD"], repository)).trim();
+
+			await writeFile(testFile, "test('placeholder', () => { expect(1).toBe(1); });\n");
+			const colocated = join(
+				repository,
+				"packages",
+				"automation",
+				"src",
+				"segment-drift.test.ts",
+			);
+			await mkdir(join(repository, "packages", "automation", "src"), {
+				recursive: true,
+			});
+			await writeFile(colocated, "test('colocated', () => {});\n");
+			const result = await runCheck(repository, base);
+			expect(result).toEqual(
+				expect.objectContaining({
+					exitCode: 0,
+					stderr: "",
+				}),
+			);
+			expect(result.stdout).toContain("No releasable package changes detected");
+		} finally {
+			await rm(repository, { recursive: true, force: true });
+		}
+	});
+	test("renaming package docs into tests still requires a changeset", async () => {
+		const repository = await mkdtemp(
+			join(tmpdir(), "listmonk-ops-sampo-check-"),
+		);
+		try {
+			await run(["git", "init", "--initial-branch=main"], repository);
+			await run(["git", "config", "user.name", "Test"], repository);
+			await run(
+				["git", "config", "user.email", "test@example.com"],
+				repository,
+			);
+			const packageDirectory = join(repository, "packages", "automation");
+			await mkdir(join(packageDirectory, "tests"), { recursive: true });
+			await writeFile(join(packageDirectory, "README.md"), "# Automation\n");
+			await writeFile(
+				join(packageDirectory, "tests", "placeholder.test.ts"),
+				"test('placeholder', () => {});\n",
+			);
+			await run(["git", "add", "."], repository);
+			await run(["git", "commit", "-m", "initial"], repository);
+			const base = (await run(["git", "rev-parse", "HEAD"], repository)).trim();
+
+			await run(
+				[
+					"git",
+					"mv",
+					"packages/automation/README.md",
+					"packages/automation/tests/README.md",
+				],
+				repository,
+			);
+			const missing = await runCheck(repository, base);
+			expect(missing.exitCode).toBe(1);
+			expect(missing.stdout).toContain("packages/automation/README.md");
+		} finally {
+			await rm(repository, { recursive: true, force: true });
+		}
+	});
 });
