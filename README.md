@@ -568,6 +568,11 @@ the legacy REST endpoints. Local HTTP keeps working without extra settings.
 Non-loopback binding requires a separate MCP Bearer token plus explicit allowed
 hosts and browser origins. Use TLS at the reverse proxy when exposing HTTP.
 
+`/mcp` reads at most about 16 MiB per request body, enough for the largest media
+upload (10 MiB decoded, sent as base64), and a JSON-RPC batch may hold at most
+100 messages. Larger bodies are refused with `413 Payload Too Large` before they
+are buffered and larger batches with `400`.
+
 When `MCP_HTTP_AUTH_TOKEN` is set, authentication is default-deny: every
 request must send `Authorization: Bearer <MCP_HTTP_AUTH_TOKEN>`, including
 `/mcp`, `/tools/list`, `/tools/call`, and unknown paths. Only `GET` and `HEAD`

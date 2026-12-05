@@ -552,6 +552,11 @@ loopback 외부에 바인딩하려면 별도의 MCP Bearer token, 허용 Host, �
 Origin을 모두 명시해야 합니다. 외부에 HTTP를 노출할 때는 TLS reverse proxy를
 사용하세요.
 
+`/mcp`는 요청 본문을 최대 약 16 MiB까지 읽습니다. 가장 큰 미디어 업로드(디코딩
+기준 10 MiB, base64로 전송)를 처리할 수 있는 크기입니다. JSON-RPC 배치는 최대
+100개 메시지까지 허용합니다. 더 큰 본문은 버퍼링하기 전에 `413 Payload Too
+Large`로, 더 큰 배치는 `400`으로 거부합니다.
+
 `MCP_HTTP_AUTH_TOKEN`을 설정하면 인증은 기본 거부(default-deny)로 동작합니다.
 `/mcp`, `/tools/list`, `/tools/call`, 알 수 없는 경로를 포함한 모든 요청은
 `Authorization: Bearer <MCP_HTTP_AUTH_TOKEN>`을 보내야 합니다. `/`와

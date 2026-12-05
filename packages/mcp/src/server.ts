@@ -20,6 +20,7 @@ import type { ListmonkClient } from "@listmonk-ops/openapi";
 import { createListmonkClient } from "@listmonk-ops/openapi";
 import {
 	assertOperationConfirmation,
+	MAX_MEDIA_UPLOAD_BYTES,
 	type TransactionalIdempotencyStore,
 } from "@listmonk-ops/operations";
 import type { Context } from "hono";
@@ -221,6 +222,16 @@ function parseLegacyCallToolRequest(
 		? { method: "tools/call", params: params.data }
 		: undefined;
 }
+
+/**
+ * Upper bound on one `/mcp` request body. The MCP SDK defaults to 4 MiB, which
+ * would refuse media uploads that the media tool accepts: it allows
+ * `MAX_MEDIA_UPLOAD_BYTES` decoded, which is about 4/3 of that as base64 inside
+ * the JSON-RPC envelope. The cap stays finite so an oversized body is still
+ * refused with 413 before it is buffered.
+ */
+const MCP_HTTP_MAX_REQUEST_BODY_BYTES =
+	Math.ceil((MAX_MEDIA_UPLOAD_BYTES * 4) / 3) + 2 * 1024 * 1024;
 
 export class ListmonkMCPServer {
 	private app: Hono;
@@ -431,6 +442,7 @@ export class ListmonkMCPServer {
 	private async handleMCPHttpRequest(request: Request): Promise<Response> {
 		const transport = new WebStandardStreamableHTTPServerTransport({
 			enableJsonResponse: true,
+			maxRequestBodySize: MCP_HTTP_MAX_REQUEST_BODY_BYTES,
 			sessionIdGenerator: undefined,
 		});
 		const protocolServer = createMCPProtocolServer(this);
