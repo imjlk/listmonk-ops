@@ -1,0 +1,6 @@
+---
+npm/@listmonk-ops/automation: patch
+npm/@listmonk-ops/operations: patch
+---
+
+Accept Listmonk v7's `app.from_email` array in provider diagnostics without weakening From-domain checks. `providers.status` and `deliverability.doctor` still accept the v6 string, inspect every address in a list, and report a clear failure when the setting is an empty list or an unexpected type instead of treating those shapes as a missing setting. The shared TypeScript contract is widened to match: `from_email` may be a string or a list, and optional `from_domains` / `from_email_error` fields describe mixed domains and invalid shapes.

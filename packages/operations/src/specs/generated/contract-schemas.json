@@ -13803,8 +13803,34 @@
             "from_domain": {
               "$ref": "#/components/schemas/NonEmptyString"
             },
+            "from_domains": {
+              "items": {
+                "$ref": "#/components/schemas/NonEmptyString"
+              },
+              "type": "array"
+            },
             "from_email": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "from_email_error": {
+              "oneOf": [
+                {
+                  "const": "empty"
+                },
+                {
+                  "const": "unexpected_type"
+                }
+              ]
             },
             "matching_smtp_hosts": {
               "items": {
@@ -17369,8 +17395,34 @@
             "from_domain": {
               "$ref": "#/components/schemas/NonEmptyString"
             },
+            "from_domains": {
+              "items": {
+                "$ref": "#/components/schemas/NonEmptyString"
+              },
+              "type": "array"
+            },
             "from_email": {
-              "type": "string"
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "from_email_error": {
+              "oneOf": [
+                {
+                  "const": "empty"
+                },
+                {
+                  "const": "unexpected_type"
+                }
+              ]
             },
             "matching_smtp_hosts": {
               "items": {

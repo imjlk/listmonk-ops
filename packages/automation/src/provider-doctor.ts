@@ -70,9 +70,13 @@ export interface ProviderProfileSummary {
 	credential_reference_configured: boolean;
 }
 
+export type FromEmailSettingError = "unexpected_type" | "empty";
+
 export interface ProviderListmonkSnapshot {
-	from_email?: string | undefined;
+	from_email?: string | string[] | undefined;
 	from_domain?: string | undefined;
+	from_domains?: string[] | undefined;
+	from_email_error?: FromEmailSettingError | undefined;
 	messenger: string;
 	messenger_binding_ambiguous: boolean;
 	messenger_configured: boolean;
@@ -496,6 +500,56 @@ function hasAmbiguousMessengerBinding(
 	);
 }
 
+function uniqueDomains(domains: readonly (string | undefined)[]): string[] {
+	const seen = new Set<string>();
+	const unique: string[] = [];
+	for (const domain of domains) {
+		if (domain === undefined || seen.has(domain)) continue;
+		seen.add(domain);
+		unique.push(domain);
+	}
+	return unique;
+}
+
+/**
+ * Read Listmonk's `app.from_email`. v6 stores a string; v7 stores a list of
+ * addresses. Anything else is an error, never treated as "missing".
+ */
+function inspectConfiguredFromEmail(
+	settings: Readonly<Record<string, unknown>>,
+): {
+	from_email?: string | string[];
+	from_domain?: string;
+	from_domains?: string[];
+	from_email_error?: FromEmailSettingError;
+} {
+	const raw = settings["app.from_email"];
+	if (raw === undefined) return {};
+	if (typeof raw === "string") {
+		const domain = fromDomain(raw);
+		return {
+			from_email: redactUrlCredentials(raw),
+			...(domain === undefined ? {} : { from_domain: domain }),
+		};
+	}
+	if (Array.isArray(raw)) {
+		if (raw.length === 0) {
+			return { from_email: [], from_email_error: "empty" };
+		}
+		if (!raw.every((entry) => typeof entry === "string")) {
+			return { from_email_error: "unexpected_type" };
+		}
+		const emails = raw.map((entry) => redactUrlCredentials(entry));
+		const domains = uniqueDomains(raw.map((entry) => fromDomain(entry)));
+		return {
+			from_email: emails,
+			...(domains.length === 1 ? { from_domain: domains[0] } : {}),
+			...(domains.length > 1 ? { from_domains: domains } : {}),
+		};
+	}
+	return { from_email_error: "unexpected_type" };
+}
+
 export function inspectListmonkProviderSettings(
 	profile: ProviderProfile,
 	settings: Readonly<Record<string, unknown>>,
@@ -533,20 +587,11 @@ export function inspectListmonkProviderSettings(
 		profile,
 		profiles,
 	);
-	const configuredFrom =
-		typeof settings["app.from_email"] === "string"
-			? settings["app.from_email"]
-			: undefined;
-	const configuredFromDomain = fromDomain(configuredFrom);
+	const configuredFrom = inspectConfiguredFromEmail(settings);
 	const nativeBounceEnabled = providerBounceEnabled(profile, settings);
 
 	return {
-		...(configuredFrom === undefined
-			? {}
-			: { from_email: redactUrlCredentials(configuredFrom) }),
-		...(configuredFromDomain === undefined
-			? {}
-			: { from_domain: configuredFromDomain }),
+		...configuredFrom,
 		messenger: profile.messenger,
 		messenger_binding_ambiguous: messengerBindingAmbiguous,
 		messenger_configured:
@@ -609,9 +654,19 @@ function settingsChecks(
 	profile: ProviderProfile,
 	snapshot: ProviderListmonkSnapshot,
 ): DoctorCheck[] {
+	const inspectedFromDomains =
+		snapshot.from_domains ??
+		(snapshot.from_domain === undefined ? [] : [snapshot.from_domain]);
 	let fromAlignmentStatus: DoctorCheckStatus;
 	let fromAlignmentMessage: string;
-	if (snapshot.from_domain === undefined) {
+	if (snapshot.from_email_error === "unexpected_type") {
+		fromAlignmentStatus = "fail";
+		fromAlignmentMessage =
+			"Listmonk app.from_email is not a string or a list of strings.";
+	} else if (snapshot.from_email_error === "empty") {
+		fromAlignmentStatus = "fail";
+		fromAlignmentMessage = "Listmonk app.from_email is an empty list.";
+	} else if (inspectedFromDomains.length === 0) {
 		fromAlignmentStatus =
 			snapshot.from_email === undefined ? "unknown" : "fail";
 		fromAlignmentMessage =
@@ -619,15 +674,21 @@ function settingsChecks(
 				? "Listmonk did not return an app.from_email setting."
 				: "Listmonk app.from_email is not a valid email address.";
 	} else if (
-		isSameOrSubdomain(snapshot.from_domain, profile.sending_domain)
+		inspectedFromDomains.every((domain) =>
+			isSameOrSubdomain(domain, profile.sending_domain),
+		)
 	) {
 		fromAlignmentStatus = "pass";
 		fromAlignmentMessage =
-			"Listmonk From domain aligns with the provider sending domain.";
+			inspectedFromDomains.length === 1
+				? "Listmonk From domain aligns with the provider sending domain."
+				: "All Listmonk From domains align with the provider sending domain.";
 	} else {
 		fromAlignmentStatus = "fail";
 		fromAlignmentMessage =
-			"Listmonk From domain does not align with the provider sending domain.";
+			inspectedFromDomains.length === 1
+				? "Listmonk From domain does not align with the provider sending domain."
+				: "A Listmonk From domain does not align with the provider sending domain.";
 	}
 	let messengerStatus: DoctorCheckStatus;
 	let messengerMessage: string;
@@ -678,6 +739,9 @@ function settingsChecks(
 			message: fromAlignmentMessage,
 			details: {
 				from_domain: snapshot.from_domain,
+				...(snapshot.from_domains === undefined
+					? {}
+					: { from_domains: snapshot.from_domains }),
 				sending_domain: profile.sending_domain,
 			},
 		},

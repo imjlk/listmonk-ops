@@ -1387,6 +1387,214 @@ describe("provider and deliverability operations", () => {
 		);
 	});
 
+	test("accepts Listmonk v6 string and v7 list app.from_email values", async () => {
+		const stringSetting = inspectListmonkProviderSettings(profile, {
+			"app.from_email": "Newsletter <newsletter@news.example.com>",
+		});
+		expect(stringSetting).toMatchObject({
+			from_email: "Newsletter <newsletter@news.example.com>",
+			from_domain: "news.example.com",
+		});
+		expect(stringSetting).not.toHaveProperty("from_domains");
+		expect(stringSetting).not.toHaveProperty("from_email_error");
+
+		const singleEntryList = inspectListmonkProviderSettings(profile, {
+			"app.from_email": ["alerts@news.example.com"],
+		});
+		expect(singleEntryList).toMatchObject({
+			from_email: ["alerts@news.example.com"],
+			from_domain: "news.example.com",
+		});
+		expect(singleEntryList).not.toHaveProperty("from_domains");
+		expect(singleEntryList).not.toHaveProperty("from_email_error");
+
+		const sameDomainList = inspectListmonkProviderSettings(profile, {
+			"app.from_email": [
+				"newsletter@news.example.com",
+				"Alerts <alerts@news.example.com>",
+			],
+		});
+		expect(sameDomainList).toMatchObject({
+			from_email: [
+				"newsletter@news.example.com",
+				"Alerts <alerts@news.example.com>",
+			],
+			from_domain: "news.example.com",
+		});
+		expect(sameDomainList).not.toHaveProperty("from_domains");
+
+		const mixedAligned = inspectListmonkProviderSettings(profile, {
+			"app.from_email": [
+				"newsletter@news.example.com",
+				"ops@mail.news.example.com",
+			],
+		});
+		expect(mixedAligned).toMatchObject({
+			from_email: [
+				"newsletter@news.example.com",
+				"ops@mail.news.example.com",
+			],
+			from_domains: ["news.example.com", "mail.news.example.com"],
+		});
+		expect(mixedAligned).not.toHaveProperty("from_domain");
+
+		const mixedUnaligned = inspectListmonkProviderSettings(profile, {
+			"app.from_email": [
+				"newsletter@news.example.com",
+				"other@other.example.com",
+			],
+		});
+		expect(mixedUnaligned).toMatchObject({
+			from_domains: ["news.example.com", "other.example.com"],
+		});
+		expect(mixedUnaligned).not.toHaveProperty("from_domain");
+
+		const emptyList = inspectListmonkProviderSettings(profile, {
+			"app.from_email": [],
+		});
+		expect(emptyList.from_email).toEqual([]);
+		expect(emptyList.from_email_error).toBe("empty");
+		expect(emptyList).not.toHaveProperty("from_domain");
+
+		const unexpectedType = inspectListmonkProviderSettings(profile, {
+			"app.from_email": 42,
+		});
+		expect(unexpectedType).not.toHaveProperty("from_email");
+		expect(unexpectedType).not.toHaveProperty("from_domain");
+		expect(unexpectedType.from_email_error).toBe("unexpected_type");
+
+		const mixedEntryTypes = inspectListmonkProviderSettings(profile, {
+			"app.from_email": ["newsletter@news.example.com", 1],
+		});
+		expect(mixedEntryTypes).not.toHaveProperty("from_email");
+		expect(mixedEntryTypes.from_email_error).toBe("unexpected_type");
+
+		const settingsWithSmtp = {
+			smtp: [
+				{
+					host: "email-smtp.ap-northeast-2.amazonaws.com",
+					username: sesSmtpUsername,
+					enabled: true,
+				},
+			],
+			"privacy.unsubscribe_header": true,
+			"bounce.enabled": true,
+			"bounce.webhooks_enabled": true,
+			"bounce.ses_enabled": true,
+		};
+
+		async function statusForFrom(fromEmail: unknown) {
+			const client = {
+				...context().client!,
+				settings: {
+					async get() {
+						return {
+							data: {
+								...settingsWithSmtp,
+								"app.from_email": fromEmail,
+							},
+						} as never;
+					},
+				},
+			};
+			return invokeProviderStatusOperation(
+				context({ client }),
+				{ provider_id: profile.id },
+			);
+		}
+
+		const stringStatus = await statusForFrom(
+			"Newsletter <newsletter@news.example.com>",
+		);
+		expect(stringStatus.checks).toContainEqual(
+			expect.objectContaining({
+				id: "listmonk.from-alignment",
+				status: "pass",
+				message:
+					"Listmonk From domain aligns with the provider sending domain.",
+			}),
+		);
+
+		const singleListStatus = await statusForFrom([
+			"alerts@news.example.com",
+		]);
+		expect(singleListStatus.listmonk?.from_email).toEqual([
+			"alerts@news.example.com",
+		]);
+		expect(singleListStatus.checks).toContainEqual(
+			expect.objectContaining({
+				id: "listmonk.from-alignment",
+				status: "pass",
+			}),
+		);
+
+		const mixedAlignedStatus = await statusForFrom([
+			"newsletter@news.example.com",
+			"ops@mail.news.example.com",
+		]);
+		expect(mixedAlignedStatus.checks).toContainEqual(
+			expect.objectContaining({
+				id: "listmonk.from-alignment",
+				status: "pass",
+				message:
+					"All Listmonk From domains align with the provider sending domain.",
+				details: expect.objectContaining({
+					from_domains: ["news.example.com", "mail.news.example.com"],
+					sending_domain: "news.example.com",
+				}),
+			}),
+		);
+
+		const mixedUnalignedStatus = await statusForFrom([
+			"newsletter@news.example.com",
+			"other@other.example.com",
+		]);
+		expect(mixedUnalignedStatus.checks).toContainEqual(
+			expect.objectContaining({
+				id: "listmonk.from-alignment",
+				status: "fail",
+				message:
+					"A Listmonk From domain does not align with the provider sending domain.",
+			}),
+		);
+
+		const emptyStatus = await statusForFrom([]);
+		expect(emptyStatus.checks).toContainEqual(
+			expect.objectContaining({
+				id: "listmonk.from-alignment",
+				status: "fail",
+				message: "Listmonk app.from_email is an empty list.",
+			}),
+		);
+
+		const unexpectedStatus = await statusForFrom({ address: "x@y.z" });
+		expect(unexpectedStatus.checks).toContainEqual(
+			expect.objectContaining({
+				id: "listmonk.from-alignment",
+				status: "fail",
+				message:
+					"Listmonk app.from_email is not a string or a list of strings.",
+			}),
+		);
+
+		const invalidListStatus = await statusForFrom([
+			"not-an-email",
+			"also-bad",
+		]);
+		expect(invalidListStatus.listmonk?.from_email).toEqual([
+			"not-an-email",
+			"also-bad",
+		]);
+		expect(invalidListStatus.checks).toContainEqual(
+			expect.objectContaining({
+				id: "listmonk.from-alignment",
+				status: "fail",
+				message:
+					"Listmonk app.from_email is not a valid email address.",
+			}),
+		);
+	});
+
 	test("does not accept future webhook timestamps as freshness evidence", async () => {
 		const operationContext = context({
 			client: {

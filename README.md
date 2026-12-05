@@ -2193,7 +2193,9 @@ The doctor composes Listmonk messenger and bounce settings, SES account quota
 and identity state, DMARC/DKIM/custom MAIL FROM DNS, From-domain alignment, and
 the latest matching Listmonk bounce event. If no provider event exists yet,
 webhook freshness is reported as `unknown` rather than inventing a failure.
-It verifies the selected Listmonk messenger and real `app.from_email`, follows
+It verifies the selected Listmonk messenger and real `app.from_email` (a
+string in Listmonk v6, a list of addresses in v7; both are accepted and every
+address is checked against the provider sending domain), follows
 the bounded DMARC DNS tree walk for inherited policy and strict/relaxed
 alignment, and accepts an unambiguous delegated CNAME or direct TXT DKIM
 record. Provider profiles that reuse a messenger name fail the binding check
