@@ -5,6 +5,7 @@ English | [한국어](./README_ko.md)
 Production-oriented tooling for operating [Listmonk](https://listmonk.app/) with a single TypeScript/Bun monorepo.
 
 Contribution guide: [CONTRIBUTING.md](./CONTRIBUTING.md) | [한국어](./CONTRIBUTING_ko.md)
+Security policy: [SECURITY.md](./SECURITY.md)
 
 This repository includes:
 - OpenAPI-based SDK generation (Hey API)
@@ -635,7 +636,13 @@ After a PR is merged into `main` and its CI succeeds, workflow
    versions, changelogs, and the regenerated Bun lockfile. The same workflow
    then runs the full CI jobs on that release commit and posts the checks on
    the PR, because a `GITHUB_TOKEN`-created PR does not reliably trigger
-   `pull_request` CI.
+   `pull_request` CI. The release PR's own `CI` check can show
+   `action_required` or `UNSTABLE`; that is expected and is not the gate.
+   The checks that must pass are `build-and-test` and `local-stack-smoke`
+   on the release commit, posted by `verify-release-pr` /
+   `report-release-pr-ci`. Using a personal access
+   token or GitHub App token so ordinary `pull_request` CI runs is an owner
+   decision and is not configured here.
 2. After that release PR is merged, the workflow builds, checks, and tests the
    workspaces before publishing npm packages through trusted publishing (OIDC).
 3. Successful publishing creates tags and dispatches the separate native CLI
@@ -662,6 +669,9 @@ This repository uses Renovate for npm/Bun/GitHub Actions updates.
 - Schedule: first and third Monday morning in `Asia/Seoul` (bi-weekly approximation)
 - Automerge: patch, pin, digest, and lockfile maintenance updates after required checks pass
 - `gunshi` and `@gunshi/plugin-completion` updates require dependency dashboard approval and should pass CLI contract, binary, and package-size checks
+- A weekly, non-blocking `Dependency audit` workflow runs `bun audit --audit-level=high` on a schedule (and `workflow_dispatch`). It is not a pull-request or required check.
+
+GitHub Actions in `.github/workflows` are pinned to full commit SHAs. `renovate.json` already sets `pinDigests: true` for the `github-actions` manager so those pins stay current.
 
 ## Operational Baseline
 
