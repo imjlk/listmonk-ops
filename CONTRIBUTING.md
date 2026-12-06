@@ -83,9 +83,10 @@ After a merge to `main`:
    `action_required` or `UNSTABLE`. That is expected and is not the gate.
    Merge when the `build-and-test` and `local-stack-smoke` checks posted
    on the release commit (by `verify-release-pr` / `report-release-pr-ci`)
-   have passed. Using a personal access token or GitHub App token so ordinary
-   `pull_request` CI also runs is an owner decision and is not configured
-   in this repository.
+   have passed. A posted check's Details link does not open the run; use the
+   run and job links in its summary. Using a personal access token or GitHub
+   App token so ordinary `pull_request` CI also runs is an owner decision and
+   is not configured in this repository.
 4. Merge the release PR when those checks have passed and the accumulated
    changes are ready to ship.
 5. After CI succeeds on that merge, the workflow builds the workspaces, runs

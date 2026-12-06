@@ -618,6 +618,101 @@ test("the CLI release accepts only scoped CLI semver tags", () => {
 	}
 });
 
+test.skipIf(!Bun.which("jq"))(
+	"posted release-PR checks link the workflow run from their summary",
+	() => {
+		// GitHub ignores details_url on check runs created with GITHUB_TOKEN.
+		const step =
+			readWorkflow("sampo-release-publish.yml").jobs[
+				"report-release-pr-ci"
+			]?.steps?.find(
+				(candidate) =>
+					candidate.name === "Publish CI checks on the release commit",
+			) ?? {};
+		const directory = mkdtempSync(join(tmpdir(), "release-pr-checks-"));
+		try {
+			const stubs = join(directory, "stubs");
+			const jobs = join(directory, "jobs.jsonl");
+			const ghLog = join(directory, "gh.jsonl");
+			mkdirSync(stubs);
+			writeFileSync(ghLog, "");
+			// Only build-and-test ran, so local-stack-smoke takes the
+			// "did not run" path.
+			writeFileSync(
+				jobs,
+				`${JSON.stringify({
+					name: "verify-release-pr / build-and-test",
+					conclusion: "success",
+					html_url:
+						"https://github.com/imjlk/listmonk-ops/actions/runs/42/job/7",
+				})}\n`,
+			);
+			// Serves the job list and records each check-run request.
+			writeFileSync(
+				join(stubs, "gh"),
+				[
+					`#!${process.execPath}`,
+					'const { appendFileSync, readFileSync } = require("node:fs");',
+					"const args = process.argv.slice(2);",
+					'if (args.includes("--paginate")) {',
+					'\tprocess.stdout.write(readFileSync(process.env.FAKE_JOBS, "utf8"));',
+					"} else {",
+					"\tappendFileSync(process.env.GH_LOG, `${JSON.stringify(args)}\\n`);",
+					"}",
+					"",
+				].join("\n"),
+				{ mode: 0o755 },
+			);
+
+			const result = runStepScript(step, {
+				PATH: `${stubs}${delimiter}${process.env.PATH ?? ""}`,
+				FAKE_JOBS: jobs,
+				GH_LOG: ghLog,
+				GITHUB_SERVER_URL: "https://github.com",
+				GITHUB_REPOSITORY: "imjlk/listmonk-ops",
+				GITHUB_RUN_ID: "42",
+				RELEASE_SHA: "0123456789abcdef0123456789abcdef01234567",
+				VERIFY_RESULT: "failure",
+			});
+			// Both checks are posted before the failed verification fails
+			// the job.
+			expect(result.exitCode, result.stderr).toBe(1);
+			const checks = readFileSync(ghLog, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => {
+					const args = JSON.parse(line) as string[];
+					return Object.fromEntries(
+						args.flatMap((arg, index) =>
+							args[index - 1] === "-f"
+								? [[arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]]
+								: [],
+						),
+					) as Record<string, string>;
+				});
+			const runLink =
+				"[Sampo Release Publish run 42](https://github.com/imjlk/listmonk-ops/actions/runs/42)";
+			expect(checks.map((check) => check.name)).toEqual([
+				"build-and-test",
+				"local-stack-smoke",
+			]);
+			expect(checks.map((check) => check.conclusion)).toEqual([
+				"success",
+				"failure",
+			]);
+			for (const check of checks) {
+				expect(check["output[summary]"], check.name).toContain(runLink);
+			}
+			expect(checks[0]?.["output[summary]"]).toContain(
+				"[build-and-test job log](https://github.com/imjlk/listmonk-ops/actions/runs/42/job/7)",
+			);
+			expect(checks[1]?.["output[summary]"]).not.toContain("job log");
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+);
+
 test("the job-condition evaluator follows GitHub expression semantics", () => {
 	const context = { github: { ref: "refs/heads/Main", event_name: "push" } };
 	expect(evaluateCondition("github.ref == 'refs/heads/main'", context)).toBe(

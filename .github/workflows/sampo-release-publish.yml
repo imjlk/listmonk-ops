@@ -319,6 +319,14 @@ jobs:
               summary="Copied from the Sampo Release Publish reusable CI run onto the sampo/release commit."
             fi
 
+            # Check runs created with the built-in GITHUB_TOKEN ignore
+            # details_url and open an empty page, so link the run (and the
+            # job, when found) from the summary.
+            summary+=$'\n\n'"- [Sampo Release Publish run ${GITHUB_RUN_ID}](${run_url})"
+            if [[ "$details" != "$run_url" ]]; then
+              summary+=$'\n'"- [${expected} job log](${details})"
+            fi
+
             gh api "repos/${GITHUB_REPOSITORY}/check-runs" \
               -f name="$name" \
               -f head_sha="${RELEASE_SHA}" \

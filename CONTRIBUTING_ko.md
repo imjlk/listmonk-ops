@@ -83,9 +83,10 @@ PR 검증:
    `action_required` 또는 `UNSTABLE`로 보일 수 있습니다. 이는 예상된
    동작이며 통과 기준이 아닙니다. 통과해야 하는 체크는 릴리즈 커밋의
    `build-and-test`와 `local-stack-smoke`이며, `verify-release-pr` /
-   `report-release-pr-ci`가 그 커밋에 게시합니다. 일반 `pull_request` CI가 돌도록 PAT나
-   GitHub App 토큰을 쓰는 것은 저장소 소유자의 선택이며, 이 저장소에는
-   설정되어 있지 않습니다.
+   `report-release-pr-ci`가 그 커밋에 게시합니다. 게시된 체크의 Details 링크는
+   실행을 열지 않으므로 체크 요약에 있는 실행·작업 링크를 사용하세요. 일반
+   `pull_request` CI가 돌도록 PAT나 GitHub App 토큰을 쓰는 것은 저장소
+   소유자의 선택이며, 이 저장소에는 설정되어 있지 않습니다.
 4. 그 체크가 통과하고 모인 변경을 배포할 준비가 되면 릴리즈 PR을 머지합니다.
 5. 그 머지의 CI가 성공하면 워크플로가 워크스페이스를 빌드하고
    `bun run check`와 `bun run test`를 실행한 뒤, OIDC trusted publishing과
