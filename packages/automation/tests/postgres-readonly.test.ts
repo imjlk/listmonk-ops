@@ -889,6 +889,20 @@ describe("runtime store read gate over the store's own connection", () => {
 
 		expect(await inspectPostgresRuntimeSchemaForReads(sql, "webhooks")).toBe(true);
 		expect(statements.filter((text) => text.includes("to_regclass"))).toHaveLength(2);
+
+		// A table that is still missing on the second look is reported.
+		const stillMissing = fakeStoreSql({
+			relations: new Set([...allRelations("webhooks")].filter((name) => name !== added)),
+			versions: {
+				[POSTGRES_READ_ONLY_SCHEMAS.webhooks.metaTable]: String(
+					POSTGRES_READ_ONLY_SCHEMAS.webhooks.expectedVersion,
+				),
+			},
+		});
+		await expect(
+			inspectPostgresRuntimeSchemaForReads(stillMissing.sql, "webhooks"),
+		).rejects.toMatchObject({ code: "schema_missing", missingRelations: [added] });
+		expect(stillMissing.calls.filter((call) => call.text.includes("to_regclass"))).toHaveLength(2);
 	});
 });
 

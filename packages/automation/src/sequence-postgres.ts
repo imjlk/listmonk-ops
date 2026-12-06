@@ -11,12 +11,12 @@ import {
 	type TransactionalSendRecord,
 	type TransactionalSendStatus,
 } from "@listmonk-ops/operations";
-import postgres, { type Sql, type TransactionSql } from "postgres";
-import { createRuntimePostgresClientOptions } from "./postgres-client-options";
+import type { Sql, TransactionSql } from "postgres";
 import {
-	inspectPostgresRuntimeSchemaForReads,
-	POSTGRES_CONNECTION_STRING_HINT,
-} from "./postgres-readonly";
+	createRuntimePostgresClient,
+	createRuntimePostgresClientOptions,
+} from "./postgres-client-options";
+import { inspectPostgresRuntimeSchemaForReads } from "./postgres-readonly";
 import { SEQUENCE_POSTGRES_SCHEMA_VERSION } from "./postgres-schema-versions";
 import {
 	DEFAULT_SEQUENCE_WORKER_RETENTION_MS,
@@ -788,17 +788,11 @@ export function createPostgresSequenceRepository(
 ): SequenceRepository {
 	const connectionString = assertConnectionString(options.connectionString);
 	const clientOptions = createPostgresSequenceClientOptions(options);
-	const sql = (() => {
-		try {
-			return postgres(connectionString, clientOptions);
-		} catch {
-			// postgres.js parses the URL and its query options here, without
-			// I/O. Its message can repeat a rejected value, so it is not kept.
-			throw new TypeError(
-				`Sequence Postgres connection string was rejected: ${POSTGRES_CONNECTION_STRING_HINT}`,
-			);
-		}
-	})();
+	const sql = createRuntimePostgresClient(
+		"Sequence",
+		connectionString,
+		clientOptions,
+	);
 	let initialization: Promise<void> | undefined;
 	const ready = (): Promise<void> => {
 		initialization ??= initializeSchema(sql).catch((error) => {
@@ -1450,44 +1444,44 @@ export function createPostgresSequenceRepository(
 			`;
 			const [definitionRows, enrollmentRows, workerRows] = schemaReadable
 				? await Promise.all([
-				sql<DefinitionHealthRow[]>`
-					SELECT
-						count(*)::int AS total,
-						count(*) FILTER (WHERE status = 'active')::int AS active,
-						count(*) FILTER (WHERE status = 'paused')::int AS paused
-					FROM listmonk_ops.sequence_definitions
-				`,
-				sql<EnrollmentHealthRow[]>`
-					SELECT
-						count(*) FILTER (WHERE status = 'pending')::int AS pending,
-						count(*) FILTER (WHERE status = 'running')::int AS running,
-						count(*) FILTER (WHERE status = 'waiting')::int AS waiting,
-						count(*) FILTER (WHERE status = 'paused')::int AS paused,
-						count(*) FILTER (WHERE status = 'completed')::int AS completed,
-						count(*) FILTER (WHERE status = 'failed')::int AS failed,
-						count(*) FILTER (WHERE status = 'ambiguous')::int AS ambiguous,
-						count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
-						count(*) FILTER (WHERE ${dueCondition})::int AS due,
-						count(*) FILTER (
-							WHERE lease_expires_at > ${nowIso}::timestamptz
-						)::int AS leased,
-						min(next_run_at) FILTER (WHERE ${dueCondition}) AS oldest_due_at
-					FROM listmonk_ops.sequence_enrollments
-				`,
-				sql<WorkerHealthRow[]>`
-					SELECT
-						count(*) FILTER (
-							WHERE status = 'running' AND heartbeat_at >= ${staleCutoff}
-						)::int AS running,
-						count(*) FILTER (
-							WHERE status = 'running' AND heartbeat_at < ${staleCutoff}
-						)::int AS stale,
-						count(*) FILTER (WHERE status = 'stopped')::int AS stopped,
-						count(*) FILTER (WHERE status = 'failed')::int AS failed,
-						max(heartbeat_at) AS last_heartbeat_at
-					FROM listmonk_ops.sequence_workers
-				`,
-					])
+					sql<DefinitionHealthRow[]>`
+						SELECT
+							count(*)::int AS total,
+							count(*) FILTER (WHERE status = 'active')::int AS active,
+							count(*) FILTER (WHERE status = 'paused')::int AS paused
+						FROM listmonk_ops.sequence_definitions
+					`,
+					sql<EnrollmentHealthRow[]>`
+						SELECT
+							count(*) FILTER (WHERE status = 'pending')::int AS pending,
+							count(*) FILTER (WHERE status = 'running')::int AS running,
+							count(*) FILTER (WHERE status = 'waiting')::int AS waiting,
+							count(*) FILTER (WHERE status = 'paused')::int AS paused,
+							count(*) FILTER (WHERE status = 'completed')::int AS completed,
+							count(*) FILTER (WHERE status = 'failed')::int AS failed,
+							count(*) FILTER (WHERE status = 'ambiguous')::int AS ambiguous,
+							count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
+							count(*) FILTER (WHERE ${dueCondition})::int AS due,
+							count(*) FILTER (
+								WHERE lease_expires_at > ${nowIso}::timestamptz
+							)::int AS leased,
+							min(next_run_at) FILTER (WHERE ${dueCondition}) AS oldest_due_at
+						FROM listmonk_ops.sequence_enrollments
+					`,
+					sql<WorkerHealthRow[]>`
+						SELECT
+							count(*) FILTER (
+								WHERE status = 'running' AND heartbeat_at >= ${staleCutoff}
+							)::int AS running,
+							count(*) FILTER (
+								WHERE status = 'running' AND heartbeat_at < ${staleCutoff}
+							)::int AS stale,
+							count(*) FILTER (WHERE status = 'stopped')::int AS stopped,
+							count(*) FILTER (WHERE status = 'failed')::int AS failed,
+							max(heartbeat_at) AS last_heartbeat_at
+						FROM listmonk_ops.sequence_workers
+					`,
+				])
 				: ([[], [], []] as [
 						DefinitionHealthRow[],
 						EnrollmentHealthRow[],

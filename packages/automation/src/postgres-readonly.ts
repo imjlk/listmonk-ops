@@ -1,6 +1,9 @@
 import { Socket } from "node:net";
 import postgres, { type Sql } from "postgres";
-import { createRuntimePostgresClientOptions } from "./postgres-client-options";
+import {
+	createRuntimePostgresClientOptions,
+	POSTGRES_CONNECTION_STRING_HINT,
+} from "./postgres-client-options";
 import {
 	OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION,
 	SEQUENCE_POSTGRES_SCHEMA_VERSION,
@@ -41,10 +44,6 @@ export type PostgresReadOnlyErrorCode =
 export type PostgresReadOnlyInspectionState =
 	| PostgresReadOnlySchemaState
 	| PostgresReadOnlyErrorCode;
-
-/** How to fix a connection string the reader rejected. Each surface that reports `configuration_invalid` puts its own prefix in front, so the wording lives here once. */
-export const POSTGRES_CONNECTION_STRING_HINT =
-	"use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name, password or host as %25";
 
 const errorMessages: Record<PostgresReadOnlyErrorCode, string> = {
 	configuration_invalid: `Postgres connection string was rejected: ${POSTGRES_CONNECTION_STRING_HINT}`,
@@ -739,6 +738,14 @@ export interface PostgresReadOnlySchemaInspection {
 }
 
 /**
+ * What classifying a schema inside a transaction finds. Connection, timeout
+ * and permission failures reject instead of becoming a state.
+ */
+export type PostgresReadOnlySchemaFinding = PostgresReadOnlySchemaInspection & {
+	state: PostgresReadOnlySchemaState;
+};
+
+/**
  * Classify the schema inside an existing read-only transaction. Uses
  * `to_regclass` (no error for missing objects) and reads the version row;
  * never creates, migrates or locks anything.
@@ -751,7 +758,7 @@ export interface PostgresReadOnlySchemaInspection {
 export async function inspectPostgresReadOnlySchemaInTransaction(
 	transaction: PostgresReadOnlyTransaction,
 	component: PostgresReadOnlySchemaComponent,
-): Promise<PostgresReadOnlySchemaInspection> {
+): Promise<PostgresReadOnlySchemaFinding> {
 	const definition = POSTGRES_READ_ONLY_SCHEMAS[component];
 	const relations = [definition.metaTable, ...definition.requiredRelations];
 	const columns = relations
@@ -769,7 +776,7 @@ export async function inspectPostgresReadOnlySchemaInTransaction(
 		state: PostgresReadOnlySchemaState,
 		observed: number | null,
 		missingRelations: string[] = [],
-	): PostgresReadOnlySchemaInspection => ({
+	): PostgresReadOnlySchemaFinding => ({
 		component,
 		state,
 		expected_version: definition.expectedVersion,
@@ -832,27 +839,27 @@ const RUNTIME_SCHEMA_LABELS: Readonly<
 	webhooks: "outbound webhook",
 };
 
-function isRuntimeSchemaErrorCode(
-	state: PostgresReadOnlyInspectionState,
-): state is PostgresRuntimeSchemaErrorCode {
-	return (
-		state === "schema_missing" ||
-		state === "schema_outdated" ||
-		state === "schema_unsupported"
-	);
+/** What a runtime store's read found wrong with the schema. */
+export interface PostgresRuntimeSchemaProblem {
+	readonly code: PostgresRuntimeSchemaErrorCode;
+	readonly component: PostgresReadOnlySchemaComponent;
+	readonly expectedVersion: number;
+	/** Stored version when it is a non-negative integer, otherwise null. */
+	readonly observedVersion: number | null;
+	/** Required relations absent from the database. */
+	readonly missingRelations: readonly string[];
 }
 
 function describeRuntimeSchemaProblem(
-	inspection: PostgresReadOnlySchemaInspection,
-	code: PostgresRuntimeSchemaErrorCode,
+	problem: PostgresRuntimeSchemaProblem,
 ): string {
-	const label = RUNTIME_SCHEMA_LABELS[inspection.component];
+	const label = RUNTIME_SCHEMA_LABELS[problem.component];
 	const subject = `The listmonk-ops ${label} schema in this database`;
-	const expected = inspection.expected_version;
-	const observed = inspection.observed_version;
-	switch (code) {
+	const expected = problem.expectedVersion;
+	const observed = problem.observedVersion;
+	switch (problem.code) {
 		case "schema_missing": {
-			const missing = inspection.missing_relations;
+			const missing = problem.missingRelations;
 			if (missing.length === 0) {
 				return `${subject} records no schema version. Reads never create or migrate the schema.`;
 			}
@@ -872,24 +879,24 @@ function describeRuntimeSchemaProblem(
  * older or newer than this release, or only partly present. Reads never
  * create, migrate or repair the schema.
  */
-export class PostgresRuntimeSchemaError extends Error {
+export class PostgresRuntimeSchemaError
+	extends Error
+	implements PostgresRuntimeSchemaProblem
+{
 	readonly code: PostgresRuntimeSchemaErrorCode;
 	readonly component: PostgresReadOnlySchemaComponent;
 	readonly expectedVersion: number;
 	readonly observedVersion: number | null;
 	readonly missingRelations: readonly string[];
 
-	constructor(
-		inspection: PostgresReadOnlySchemaInspection,
-		code: PostgresRuntimeSchemaErrorCode,
-	) {
-		super(describeRuntimeSchemaProblem(inspection, code));
+	constructor(problem: PostgresRuntimeSchemaProblem) {
+		super(describeRuntimeSchemaProblem(problem));
 		this.name = "PostgresRuntimeSchemaError";
-		this.code = code;
-		this.component = inspection.component;
-		this.expectedVersion = inspection.expected_version;
-		this.observedVersion = inspection.observed_version;
-		this.missingRelations = [...inspection.missing_relations];
+		this.code = problem.code;
+		this.component = problem.component;
+		this.expectedVersion = problem.expectedVersion;
+		this.observedVersion = problem.observedVersion;
+		this.missingRelations = [...problem.missingRelations];
 	}
 }
 
@@ -930,17 +937,21 @@ export async function inspectPostgresRuntimeSchemaForReads(
 		);
 	}
 	if (inspection.state === "ok") return true;
-	const relationCount = schema.requiredRelations.length + 1;
+	// Nothing has been stored yet only when the meta table and every required
+	// relation are absent. Any other set of missing relations is a partial
+	// schema and fails.
+	const everyRelation = [schema.metaTable, ...schema.requiredRelations];
 	if (
 		inspection.state === "schema_missing" &&
-		inspection.missing_relations.length === relationCount
+		inspection.missing_relations.length === everyRelation.length
 	) {
 		return false;
 	}
-	if (!isRuntimeSchemaErrorCode(inspection.state)) {
-		throw new Error(
-			`Unexpected ${component} schema inspection state: ${inspection.state}`,
-		);
-	}
-	throw new PostgresRuntimeSchemaError(inspection, inspection.state);
+	throw new PostgresRuntimeSchemaError({
+		code: inspection.state,
+		component,
+		expectedVersion: inspection.expected_version,
+		observedVersion: inspection.observed_version,
+		missingRelations: inspection.missing_relations,
+	});
 }

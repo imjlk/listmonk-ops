@@ -1,10 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import postgres, { type Sql } from "postgres";
-import { createRuntimePostgresClientOptions } from "./postgres-client-options";
+import type { Sql } from "postgres";
 import {
-	inspectPostgresRuntimeSchemaForReads,
-	POSTGRES_CONNECTION_STRING_HINT,
-} from "./postgres-readonly";
+	createRuntimePostgresClient,
+	createRuntimePostgresClientOptions,
+} from "./postgres-client-options";
+import { inspectPostgresRuntimeSchemaForReads } from "./postgres-readonly";
 import { OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION } from "./postgres-schema-versions";
 import {
 	OutboundWebhookConflictError,
@@ -414,17 +414,11 @@ export function createPostgresOutboundWebhookRepository(
 ): OutboundWebhookRepository {
 	const connectionString = assertConnectionString(options.connectionString);
 	const clientOptions = createPostgresOutboundWebhookClientOptions(options);
-	const sql = (() => {
-		try {
-			return postgres(connectionString, clientOptions);
-		} catch {
-			// postgres.js parses the URL and its query options here, without
-			// I/O. Its message can repeat a rejected value, so it is not kept.
-			throw new TypeError(
-				`Webhook Postgres connection string was rejected: ${POSTGRES_CONNECTION_STRING_HINT}`,
-			);
-		}
-	})();
+	const sql = createRuntimePostgresClient(
+		"Webhook",
+		connectionString,
+		clientOptions,
+	);
 	let initialization: Promise<void> | undefined;
 	const ensureInitialized = async (): Promise<void> => {
 		initialization ??= initializeSchema(sql).catch((error) => {
@@ -1453,101 +1447,101 @@ export function createPostgresOutboundWebhookRepository(
 			);
 			const [endpointRows, deliveryRows, workerRows] = schemaReadable
 				? await Promise.all([
-				sql<
-					{
-						total: number;
-						enabled: number;
-						circuit_open: number;
-					}[]
-				>`
-					SELECT
-						count(*)::integer AS total,
-						count(*) FILTER (WHERE enabled)::integer AS enabled,
-						count(*) FILTER (
-							WHERE circuit_state = 'open'
-								AND (
-									circuit_open_until IS NULL
-									OR circuit_open_until > ${healthOptions.now}
+					sql<
+						{
+							total: number;
+							enabled: number;
+							circuit_open: number;
+						}[]
+					>`
+						SELECT
+							count(*)::integer AS total,
+							count(*) FILTER (WHERE enabled)::integer AS enabled,
+							count(*) FILTER (
+								WHERE circuit_state = 'open'
+									AND (
+										circuit_open_until IS NULL
+										OR circuit_open_until > ${healthOptions.now}
+									)
+							)::integer AS circuit_open
+						FROM listmonk_ops.webhook_endpoints
+					`,
+					sql<
+						{
+							pending: number;
+							delivering: number;
+							retry: number;
+							succeeded: number;
+							exhausted: number;
+							due: number;
+							oldest_due_at: Date | string | null;
+						}[]
+					>`
+						SELECT
+							count(*) FILTER (WHERE status = 'pending')::integer AS pending,
+							count(*) FILTER (WHERE status = 'delivering')::integer AS delivering,
+							count(*) FILTER (WHERE status = 'retry')::integer AS retry,
+							count(*) FILTER (WHERE status = 'succeeded')::integer AS succeeded,
+							count(*) FILTER (WHERE status = 'exhausted')::integer AS exhausted,
+							count(*) FILTER (
+								WHERE (
+									status IN ('pending', 'retry')
+									AND next_attempt_at <= ${healthOptions.now}
 								)
-						)::integer AS circuit_open
-					FROM listmonk_ops.webhook_endpoints
-				`,
-				sql<
-					{
-						pending: number;
-						delivering: number;
-						retry: number;
-						succeeded: number;
-						exhausted: number;
-						due: number;
-						oldest_due_at: Date | string | null;
-					}[]
-				>`
-					SELECT
-						count(*) FILTER (WHERE status = 'pending')::integer AS pending,
-						count(*) FILTER (WHERE status = 'delivering')::integer AS delivering,
-						count(*) FILTER (WHERE status = 'retry')::integer AS retry,
-						count(*) FILTER (WHERE status = 'succeeded')::integer AS succeeded,
-						count(*) FILTER (WHERE status = 'exhausted')::integer AS exhausted,
-						count(*) FILTER (
-							WHERE (
-								status IN ('pending', 'retry')
-								AND next_attempt_at <= ${healthOptions.now}
-							)
-							OR (
-								status = 'delivering'
-								AND (
-									lease_expires_at IS NULL
-									OR lease_expires_at <= ${healthOptions.now}
+								OR (
+									status = 'delivering'
+									AND (
+										lease_expires_at IS NULL
+										OR lease_expires_at <= ${healthOptions.now}
+									)
 								)
-							)
-						)::integer AS due,
-						min(
-							CASE
-								WHEN status = 'delivering'
-									THEN coalesce(lease_expires_at, last_attempt_at, next_attempt_at)
-								ELSE next_attempt_at
-							END
-						) FILTER (
-							WHERE (
-								status IN ('pending', 'retry')
-								AND next_attempt_at <= ${healthOptions.now}
-							)
-							OR (
-								status = 'delivering'
-								AND (
-									lease_expires_at IS NULL
-									OR lease_expires_at <= ${healthOptions.now}
+							)::integer AS due,
+							min(
+								CASE
+									WHEN status = 'delivering'
+										THEN coalesce(lease_expires_at, last_attempt_at, next_attempt_at)
+									ELSE next_attempt_at
+								END
+							) FILTER (
+								WHERE (
+									status IN ('pending', 'retry')
+									AND next_attempt_at <= ${healthOptions.now}
 								)
-							)
-						) AS oldest_due_at
-					FROM listmonk_ops.webhook_deliveries
-				`,
-				sql<{
-					running: number;
-					stale: number;
-					stopped: number;
-					failed: number;
-					last_heartbeat_at: Date | string | null;
-				}[]>`
-					SELECT
-						count(*) FILTER (
-							WHERE status = 'running'
-								AND heartbeat_at >= ${staleBefore}
-						)::integer AS running,
-						count(*) FILTER (
-							WHERE status = 'running'
-								AND heartbeat_at < ${staleBefore}
-						)::integer AS stale,
-						count(*) FILTER (WHERE status = 'stopped')::integer AS stopped,
-						count(*) FILTER (WHERE status = 'failed')::integer AS failed,
-						max(heartbeat_at) FILTER (
-							WHERE status = 'running'
-								AND heartbeat_at >= ${staleBefore}
-						) AS last_heartbeat_at
-					FROM listmonk_ops.webhook_workers
-				`,
-					])
+								OR (
+									status = 'delivering'
+									AND (
+										lease_expires_at IS NULL
+										OR lease_expires_at <= ${healthOptions.now}
+									)
+								)
+							) AS oldest_due_at
+						FROM listmonk_ops.webhook_deliveries
+					`,
+					sql<{
+						running: number;
+						stale: number;
+						stopped: number;
+						failed: number;
+						last_heartbeat_at: Date | string | null;
+					}[]>`
+						SELECT
+							count(*) FILTER (
+								WHERE status = 'running'
+									AND heartbeat_at >= ${staleBefore}
+							)::integer AS running,
+							count(*) FILTER (
+								WHERE status = 'running'
+									AND heartbeat_at < ${staleBefore}
+							)::integer AS stale,
+							count(*) FILTER (WHERE status = 'stopped')::integer AS stopped,
+							count(*) FILTER (WHERE status = 'failed')::integer AS failed,
+							max(heartbeat_at) FILTER (
+								WHERE status = 'running'
+									AND heartbeat_at >= ${staleBefore}
+							) AS last_heartbeat_at
+						FROM listmonk_ops.webhook_workers
+					`,
+				])
 				: ([[], [], []] as [never[], never[], never[]]);
 			const endpoints = endpointRows[0] ?? {
 				total: 0,
