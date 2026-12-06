@@ -78,7 +78,7 @@ describe("runtime Postgres client options", () => {
 		).toThrow("Webhook Postgres max connections must be between 1 and 20");
 	});
 
-	test("runtime repositories reject a connection string postgres.js cannot parse with a %25 hint, without echoing it", async () => {
+	test("runtime repositories reject a connection string that does not percent-decode or that postgres.js rejects with a %25 hint, without echoing it", async () => {
 		const repositories = [
 			[
 				"Sequence",
@@ -93,13 +93,16 @@ describe("runtime Postgres client options", () => {
 		] as const;
 		for (const [label, create] of repositories) {
 			for (const connectionString of [
-				// postgres.js percent-decodes the user name, password and host; a raw % throws a URIError.
+				// A user name, password or host that does not percent-decode, which
+				// postgres.js would use as written.
 				"postgres://u:hunter2-50%off@db.invalid/private",
 				"postgres://u:hunter2-50%@db.invalid/private",
 				"postgres://hunter2%zz:pw@db.invalid/private",
 				"postgres://u:pw@hunter2%zz.invalid/private",
-				// Any other synchronous postgres.js option failure gets the same hint.
+				// Any other synchronous postgres.js option failure gets the same hint,
+				// as does a certificate file it cannot read while creating the client.
 				"postgres://u:hunter2@db.invalid/private?target_session_attrs=hunter2",
+				"postgres://u:hunter2@db.invalid/private?sslrootcert=/nonexistent-listmonk-ops/hunter2.pem",
 			]) {
 				let caught: unknown;
 				try {

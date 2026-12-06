@@ -10,10 +10,10 @@ import { createPostgresOutboundWebhookRepository } from "../src/outbound-webhook
 import {
 	assertPostgresReadOnlyStatement,
 	classifyPostgresReadOnlyError,
-	connectsToSingleTcpHost,
 	createPostgresJsReadOnlyTransactionRunner,
 	createPostgresReadOnlyClient,
 	createPostgresReadOnlyClientFromRunner,
+	createTrackedSocketFactory,
 	inspectPostgresReadOnlySchema,
 	inspectPostgresReadOnlySchemaInTransaction,
 	inspectPostgresRuntimeSchemaForReads,
@@ -106,6 +106,20 @@ function answerLoginThenStall(stream: Socket, received: string[]): void {
  * so the fake has seen them by the time the read times out.
  */
 const STALLED_READ_DEADLINE_MS = 1_000;
+
+/** A loopback port that nothing listens on: bound once, then closed. */
+async function unusedPort(): Promise<number> {
+	const server = createServer();
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address() as AddressInfo;
+	await new Promise((resolve) => server.close(resolve));
+	return port;
+}
+
+/** Resolves once the socket has closed, whether or not it failed first. */
+function closed(socket: Socket): Promise<void> {
+	return new Promise((resolve) => socket.once("close", () => resolve()));
+}
 
 /**
  * Run one read with the postgres.js-backed client in a child process, which
@@ -369,12 +383,19 @@ describe("read-only Postgres client over an injected runner", () => {
 		const cases: Array<[Error, string]> = [
 			[Object.assign(new Error(`canceled ${secret}`), { code: "57014" }), "postgres_timeout"],
 			[Object.assign(new Error(secret), { code: "55P03" }), "postgres_timeout"],
+			// The server ends the session at its idle-in-transaction or transaction timeout.
+			[Object.assign(new Error(secret), { code: "25P03" }), "postgres_timeout"],
+			[Object.assign(new Error(secret), { code: "25P04" }), "postgres_timeout"],
+			// postgres.js's own timers, which `query_timeout` and `queue_timeout` in a URL turn on.
+			[Object.assign(new Error(secret), { code: "QUERY_TIMEOUT" }), "postgres_timeout"],
+			[Object.assign(new Error(secret), { code: "QUEUE_TIMEOUT" }), "postgres_timeout"],
 			[Object.assign(new Error(secret), { code: "25006" }), "postgres_read_only_violation"],
 			[Object.assign(new Error(secret), { code: "42501" }), "postgres_permission_denied"],
 			[Object.assign(new Error(secret), { code: "28P01" }), "postgres_auth_failed"],
 			[Object.assign(new Error(secret), { code: "08006" }), "postgres_unreachable"],
 			[Object.assign(new Error(secret), { code: "ECONNREFUSED" }), "postgres_unreachable"],
 			[Object.assign(new Error(secret), { code: "CONNECT_TIMEOUT" }), "postgres_unreachable"],
+			[Object.assign(new Error(secret), { code: "CONNECTION_DESTROYED" }), "postgres_unreachable"],
 			[new Error(secret), "postgres_read_failed"],
 		];
 		for (const [failure, code] of cases) {
@@ -412,15 +433,18 @@ describe("read-only Postgres client over an injected runner", () => {
 		const calls: { text: string; parameters: unknown[]; options: unknown }[] = [];
 		const modes: string[] = [];
 		const endOptions: unknown[] = [];
+		const answer = [{ one: 1 }];
 		const sql = {
 			async begin(mode: string, callback: (transaction: unknown) => Promise<unknown>) {
 				modes.push(mode);
-				return callback({
+				const result = await callback({
 					async unsafe(text: string, parameters: unknown[], options: unknown) {
 						calls.push({ text, parameters, options });
-						return [{ one: 1 }];
+						return text.startsWith("SELECT set_config") ? [{}] : answer;
 					},
 				});
+				// Like postgres.js, which awaits each element of an array result.
+				return Array.isArray(result) ? Promise.all(result) : result;
 			},
 			async end(options: unknown) {
 				endOptions.push(options);
@@ -433,7 +457,8 @@ describe("read-only Postgres client over an injected runner", () => {
 			(transaction) => transaction.query("SELECT 1 AS one"),
 			{ consistentSnapshot: true },
 		);
-		expect(rows).toEqual([{ one: 1 }]);
+		// The read's own result comes back, not a copy postgres.js made of it.
+		expect(rows).toBe(answer);
 		expect(modes).toEqual(["isolation level repeatable read read only"]);
 		// A parameterless query would otherwise use the simple protocol, which runs several commands.
 		expect(calls.map((call) => [call.text, call.parameters.length, call.options])).toEqual([
@@ -469,37 +494,135 @@ describe("read-only Postgres client over an injected runner", () => {
 		expect(events).toEqual(["end 5 started", "end 5 finished", "destroy a", "destroy b"]);
 	});
 
-	test("only a single TCP host gets reader-owned sockets, and postgres.js resolves the same target", async () => {
-		for (const [connectionString, single] of [
-			["postgres://u:pw@db.example/private", true],
-			["postgresql://u:pw@127.0.0.1:6543/private?sslmode=require", true],
-			// Query parameters never move the target: postgres.js sends them as startup parameters.
-			["postgres://u:pw@db.example/private?host=/var/run/postgresql&port=6000", true],
-			// postgres.js 3.4 turns a bracketed IPv6 literal into the host "[" with or
-			// without reader-owned sockets; the factory connects wherever it resolves.
-			["postgres://u:pw@[::1]:5432/private", true],
-			// postgres.js chooses among several hosts, and connects to a Unix socket, itself.
-			["postgres://u:pw@db1.example,db2.example:5432/private", false],
-			["postgres://u:pw@db1.example%2Cdb2.example/private", false],
-			["postgres://u:pw@%2Fvar%2Frun%2Fpostgresql/private", false],
-			// An empty host falls back to PGHOST, which may be either.
-			["postgres:///private", false],
-		] as const) {
-			expect(connectsToSingleTcpHost(connectionString), connectionString).toBe(single);
-			// Creating a client performs no I/O.
-			const sql = postgres(connectionString, { max: 1, onnotice: () => {} });
-			try {
-				if (single) {
-					expect(
-						{ hosts: sql.options.host.length, path: sql.options.path },
-						connectionString,
-					).toEqual({ hosts: 1, path: false });
-				}
-			} finally {
-				await sql.end({ timeout: 0 });
+	test("the reader's socket factory connects each attempt's TCP host and port, or the Unix socket path, and forgets a socket once it closes", async () => {
+		const sockets = new Set<Socket>();
+		const connect = createTrackedSocketFactory(sockets);
+		const accepted: Socket[] = [];
+		let acceptedOverUnix!: () => void;
+		const overUnixAccepted = new Promise<void>((resolve) => {
+			acceptedOverUnix = resolve;
+		});
+		const tcp = createServer((socket) => accepted.push(socket));
+		const unix = createServer((socket) => {
+			accepted.push(socket);
+			acceptedOverUnix();
+		});
+		// A short prefix keeps the socket path within the Unix socket length limit.
+		const directory = await mkdtemp(join(tmpdir(), "lo-pg-"));
+		const path = join(directory, ".s.PGSQL.1");
+		await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
+		await new Promise<void>((resolve) => unix.listen(path, resolve));
+		const { port } = tcp.address() as AddressInfo;
+		try {
+			const overTcp = await connect({ path: false }, "127.0.0.1", port);
+			expect(overTcp.remotePort).toBe(port);
+			// postgres.js passes no host with a Unix socket path. Were the path
+			// ignored, port 1 would be refused instead of reaching any service.
+			const overUnix = await connect({ path }, null as unknown as string, 1);
+			await overUnixAccepted;
+			expect(
+				[...sockets].map((socket) =>
+					socket === overTcp ? "tcp" : socket === overUnix ? "unix" : "other",
+				),
+			).toEqual(["tcp", "unix"]);
+			for (const socket of [overTcp, overUnix]) {
+				const socketClosed = closed(socket);
+				socket.destroy();
+				await socketClosed;
 			}
+			expect(sockets.size).toBe(0);
+		} finally {
+			for (const socket of accepted) socket.destroy();
+			await new Promise((resolve) => tcp.close(resolve));
+			await new Promise((resolve) => unix.close(resolve));
+			await rm(directory, { recursive: true, force: true });
 		}
 	});
+
+	test("the reader's socket factory fails a refused connect and a socket destroyed while connecting, and forgets both", async () => {
+		const sockets = new Set<Socket>();
+		const connect = createTrackedSocketFactory(sockets);
+		const refused = connect({ path: false }, "127.0.0.1", await unusedPort());
+		const [refusedSocket] = sockets;
+		const refusedClosed = closed(refusedSocket as Socket);
+		await expect(refused).rejects.toMatchObject({ code: "ECONNREFUSED" });
+		await refusedClosed;
+		expect(sockets.size).toBe(0);
+
+		// The runner destroys every socket still open once postgres.js has
+		// ended, including one postgres.js is still waiting for. Its error code
+		// is final for postgres.js, which retries a closed connection.
+		const server = createServer(() => {});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const { port } = server.address() as AddressInfo;
+		try {
+			const pending = connect({ path: false }, "127.0.0.1", port);
+			expect(sockets.size).toBe(1);
+			for (const socket of sockets) socket.destroy();
+			await expect(pending).rejects.toMatchObject({ code: "CONNECTION_DESTROYED" });
+			expect(sockets.size).toBe(0);
+		} finally {
+			server.close();
+		}
+	});
+
+	test("with several hosts, the reader's sockets reach the next host after a refused one, and the process exits on its own", async () => {
+		const held: Socket[] = [];
+		const received: string[] = [];
+		const server = createServer({ allowHalfOpen: true }, (socket) => {
+			held.push(socket);
+			answerLoginThenStall(socket, received);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const { port } = server.address() as AddressInfo;
+		try {
+			// As in libpq, `port` in the query lists one port per host: ports in
+			// the authority (`a:1,b:2`) do not form a valid URL.
+			const child = await readInChild(
+				`postgres://reader:not-a-password@127.0.0.1,127.0.0.1/none?port=${await unusedPort()},${port}&sslmode=disable`,
+				STALLED_READ_DEADLINE_MS,
+			);
+			expect({ exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
+				exited: 0,
+				outcome: "postgres_timeout",
+			});
+			expect(child.stderr).not.toContain(String(port));
+			expect(received.slice(0, 2)).toEqual(["startup", "Q"]);
+		} finally {
+			for (const socket of held) socket.destroy();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	}, 20_000);
+
+	test("a Unix socket directory in the host query parameter connects through the reader's socket, and the process exits on its own", async () => {
+		const held: Socket[] = [];
+		const received: string[] = [];
+		const server = createServer({ allowHalfOpen: true }, (socket) => {
+			held.push(socket);
+			answerLoginThenStall(socket, received);
+		});
+		const directory = await mkdtemp(join(tmpdir(), "lo-pg-"));
+		await new Promise<void>((resolve) => server.listen(join(directory, ".s.PGSQL.1"), resolve));
+		try {
+			// postgres.js takes the target from `host` and `port` in the query,
+			// as libpq does, and connects to <directory>/.s.PGSQL.<port>. Port 1
+			// keeps a TCP fallback from reaching any service.
+			const child = await readInChild(
+				`postgres://reader:not-a-password@localhost/none?host=${encodeURIComponent(directory)}&port=1&sslmode=disable`,
+				STALLED_READ_DEADLINE_MS,
+			);
+			expect({ exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
+				exited: 0,
+				outcome: "postgres_timeout",
+			});
+			expect(child.stderr).not.toContain(directory);
+			expect(received.slice(0, 2)).toEqual(["startup", "Q"]);
+		} finally {
+			for (const socket of held) socket.destroy();
+			await new Promise((resolve) => server.close(resolve));
+			await rm(directory, { recursive: true, force: true });
+		}
+	}, 20_000);
 
 	test("a read that outlives its deadline is force-closed and fails with postgres_timeout", async () => {
 		const ends: unknown[] = [];
@@ -548,7 +671,7 @@ describe("read-only Postgres client over an injected runner", () => {
 		const { port } = server.address() as AddressInfo;
 		try {
 			// A socket the forced close left open would keep the child running; a
-			// query postgres.js issued for itself (such as its array-type lookup)
+			// query postgres.js issued for itself (such as a type lookup)
 			// and nothing awaits would end it with an unhandled rejection whose
 			// error names the host and port.
 			const child = await readInChild(
@@ -581,9 +704,10 @@ describe("read-only Postgres client over an injected runner", () => {
 					"LISTMONK_OPS_REQUIRE_POSTGRES_TESTS=1 but openssl is not on PATH, so the TLS reader test cannot run",
 				);
 			}
-			// postgres.js wraps the reader's socket in TLS itself and removes the
-			// socket's listeners; destroying that socket must still end the TLS
-			// connection. Direct negotiation wraps it before it has connected.
+			// postgres.js wraps the reader's socket in TLS itself, after an
+			// SSLRequest or at once with direct negotiation, and removes its own
+			// listeners from it; destroying that socket must still end the TLS
+			// connection.
 			const directory = await mkdtemp(join(tmpdir(), "listmonk-ops-readonly-tls-"));
 			try {
 				const keyPath = join(directory, "key.pem");
@@ -645,11 +769,12 @@ describe("read-only Postgres client over an injected runner", () => {
 		30_000,
 	);
 
-	test("a single host that fails before postgres.js listens fails the read at once without an unhandled error", async () => {
-		// Port 0 is never served: the connect fails locally, and Bun reports it
-		// at once, before postgres.js has added its listeners to the socket.
+	test("a connect that fails at once fails the read at once without an unhandled error", async () => {
+		// Port 0 is never served, so the connect fails locally at once (Bun can
+		// even throw synchronously). postgres.js reads `:0` in the authority as
+		// its default port, so the query sets it.
 		const child = await readInChild(
-			"postgres://reader:not-a-password@127.0.0.1:0/none?sslmode=disable",
+			"postgres://reader:not-a-password@127.0.0.1/none?port=0&sslmode=disable",
 			5_000,
 		);
 		expect({ exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
@@ -677,7 +802,7 @@ describe("read-only Postgres client over an injected runner", () => {
 		expect(ends).toEqual([undefined]);
 	});
 
-	test("postgres.js 3.4 chooses the simple protocol for a parameterless unsafe() unless simple is false", async () => {
+	test("postgres.js chooses the simple protocol for a parameterless unsafe() unless simple is false", async () => {
 		// Pins the library behavior the runner relies on. Building queries without awaiting them performs no I/O.
 		const sql = postgres("postgres://user:not-a-password@127.0.0.1:1/none", {
 			max: 1,
@@ -689,7 +814,7 @@ describe("read-only Postgres client over an injected runner", () => {
 			expect(options(sql.unsafe("SELECT 1")).simple).toBe(true);
 			expect(options(sql.unsafe("SELECT $1::int", [1])).simple).toBe(false);
 			expect(
-				options(sql.unsafe("SELECT 1", [], { prepare: false, simple: false } as never)).simple,
+				options(sql.unsafe("SELECT 1", [], { prepare: false, simple: false })).simple,
 			).toBe(false);
 		} finally {
 			await sql.end({ timeout: 0 });
@@ -705,13 +830,16 @@ describe("read-only Postgres client over an injected runner", () => {
 		for (const connectionString of [
 			"mysql://u:hunter2@h/db",
 			"not a url hunter2",
-			// postgres.js percent-decodes the user name, password and host; a raw % throws a URIError.
+			// A user name, password or host that does not percent-decode, which
+			// postgres.js would use as written.
 			"postgres://u:hunter2-50%off@db.invalid/private",
 			"postgres://u:hunter2-50%@db.invalid/private",
 			"postgres://hunter2%zz:pw@db.invalid/private",
 			"postgres://u:pw@hunter2%zz.invalid/private",
-			// Any other synchronous postgres.js option failure is also a configuration error.
+			// Any other synchronous postgres.js option failure is also a configuration
+			// error, as is a certificate file it cannot read while creating the client.
 			"postgres://u:hunter2@db.invalid/private?target_session_attrs=hunter2",
+			"postgres://u:hunter2@db.invalid/private?sslrootcert=/nonexistent-listmonk-ops/hunter2.pem",
 		]) {
 			let caught: unknown;
 			try {

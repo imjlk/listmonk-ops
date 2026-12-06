@@ -36,8 +36,6 @@ import {
 	canonicalStepsJson,
 } from "./sequences";
 
-const POSTGRES_UUID_TYPE_OID = 2950;
-
 export { SEQUENCE_POSTGRES_SCHEMA_VERSION };
 
 export interface PostgresSequenceRepositoryOptions {
@@ -1379,10 +1377,7 @@ export function createPostgresSequenceRepository(
 						? sql``
 						: options.enrollmentIds.length === 0
 							? sql`AND false`
-							: sql`AND id = ANY(${transaction.array(
-										[...options.enrollmentIds],
-										POSTGRES_UUID_TYPE_OID,
-									)})`;
+							: sql`AND id = ANY(${[...options.enrollmentIds]}::uuid[])`;
 				const rows = await transaction<EnrollmentRow[]>`
 					SELECT id, enrollment, lease_token
 					FROM listmonk_ops.sequence_enrollments
