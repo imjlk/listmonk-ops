@@ -24,10 +24,13 @@ function gitFiles(...options: string[]): string[] {
 		.filter((file) => file.length > 0 && existsSync(join(root, file)));
 }
 
-/** Files that are or will be committed: rules about what must not be committed. */
+/** Committed files only, for rules that a personal untracked file must not fail. */
 const trackedFiles = gitFiles();
 
-/** Tracked files plus new files Git does not ignore, so checks also run before `git add`. */
+/**
+ * Tracked files plus new files Git does not ignore, which `git add .` would
+ * commit, so checks also fail before staging.
+ */
 const workingFiles = gitFiles("--cached", "--others", "--exclude-standard");
 
 type Manifest = {
@@ -536,9 +539,9 @@ describe("local stack", () => {
 	});
 });
 
-describe("tracked files", () => {
-	test("build output, logs, archives, and local environment files are not committed", () => {
-		const committed = trackedFiles.filter(
+describe("files that must not be committed", () => {
+	test("build output, logs, archives, and local environment files are neither tracked nor left for git add", () => {
+		const committable = workingFiles.filter(
 			(file) =>
 				/(^|\/)dist\//.test(file) ||
 				/\.log$/.test(file) ||
@@ -547,8 +550,8 @@ describe("tracked files", () => {
 					!/\.env\.(example|sample|template|test)$/.test(file)),
 		);
 		expect(
-			committed,
-			"Remove these from Git with git rm --cached and let .gitignore cover them. Commit environment templates as .env.example.",
+			committable,
+			"Let .gitignore cover these, delete them, or for tracked ones run git rm --cached. Commit environment templates as .env.example.",
 		).toEqual([]);
 	});
 });
