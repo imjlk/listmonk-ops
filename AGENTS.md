@@ -25,8 +25,9 @@ those checks, and their failure messages say what to change.
 
 ## Local stack and safety
 
-- Test Listmonk-dependent behavior against the loopback Compose stack instead
-  of mocks, and assert delivery through Mailpit so tests never send real mail.
+- Run integration tests of Listmonk-dependent behavior, such as CLI/MCP
+  parity, against the loopback Compose stack rather than mocks. Tests that
+  send mail assert delivery through Mailpit, so no test sends real mail.
 - Never aim destructive, send, or cleanup actions at a non-local Listmonk
   unless the user authorized that exact target.
 - CLI/MCP parity tests compare stable contract fields, not timestamps or
