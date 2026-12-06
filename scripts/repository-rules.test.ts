@@ -75,23 +75,174 @@ function symlinkTarget(path: string): string {
 	}
 }
 
-/** Drops comments so that prose mentioning `process.env` is not a violation. */
-function stripComments(source: string): string {
-	return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(
-		/(^|[^:])\/\/.*$/gm,
-		"$1",
+type ScannedSource = {
+	/** The source with comments, string and template text, and regular expression bodies blanked. */
+	code: string;
+	/** The source with only comments blanked. */
+	withStrings: string;
+};
+
+/** Keywords after which a slash starts a regular expression rather than a division. */
+const keywordsBeforeRegex = new Set([
+	"await",
+	"case",
+	"delete",
+	"do",
+	"else",
+	"in",
+	"instanceof",
+	"new",
+	"of",
+	"return",
+	"throw",
+	"typeof",
+	"void",
+	"yield",
+]);
+
+/**
+ * Separates code from comments and literal text with a small lexer, so that
+ * `"**\/*"` in a string cannot open a comment and a string that mentions
+ * `process.env` is not a read. Blanking keeps line breaks and lengths, so an
+ * offset means the same position in both views.
+ */
+function scanSource(source: string): ScannedSource {
+	let code = "";
+	let withStrings = "";
+	const emit = (text: string, kind: "code" | "literal" | "comment") => {
+		const blank = text.replace(/[^\n]/g, " ");
+		code += kind === "code" ? text : blank;
+		withStrings += kind === "comment" ? blank : text;
+	};
+	const identifier = /[A-Za-z_$][\w$]*/y;
+	// Brace depth at which each open template substitution closes, innermost last.
+	const substitutions: number[] = [];
+	let depth = 0;
+	let regexAllowed = true;
+	let index = 0;
+	while (index < source.length) {
+		const char = source.charAt(index);
+		const next = source.charAt(index + 1);
+		identifier.lastIndex = index;
+		const word = identifier.exec(source)?.[0];
+		if (char === "/" && (next === "/" || next === "*")) {
+			const close =
+				next === "/"
+					? source.indexOf("\n", index)
+					: source.indexOf("*/", index + 2);
+			const end =
+				close === -1 ? source.length : next === "/" ? close : close + 2;
+			emit(source.slice(index, end), "comment");
+			index = end;
+		} else if (char === '"' || char === "'") {
+			let end = index + 1;
+			while (end < source.length && source[end] !== char && source[end] !== "\n") {
+				end += source[end] === "\\" ? 2 : 1;
+			}
+			emit(char, "code");
+			emit(source.slice(index + 1, end), "literal");
+			if (source[end] === char) {
+				emit(char, "code");
+				end += 1;
+			}
+			index = end;
+			regexAllowed = false;
+		} else if (char === "`" || (char === "}" && substitutions.at(-1) === depth)) {
+			if (char === "}") {
+				substitutions.pop();
+			}
+			let end = index + 1;
+			while (
+				end < source.length &&
+				source[end] !== "`" &&
+				!(source[end] === "$" && source[end + 1] === "{")
+			) {
+				end += source[end] === "\\" ? 2 : 1;
+			}
+			emit(char, "code");
+			emit(source.slice(index + 1, end), "literal");
+			if (source[end] === "`") {
+				emit("`", "code");
+				index = end + 1;
+				regexAllowed = false;
+			} else if (end < source.length) {
+				emit("${", "code");
+				substitutions.push(depth);
+				index = end + 2;
+				regexAllowed = true;
+			} else {
+				index = end;
+			}
+		} else if (char === "/" && regexAllowed) {
+			let end = index + 1;
+			let inClass = false;
+			while (
+				end < source.length &&
+				source[end] !== "\n" &&
+				(inClass || source[end] !== "/")
+			) {
+				if (source[end] === "\\") {
+					end += 1;
+				} else if (source[end] === "[") {
+					inClass = true;
+				} else if (source[end] === "]") {
+					inClass = false;
+				}
+				end += 1;
+			}
+			if (source[end] === "/") {
+				emit("/", "code");
+				emit(source.slice(index + 1, end), "literal");
+				emit("/", "code");
+				index = end + 1;
+				regexAllowed = false;
+			} else {
+				// No closing slash on the line, so it was a division after all.
+				emit(char, "code");
+				index += 1;
+			}
+		} else if (word !== undefined) {
+			emit(word, "code");
+			index += word.length;
+			regexAllowed = keywordsBeforeRegex.has(word);
+		} else {
+			if (char === "{") {
+				depth += 1;
+			} else if (char === "}") {
+				depth -= 1;
+			}
+			emit(char, "code");
+			index += 1;
+			if (!/\s/.test(char)) {
+				regexAllowed = !/[\w)\]]/.test(char);
+			}
+		}
+	}
+	return { code, withStrings };
+}
+
+/**
+ * Matches `pattern` (flags d and g) against code only, then reads each
+ * capture group from the original text, so a group can capture a string's
+ * contents while text inside strings never matches as code.
+ */
+function codeMatches(scanned: ScannedSource, pattern: RegExp): string[][] {
+	return [...scanned.code.matchAll(pattern)].map((match) =>
+		[...(match.indices ?? [])].map((range) =>
+			range ? scanned.withStrings.slice(range[0], range[1]) : "",
+		),
 	);
 }
 
-function importSpecifiers(source: string): string[] {
+function importSpecifiers(scanned: ScannedSource): string[] {
 	const patterns = [
-		/\b(?:import|export)\s[^'"]*?\bfrom\s*["']([^"']+)["']/g,
-		/\bimport\s*["']([^"']+)["']/g,
-		/\bimport\(\s*["']([^"']+)["']\s*\)/g,
-		/\brequire\(\s*["']([^"']+)["']\s*\)/g,
+		/\b(?:import|export)\s[^'"]*?\bfrom\s*["']([^"']*)["']/dg,
+		/\bimport\s*["']([^"']*)["']/dg,
+		/\bimport\(\s*["']([^"']*)["']\s*\)/dg,
+		/\brequire\(\s*["']([^"']*)["']\s*\)/dg,
 	];
 	return patterns.flatMap((pattern) =>
-		[...source.matchAll(pattern)].map((match) => match[1] ?? ""),
+		codeMatches(scanned, pattern).map((groups) => groups[1] ?? ""),
 	);
 }
 
@@ -111,7 +262,11 @@ function isRuntimeModule(specifier: string): boolean {
 const otherLintOrFormatTool =
 	/^(biome|eslint|prettier|typescript-eslint)$|^@(biomejs|eslint|prettier|typescript-eslint)\/|(^|\/)(eslint-(config|plugin)|prettier-plugin)(-|$)/;
 
-/** Accepts 127.0.0.1 or [::1], literally or as the default of a `${VAR:-...}` substitution. */
+/**
+ * Accepts a loopback address, literally or as the default of a `${VAR:-...}`
+ * substitution: 127.0.0.1 or [::1] in the short syntax, 127.0.0.1 or ::1 as a
+ * long-syntax host_ip.
+ */
 function isLoopbackPort(port: unknown): boolean {
 	if (typeof port === "string") {
 		return /^(127\.0\.0\.1|\[::1\]|\$\{[A-Z0-9_]+:-(127\.0\.0\.1|\[::1\])\}):/.test(
@@ -119,7 +274,40 @@ function isLoopbackPort(port: unknown): boolean {
 		);
 	}
 	const hostIp = (port as { host_ip?: unknown } | null)?.host_ip;
-	return hostIp === "127.0.0.1" || hostIp === "::1";
+	return (
+		typeof hostIp === "string" &&
+		/^(127\.0\.0\.1|::1|\$\{[A-Z0-9_]+:-(127\.0\.0\.1|::1)\})$/.test(hostIp)
+	);
+}
+
+/** Node or Bun imports and unguarded runtime-global reads in one source file. */
+function runtimeNeutralityViolations(source: string): string[] {
+	const scanned = scanSource(source);
+	// A typeof guard anywhere in the file counts, so keep runtime reads in one
+	// guarded helper, as packages/openapi/src/config.ts does.
+	const isGuarded = (name: string) =>
+		codeMatches(
+			scanned,
+			new RegExp(
+				`\\btypeof\\s+(?:globalThis\\.)?${name}\\s*[!=]==?\\s*["']([^"']*)["']`,
+				"dg",
+			),
+		).some((groups) => groups[1] === "undefined");
+	const unguardedReads = new Set(
+		[
+			...scanned.code.matchAll(
+				/(?<![\w$.])(?:globalThis\.)?(process|Bun|Deno)(?:\?\.|\.|\[)/g,
+			),
+		]
+			.map((match) => match[1] ?? "")
+			.filter((name) => !isGuarded(name)),
+	);
+	return [
+		...importSpecifiers(scanned)
+			.filter(isRuntimeModule)
+			.map((specifier) => `imports ${specifier}`),
+		...[...unguardedReads].map((name) => `reads ${name} without a typeof guard`),
+	];
 }
 
 describe("agent instructions", () => {
@@ -221,37 +409,46 @@ describe("runtime-neutral packages", () => {
 			),
 		);
 		expect(sources.length).toBeGreaterThan(0);
-		const violations = sources.flatMap((file) => {
-			const source = stripComments(read(file));
-			// A typeof guard anywhere in the file counts, so keep runtime reads in
-			// one guarded helper, as packages/openapi/src/config.ts does.
-			const unguardedGlobals = new Set(
-				[
-					...source.matchAll(
-						/(?<![\w$.])(?:globalThis\.)?(process|Bun|Deno)(?:\?\.|\.|\[)/g,
-					),
-				]
-					.map((match) => match[1] ?? "")
-					.filter(
-						(name) =>
-							!new RegExp(
-								`typeof\\s+(?:globalThis\\.)?${name}\\s*[!=]==?\\s*["']undefined["']`,
-							).test(source),
-					),
-			);
-			return [
-				...importSpecifiers(source)
-					.filter(isRuntimeModule)
-					.map((specifier) => `${file}: imports ${specifier}`),
-				...[...unguardedGlobals].map(
-					(name) => `${file}: reads ${name} without a typeof guard`,
-				),
-			];
-		});
+		const violations = sources.flatMap((file) =>
+			runtimeNeutralityViolations(read(file)).map(
+				(violation) => `${file}: ${violation}`,
+			),
+		);
 		expect(
 			violations,
 			"openapi and operations also run in Workers and browsers. Move Node or Bun code to packages/common, automation, or abtest, or read the global behind a typeof guard as packages/openapi/src/config.ts does.",
 		).toEqual([]);
+	});
+
+	test("comment markers inside strings do not hide the code after them", () => {
+		const source = [
+			'const glob = "**/*";',
+			'import { readFileSync } from "node:fs";',
+			"/* a real comment */",
+		].join("\n");
+		expect(runtimeNeutralityViolations(source)).toEqual(["imports node:fs"]);
+	});
+
+	test("strings, template text, regular expressions, and comments are not code", () => {
+		const source = [
+			'export const help = "Set process.env.API_TOKEN on the server";',
+			'export const sample = `import { readFileSync } from "node:fs"`;',
+			"export const quotes = /[\"'`]/g;",
+			"// Bun.env is read elsewhere",
+		].join("\n");
+		expect(runtimeNeutralityViolations(source)).toEqual([]);
+	});
+
+	test("reads in code and in template substitutions are found, and a guard inside a string does not count", () => {
+		const source = [
+			"export const note = \"typeof process !== 'undefined'\";",
+			"export const token = process.env.API_TOKEN;",
+			"export const label = `token: ${Bun.env.LABEL ?? `${Deno}`}`;",
+		].join("\n");
+		expect(runtimeNeutralityViolations(source)).toEqual([
+			"reads process without a typeof guard",
+			"reads Bun without a typeof guard",
+		]);
 	});
 });
 
@@ -262,7 +459,7 @@ describe("CLI framework boundary", () => {
 			(file) =>
 				/^apps\/cli\/src\/.+\.ts$/.test(file) &&
 				!adapters.has(file) &&
-				importSpecifiers(stripComments(read(file))).some(
+				importSpecifiers(scanSource(read(file))).some(
 					(specifier) =>
 						specifier === "gunshi" ||
 						specifier.startsWith("gunshi/") ||
@@ -317,6 +514,25 @@ describe("local stack", () => {
 			exposed,
 			"The stack's credentials are test-only. Publish ports on loopback by default, as docker-compose.yml does with LISTMONK_BIND_ADDRESS.",
 		).toEqual([]);
+	});
+
+	test.each([
+		["127.0.0.1:9000:9000", true],
+		["[::1]:9000:9000", true],
+		["${LISTMONK_BIND_ADDRESS:-127.0.0.1}:9000:9000", true],
+		["${LISTMONK_BIND_ADDRESS:-0.0.0.0}:9000:9000", false],
+		["0.0.0.0:9000:9000", false],
+		["9000:9000", false],
+		[9000, false],
+		[{ target: 9000, host_ip: "127.0.0.1" }, true],
+		[{ target: 9000, host_ip: "::1" }, true],
+		[{ target: 9000, host_ip: "${LISTMONK_BIND_ADDRESS:-127.0.0.1}" }, true],
+		[{ target: 9000, host_ip: "${LISTMONK_BIND_ADDRESS:-::1}" }, true],
+		[{ target: 9000, host_ip: "${LISTMONK_BIND_ADDRESS:-0.0.0.0}" }, false],
+		[{ target: 9000, host_ip: "0.0.0.0" }, false],
+		[{ target: 9000 }, false],
+	])("port %p is loopback-only: %p", (port, loopback) => {
+		expect(isLoopbackPort(port)).toBe(loopback);
 	});
 });
 
