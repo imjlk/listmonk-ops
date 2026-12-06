@@ -1,7 +1,13 @@
 name: Renovate Dependency Changeset
 
+# pull_request, not pull_request_target: GitHub blocks pull_request_target in
+# public repositories by default (enforced since 2026-12-02), which made every
+# run of this workflow a startup failure. Renovate pushes its branches to this
+# repository, so a pull_request run for them still gets the write token
+# requested below. The job condition skips fork pull requests, which only get
+# a read-only token.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - reopened
