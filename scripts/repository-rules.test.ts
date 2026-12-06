@@ -107,7 +107,9 @@ const keywordsBeforeRegex = new Set([
  * Separates code from comments and literal text with a small lexer, so that
  * `"**\/*"` in a string cannot open a comment and a string that mentions
  * `process.env` is not a read. Blanking keeps line breaks and lengths, so an
- * offset means the same position in both views.
+ * offset means the same position in both views. A slash divides after an
+ * identifier, a number, a closing bracket, a postfix `++`/`--`, or a closing
+ * brace on the same line; elsewhere it starts a regular expression.
  */
 function scanSource(source: string): ScannedSource {
 	let code = "";
@@ -122,13 +124,20 @@ function scanSource(source: string): ScannedSource {
 	const substitutions: number[] = [];
 	let depth = 0;
 	let regexAllowed = true;
+	// The last token closed a block, so a slash on the next line starts a
+	// regular expression rather than dividing.
+	let closedBlock = false;
 	let index = 0;
 	while (index < source.length) {
 		const char = source.charAt(index);
 		const next = source.charAt(index + 1);
 		identifier.lastIndex = index;
 		const word = identifier.exec(source)?.[0];
-		if (char === "/" && (next === "/" || next === "*")) {
+		const startsComment = char === "/" && (next === "/" || next === "*");
+		if (!startsComment && !/\s/.test(char)) {
+			closedBlock = false;
+		}
+		if (startsComment) {
 			const close =
 				next === "/"
 					? source.indexOf("\n", index)
@@ -208,6 +217,10 @@ function scanSource(source: string): ScannedSource {
 			emit(word, "code");
 			index += word.length;
 			regexAllowed = keywordsBeforeRegex.has(word);
+		} else if ((char === "+" || char === "-") && next === char) {
+			emit(char + next, "code");
+			index += 2;
+			regexAllowed = false;
 		} else {
 			if (char === "{") {
 				depth += 1;
@@ -216,8 +229,11 @@ function scanSource(source: string): ScannedSource {
 			}
 			emit(char, "code");
 			index += 1;
-			if (!/\s/.test(char)) {
-				regexAllowed = !/[\w)\]]/.test(char);
+			if (char === "\n" && closedBlock) {
+				regexAllowed = true;
+			} else if (!/\s/.test(char)) {
+				regexAllowed = !/[\w)\]}]/.test(char);
+				closedBlock = char === "}";
 			}
 		}
 	}
@@ -446,11 +462,26 @@ describe("runtime-neutral packages", () => {
 		const source = [
 			"export const note = \"typeof process !== 'undefined'\";",
 			"export const token = process.env.API_TOKEN;",
-			"export const label = `token: ${Bun.env.LABEL ?? `${Deno}`}`;",
+			'export const label = `token: ${Bun.env.LABEL ?? `${Deno.env.get("LABEL")}`}`;',
 		].join("\n");
 		expect(runtimeNeutralityViolations(source)).toEqual([
 			"reads process without a typeof guard",
 			"reads Bun without a typeof guard",
+			"reads Deno without a typeof guard",
+		]);
+	});
+
+	test.each([
+		"export const a = total / 2 + process.env.A / 3;",
+		"export const b = count++ / 2 + process.env.B / 3;",
+		"export const c = {} / 2 + process.env.C / 3;",
+		"export const d = list[0] / 2 + process.env.D / 3;",
+		'export const e = flag ? /"/.test(text) : process.env.E;',
+		"export function f(text: string) { return /'/.test(text) || process.env.F; }",
+		'if (ready) { start(); }\n/"/.test(text) || process.env.G;',
+	])("division and regular expressions do not hide code: %s", (source) => {
+		expect(runtimeNeutralityViolations(source)).toEqual([
+			"reads process without a typeof guard",
 		]);
 	});
 });
