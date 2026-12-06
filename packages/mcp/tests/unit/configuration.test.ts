@@ -7,6 +7,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { resolveListmonkConfiguration } from "@listmonk-ops/common";
 import { createListmonkMCPServer } from "../../src/server";
+import {
+	bunCommand,
+	isolatedProcessOptions,
+} from "../support/isolated-process.js";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -110,19 +114,15 @@ test("published MCP and CLI load the same profile and expose the same secret-fre
 		dirname(fileURLToPath(import.meta.url)),
 		"../../../..",
 	);
-	const env = {
-		...process.env,
-		HOME: home,
+	const options = isolatedProcessOptions(home, {
 		LISTMONK_API_URL: "https://wrong.test",
 		LISTMONK_API_TOKEN: "wrong-secret",
 		LISTMONK_USERNAME: "wrong-user",
-	};
+	});
 	// With HOME replaced, a version-manager shim found as `bun` on PATH (for
 	// example mise) cannot read its trust state, so both run the Bun running this.
 	const child = Bun.spawn(
-		[
-			process.execPath,
-			"src/index.ts",
+		bunCommand(join(projectRoot, "apps/cli/src/index.ts"), [
 			"config",
 			"show",
 			"--config",
@@ -130,8 +130,8 @@ test("published MCP and CLI load the same profile and expose the same secret-fre
 			"--profile",
 			"selected",
 			"--format=json",
-		],
-		{ cwd: join(projectRoot, "apps/cli"), env, stdout: "pipe", stderr: "pipe" },
+		]),
+		{ ...options, stdout: "pipe", stderr: "pipe" },
 	);
 	const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
 	expect(code).toBe(0);
@@ -139,14 +139,14 @@ test("published MCP and CLI load the same profile and expose the same secret-fre
 	const transport = new StdioClientTransport({
 		command: process.execPath,
 		args: [
-			"./bin/listmonk-mcp.js",
+			"--no-env-file",
+			join(projectRoot, "packages/mcp/bin/listmonk-mcp.js"),
 			"--stdio",
 			"--config",
 			configFile,
 			"--profile=selected",
 		],
-		cwd: join(projectRoot, "packages/mcp"),
-		env,
+		...options,
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "profile-parity", version: "1.0.0" });
@@ -164,15 +164,6 @@ test("published MCP and CLI load the same profile and expose the same secret-fre
 
 describe("MCP over stdio without a usable Listmonk credential", () => {
 	const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-
-	/** The test environment without inherited Listmonk, store, or MCP HTTP settings. */
-	function isolatedEnvironment(home: string, settings: Record<string, string>): Record<string, string> {
-		const env: Record<string, string> = {};
-		for (const [name, value] of Object.entries(process.env)) {
-			if (value !== undefined && !name.startsWith("LISTMONK_") && !name.startsWith("MCP_")) env[name] = value;
-		}
-		return { ...env, HOME: home, ...settings };
-	}
 
 	function startListmonkMock() {
 		const requests: { path: string; authorization: string | null }[] = [];
@@ -194,9 +185,8 @@ describe("MCP over stdio without a usable Listmonk credential", () => {
 		// example mise) cannot read its trust state, so run the Bun running this.
 		const transport = new StdioClientTransport({
 			command: process.execPath,
-			args: ["./bin/listmonk-mcp.js", "--stdio", ...args],
-			cwd: packageRoot,
-			env: isolatedEnvironment(home, settings),
+			args: ["--no-env-file", resolve(packageRoot, "bin/listmonk-mcp.js"), "--stdio", ...args],
+			...isolatedProcessOptions(home, settings),
 			stderr: "pipe",
 		});
 		const logs = { stderr: "" };
