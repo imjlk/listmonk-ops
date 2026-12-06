@@ -7,9 +7,18 @@ const cliDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 /** The CLI source entry point, as an absolute path. */
 const CLI_SOURCE_ENTRY = resolve(cliDirectory, "src/index.ts");
 
-/** The compiled CLI that `CLI_TEST_EXECUTABLE` names, when tests run against a build. */
+/**
+ * The compiled CLI that `CLI_TEST_EXECUTABLE` names, when tests run against a
+ * build. `test:binary` gives a path relative to apps/cli, and the isolated
+ * subprocesses run from a temporary directory, so a path is resolved against
+ * apps/cli; a bare command name is still looked up on PATH.
+ */
 export function cliTestExecutable(): string | undefined {
-	return process.env.CLI_TEST_EXECUTABLE?.trim() || undefined;
+	const executable = process.env.CLI_TEST_EXECUTABLE?.trim();
+	if (!executable) return undefined;
+	return /[\\/]/.test(executable)
+		? resolve(cliDirectory, executable)
+		: executable;
 }
 
 /**
@@ -36,14 +45,21 @@ export function sourceCliCommand(
 /**
  * Command for the CLI under test: the build that `CLI_TEST_EXECUTABLE` names,
  * or the source entry. A preload applies only to the source entry, so a test
- * that needs one skips while {@link cliTestExecutable} is set.
+ * that needs one must skip while {@link cliTestExecutable} is set; asking for
+ * one against a build throws rather than run the test without it.
  */
 export function cliCommand(
 	args: readonly string[],
 	options: { preload?: string } = {},
 ): string[] {
 	const executable = cliTestExecutable();
-	return executable ? [executable, ...args] : sourceCliCommand(args, options);
+	if (!executable) return sourceCliCommand(args, options);
+	if (options.preload) {
+		throw new Error(
+			"A preload needs the source CLI; skip this test while CLI_TEST_EXECUTABLE is set.",
+		);
+	}
+	return [executable, ...args];
 }
 
 /**
