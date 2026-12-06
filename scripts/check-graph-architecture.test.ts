@@ -4,6 +4,7 @@ import {
 	countArchitectureCallEdges,
 	type CallPathContract,
 	type GraphDump,
+	graphContractFailureHint,
 } from "./check-graph-architecture";
 
 const contract: CallPathContract = {
@@ -42,6 +43,7 @@ describe("graph architecture contract", () => {
 			expect(message).toContain("missing node client");
 			expect(message).toContain("missing call edge entry -> operation");
 			expect(message).not.toContain("missing call edge operation -> client");
+			expect(message.endsWith(graphContractFailureHint)).toBe(true);
 		}
 	});
 });

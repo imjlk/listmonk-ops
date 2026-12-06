@@ -136,7 +136,8 @@ bun run lint:fix
 # 모든 워크스페이스를 TypeScript 7로 타입 검사
 bun run typecheck
 
-# 로컬 품질 게이트: lint + typecheck (CI에서는 포맷을 별도로 검사)
+# 로컬 품질 게이트: lint, typecheck, operations spec, 그래프 검사
+# (CI에서는 포맷을 별도로 검사)
 bun run check
 ```
 

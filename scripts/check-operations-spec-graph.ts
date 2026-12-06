@@ -2,7 +2,10 @@ import {
 	emailOperationsSpec,
 	highRiskOperationSpecs,
 } from "../packages/operations/src/specs";
-import type { GraphDump } from "./check-graph-architecture";
+import {
+	type GraphDump,
+	throwGraphContractFailure,
+} from "./check-graph-architecture";
 
 export type OperationsSpecGraphEdge = {
 	operationId: string;
@@ -90,10 +93,9 @@ export function assertOperationsSpecGraph(
 	}
 
 	if (failures.length > 0) {
-		throw new Error(
-			`Operations spec graph projection failed:\n${failures
-				.map((failure) => `- ${failure}`)
-				.join("\n")}`,
+		throwGraphContractFailure(
+			"Operations spec graph projection failed",
+			failures,
 		);
 	}
 }

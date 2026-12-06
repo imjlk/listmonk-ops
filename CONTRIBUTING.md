@@ -138,7 +138,8 @@ bun run lint:fix
 # Type-check every workspace with TypeScript 7
 bun run typecheck
 
-# Local quality gate: lint + typecheck (CI checks formatting separately)
+# Local quality gate: lint, typecheck, operations spec, and graph checks
+# (CI checks formatting separately)
 bun run check
 ```
 
