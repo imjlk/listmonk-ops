@@ -18,13 +18,15 @@ export function bunCommand(entry: string, args: readonly string[]): string[] {
  * Spawn options for a CLI or MCP server subprocess that cannot reach the
  * developer's own Listmonk configuration or state.
  *
- * - HOME and the working directory become `home`, a directory the test owns
- *   and removes. It is created if missing. The default profile file and data
- *   directory (`~/.listmonk-ops`) resolve inside it, and no `.env` file is
- *   found there. Pass absolute entry paths.
- * - Every inherited `LISTMONK_*` and `MCP_*` variable is dropped, so a
- *   profile, target, credential, store path, or HTTP listener setting exported
- *   in the developer's shell cannot apply.
+ * - HOME, USERPROFILE (which `os.homedir()` reads on Windows) and the working
+ *   directory become `home`, a directory the test owns and removes. It is
+ *   created if missing. The default profile file and data directory
+ *   (`~/.listmonk-ops`) resolve inside it, and no `.env` file is found there.
+ *   Pass absolute entry paths.
+ * - Every inherited `LISTMONK_*` and `MCP_*` variable is dropped, matched
+ *   without regard to case as Windows does, so a profile, target, credential,
+ *   store path, or HTTP listener setting exported in the developer's shell
+ *   cannot apply.
  * - The test's own settings are applied last.
  */
 export function isolatedProcessOptions(
@@ -34,15 +36,21 @@ export function isolatedProcessOptions(
 	mkdirSync(home, { recursive: true });
 	const inherited: Record<string, string> = {};
 	for (const [name, value] of Object.entries(process.env)) {
+		const key = name.toUpperCase();
 		if (
 			value !== undefined &&
-			!name.startsWith("LISTMONK_") &&
-			!name.startsWith("MCP_")
+			key !== "HOME" &&
+			key !== "USERPROFILE" &&
+			!key.startsWith("LISTMONK_") &&
+			!key.startsWith("MCP_")
 		) {
 			inherited[name] = value;
 		}
 	}
-	return { cwd: home, env: { ...inherited, HOME: home, ...settings } };
+	return {
+		cwd: home,
+		env: { ...inherited, HOME: home, USERPROFILE: home, ...settings },
+	};
 }
 
 /** Run `action` with a fresh temporary HOME and remove it afterwards. */

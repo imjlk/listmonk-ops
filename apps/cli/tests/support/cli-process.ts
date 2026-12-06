@@ -66,12 +66,14 @@ export function cliCommand(
  * Spawn options for a CLI subprocess that cannot reach the developer's own
  * Listmonk configuration or state.
  *
- * - HOME and the working directory become `home`, a directory the test owns
- *   and removes. It is created if missing. The default profile file and data
- *   directory (`~/.listmonk-ops`) resolve inside it, and a compiled CLI, which
- *   loads `.env` files from its working directory, finds none there.
- * - Every inherited `LISTMONK_*` variable is dropped, so a profile, target,
- *   credential, or store path exported in the developer's shell cannot apply.
+ * - HOME, USERPROFILE (which `os.homedir()` reads on Windows) and the working
+ *   directory become `home`, a directory the test owns and removes. It is
+ *   created if missing. The default profile file and data directory
+ *   (`~/.listmonk-ops`) resolve inside it, and a compiled CLI, which loads
+ *   `.env` files from its working directory, finds none there.
+ * - Every inherited `LISTMONK_*` variable is dropped, matched without regard
+ *   to case as Windows does, so a profile, target, credential, or store path
+ *   exported in the developer's shell cannot apply.
  * - The test's own settings are applied last.
  */
 export function isolatedCliOptions(
@@ -81,9 +83,18 @@ export function isolatedCliOptions(
 	mkdirSync(home, { recursive: true });
 	const inherited: Record<string, string> = {};
 	for (const [name, value] of Object.entries(process.env)) {
-		if (value !== undefined && !name.startsWith("LISTMONK_")) {
+		const key = name.toUpperCase();
+		if (
+			value !== undefined &&
+			key !== "HOME" &&
+			key !== "USERPROFILE" &&
+			!key.startsWith("LISTMONK_")
+		) {
 			inherited[name] = value;
 		}
 	}
-	return { cwd: home, env: { ...inherited, HOME: home, ...settings } };
+	return {
+		cwd: home,
+		env: { ...inherited, HOME: home, USERPROFILE: home, ...settings },
+	};
 }
