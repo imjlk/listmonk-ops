@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { saveStoredAbTests } from "@listmonk-ops/abtest";
 import { listOperationAuditEntries } from "@listmonk-ops/common";
 import {
@@ -10,12 +9,7 @@ import {
 	listOutboundWebhookDeliveries,
 } from "@listmonk-ops/automation";
 import { makeTest } from "../../../packages/abtest/tests/support/listmonk-optout-fake";
-import {
-	isolatedCliEnvironment,
-	sourceCliCommand,
-} from "./support/cli-process";
-
-const cliDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+import { cliCommand, isolatedCliOptions } from "./support/cli-process";
 
 test("failed opt-out sync preserves JSON, fails audit, and never emits operation.succeeded", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "listmonk-optout-audit-"));
@@ -34,7 +28,6 @@ test("failed opt-out sync preserves JSON, fails audit, and never emits operation
 		const webhooks = join(directory, "webhooks.json");
 		await saveStoredAbTests([makeTest({ status: "completed" })], store);
 		await createOutboundWebhookEndpoint({ name: "audit-fixture", url: "https://8.8.8.8/hooks", secretRef: "LISTMONK_OPS_WEBHOOK_SECRET_FIXTURE", eventFilters: ["operation.*"] }, { path: webhooks });
-		const executable = process.env.CLI_TEST_EXECUTABLE?.trim();
 		const args = [
 			"abtest",
 			"sync-optouts",
@@ -44,10 +37,9 @@ test("failed opt-out sync preserves JSON, fails audit, and never emits operation
 			"--format=json",
 		];
 		const child = Bun.spawn(
-			executable ? [executable, ...args] : sourceCliCommand(args),
+			cliCommand(args),
 			{
-				cwd: cliDirectory,
-				env: isolatedCliEnvironment(join(directory, "home"), {
+				...isolatedCliOptions(join(directory, "home"), {
 					BUN_FORCE_COLOR: "0",
 					LISTMONK_API_URL: `http://127.0.0.1:${server.port}/api`,
 					LISTMONK_USERNAME: "audit-fixture",

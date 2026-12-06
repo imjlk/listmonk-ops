@@ -8,14 +8,9 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import {
-	isolatedCliEnvironment,
-	sourceCliCommand,
-} from "./support/cli-process";
+import { join } from "node:path";
+import { isolatedCliOptions, sourceCliCommand } from "./support/cli-process";
 
-const cliDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const directory = mkdtempSync(join(tmpdir(), "campaign-review-cli-"));
 const calls: string[] = [];
 // Campaign 44's final revision read creates this path, as a concurrent
@@ -53,8 +48,7 @@ async function run(args: string[], campaignId = "42") {
 			...args,
 		]),
 		{
-			cwd: cliDirectory,
-			env: isolatedCliEnvironment(join(directory, "home"), {
+			...isolatedCliOptions(join(directory, "home"), {
 				BUN_FORCE_COLOR: "0",
 				LISTMONK_API_URL: `http://127.0.0.1:${server.port}/api`,
 				LISTMONK_USERNAME: "review-test",

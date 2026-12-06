@@ -9,10 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-	isolatedCliEnvironment,
-	sourceCliCommand,
-} from "./support/cli-process";
+import { cliCommand, isolatedCliOptions } from "./support/cli-process";
 const dir = mkdtempSync(join(tmpdir(), "ops-health-cli-"));
 // HOME lives outside `dir` so the no-write checks can list `dir` exactly.
 const home = mkdtempSync(join(tmpdir(), "ops-health-cli-home-"));
@@ -34,11 +31,10 @@ writeFileSync(
 	}),
 );
 function cli(args: string[], environment: Record<string, string> = {}) {
-	const executable = process.env.CLI_TEST_EXECUTABLE?.trim();
 	return Bun.spawnSync(
-		executable ? [executable, ...args] : sourceCliCommand(args),
+		cliCommand(args),
 		{
-			env: isolatedCliEnvironment(home, {
+			...isolatedCliOptions(home, {
 				LISTMONK_API_TOKEN: "",
 				LISTMONK_OPS_SEQUENCE_STORE: source,
 				LISTMONK_OPS_SEQUENCE_DATABASE_URL: "",

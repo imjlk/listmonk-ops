@@ -1,14 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import {
-	isolatedCliEnvironment,
-	sourceCliCommand,
-} from "./support/cli-process";
+import { join } from "node:path";
+import { isolatedCliOptions, sourceCliCommand } from "./support/cli-process";
 
-const cliDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const directory = mkdtempSync(join(tmpdir(), "sequence-simulator-cli-"));
 const store = join(directory, "must-not-exist.json");
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
@@ -16,8 +11,7 @@ async function run(args: string[], env: Record<string, string> = {}) {
 	const child = Bun.spawn(
 		sourceCliCommand(["sequences", "simulate", "--format", "json", ...args]),
 		{
-			cwd: cliDirectory,
-			env: isolatedCliEnvironment(join(directory, "home"), {
+			...isolatedCliOptions(join(directory, "home"), {
 				BUN_FORCE_COLOR: "0",
 				LISTMONK_OPS_SEQUENCE_STORE: store,
 				LISTMONK_OPS_SEQUENCE_DATABASE_URL: "postgres://unused.invalid/not-used",

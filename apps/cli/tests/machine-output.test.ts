@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	isolatedCliEnvironment,
-	sourceCliCommand,
+	cliCommand,
+	cliTestExecutable,
+	isolatedCliOptions,
 } from "./support/cli-process";
 
 const cliDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -26,19 +27,15 @@ afterAll(async () => {
 	rmSync(temporaryDirectory, { recursive: true, force: true });
 });
 
-const executable = process.env.CLI_TEST_EXECUTABLE?.trim();
+const executable = cliTestExecutable();
 const noisyDependencyPreload = resolve(
 	cliDirectory,
 	"tests/fixtures/noisy-dependency-preload.ts",
 );
 
 function spawnCli(args: string[], options: { preload?: string } = {}) {
-	const command = executable
-		? [executable, ...args]
-		: sourceCliCommand(args, options);
-	return Bun.spawn(command, {
-		cwd: cliDirectory,
-		env: isolatedCliEnvironment(join(temporaryDirectory, "home"), {
+	return Bun.spawn(cliCommand(args, options), {
+		...isolatedCliOptions(join(temporaryDirectory, "home"), {
 			BUN_FORCE_COLOR: "0",
 			LISTMONK_API_URL: `http://127.0.0.1:${server.port}/api`,
 			LISTMONK_USERNAME: "machine-test",
