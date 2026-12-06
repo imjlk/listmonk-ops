@@ -862,6 +862,24 @@ test("every CI job has a bounded timeout", () => {
 	}
 });
 
+test("every job in every workflow has a bounded timeout", () => {
+	// GitHub's default is six hours. A job that calls a reusable workflow
+	// cannot set timeout-minutes; the called workflow's jobs are checked here
+	// in their own file.
+	for (const name of workflowFiles()) {
+		const workflow = Bun.YAML.parse(read(`.github/workflows/${name}`)) as {
+			jobs: Record<string, { uses?: unknown; "timeout-minutes"?: unknown }>;
+		};
+		for (const [jobName, job] of Object.entries(workflow.jobs)) {
+			if (typeof job.uses === "string") continue;
+			const timeout = job["timeout-minutes"];
+			expect(Number.isInteger(timeout), `${name}: ${jobName}`).toBe(true);
+			expect(timeout as number, `${name}: ${jobName}`).toBeGreaterThanOrEqual(5);
+			expect(timeout as number, `${name}: ${jobName}`).toBeLessThanOrEqual(30);
+		}
+	}
+});
+
 test("every CI job restores and prepares ttsc plugins before its first ttsc run", () => {
 	// Cold source-plugin builds (@ttsc/lint, typia) take minutes per job, so
 	// each job restores the plugin cache ttsc reports and prepares it before
