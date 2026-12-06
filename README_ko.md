@@ -174,15 +174,18 @@ export LISTMONK_OPS_PROVIDER_CONFIG="$HOME/.listmonk-ops/providers.json"
 `LISTMONK_OPS_WEBHOOK_DATABASE_URL`과 `LISTMONK_OPS_SEQUENCE_DATABASE_URL`에는
 `postgres://` 또는 `postgresql://` URL을 지정합니다. 사용자 이름, 비밀번호,
 호스트의 예약 문자는 퍼센트 인코딩하세요(`%` 문자 자체는 `%25`). 디코딩되지 않는
-URL은 거부됩니다. libpq와 마찬가지로 쿼리 파라미터 `host`와 `port`는 URL의
-호스트와 포트를 대체하고(디렉터리 호스트는 그 안의 Unix 소켓에 연결하며, 쉼표로
-구분한 `port`는 여러 호스트에 각각의 포트를 지정합니다), `sslmode`,
-`sslrootcert`(시스템 CA는 `system`), `sslcert`, `sslkey`로 TLS를 설정합니다.
-인증서 파일은 저장소의 클라이언트를 만들 때 읽으며, 읽을 수 없는 파일이 있으면
-URL이 거부됩니다. URL에 없는 값은 표준 `PG*` 환경 변수(`PGSSLMODE` 포함)로
-채웁니다. URL과 `PGPASSWORD`에 비밀번호가 없으면 `~/.pgpass`(또는 `PGPASSFILE`이
-가리키는 파일)에서 일치하는 항목을 사용하며, 이 파일은 소유자만 읽을 수 있어야
-합니다.
+URL은 거부됩니다. 쿼리 파라미터 이름은 libpq를 따릅니다. `host`와 `port`는 URL의
+호스트와 포트를 대체합니다. 디렉터리 호스트는 그 안의 Unix 소켓에 연결하고,
+쉼표로 구분한 `port`는 여러 호스트에 호스트마다 포트 하나씩을 지정합니다. 쿼리에
+`host`를 쓰면 URL의 포트도 적용되지 않으므로 `port`도 쿼리에 지정하세요.
+`sslmode`, `sslrootcert`, `sslcert`, `sslkey`로 TLS를 설정합니다.
+`sslrootcert=system`은 JavaScript 런타임의 기본 신뢰 CA로 서버를 검증하며(운영체제
+인증서 저장소와 다를 수 있습니다), `sslmode` 값과 관계없이 `sslmode=verify-full`을
+적용합니다. 인증서 파일은 저장소의 클라이언트를 만들 때 읽으며, 읽을 수 없는
+파일이 있으면 URL이 거부됩니다. URL에 없는 값은 표준 `PG*` 환경 변수(`PGSSLMODE`
+포함)로 채웁니다. URL과 `PGPASSWORD`에 비밀번호가 없으면 `~/.pgpass`(또는
+`PGPASSFILE`이 가리키는 파일)에서 일치하는 항목을 사용하며, 이 파일에는 그룹과
+다른 사용자에 대한 권한이 없어야 합니다(예: 모드 `0600`).
 
 토큰은 Listmonk 관리자 UI에서 생성/관리할 수 있습니다.
 

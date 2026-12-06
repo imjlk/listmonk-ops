@@ -175,15 +175,19 @@ age); delete that lock file only after confirming the owning process is gone.
 `LISTMONK_OPS_WEBHOOK_DATABASE_URL` and `LISTMONK_OPS_SEQUENCE_DATABASE_URL`
 take a `postgres://` or `postgresql://` URL. Percent-encode reserved characters
 in the user name, password and host: a literal `%` is `%25`, and a URL that does
-not decode is rejected. As in libpq, the `host` and `port` query parameters
-replace the URL's host and port (a directory host connects to its Unix socket,
-and a comma-separated `port` gives each of several hosts its own port), and
-`sslmode`, `sslrootcert` (`system` for the system CAs), `sslcert` and `sslkey`
-configure TLS. The certificate files are read when a store's client is created,
-and one that cannot be read rejects the URL. Standard `PG*` environment
-variables fill in what the URL leaves out, `PGSSLMODE` included. With no
-password in the URL or `PGPASSWORD`, a matching entry in `~/.pgpass` (or the
-`PGPASSFILE` file) is used if only its owner can read the file.
+not decode is rejected. Query parameters use libpq's names. `host` and `port`
+replace the URL's host and port: a directory host connects to its Unix socket,
+and a comma-separated `port` lists one port for each of several hosts. With
+`host` in the query the URL's port no longer applies, so give `port` there too.
+`sslmode`, `sslrootcert`, `sslcert` and `sslkey` configure TLS.
+`sslrootcert=system` checks the server against the JavaScript runtime's default
+trusted CAs, which need not match the operating system's store, and forces
+`sslmode=verify-full` whatever `sslmode` says. The certificate files are read
+when a store's client is created, and one that cannot be read rejects the URL.
+Standard `PG*` environment variables fill in what the URL leaves out,
+`PGSSLMODE` included. With no password in the URL or `PGPASSWORD`, a matching
+entry in `~/.pgpass` (or the `PGPASSFILE` file) is used if the file grants no
+access to group or others (for example mode `0600`).
 
 You can create/manage tokens in the Listmonk admin UI.
 
