@@ -104,6 +104,14 @@ async function readReview<T>(read: () => Promise<T>, label: string): Promise<T> 
 		);
 	}
 }
+function reviewAudienceIncompleteMessage(deletedLists: boolean, unknownCounts: boolean): string | undefined {
+	if (deletedLists && unknownCounts) {
+		return "Some target lists were deleted and some list counts are unknown; audience estimate includes only known counts of lists that still exist";
+	}
+	if (deletedLists) return "Some target lists were deleted; audience estimate includes only lists that still exist";
+	if (unknownCounts) return "Some list counts are unknown; audience estimate includes only known counts";
+	return undefined;
+}
 function reviewData<T>(response: Parameters<typeof unwrapResponseData<T>>[0], label: string): T {
 	try {
 		return unwrapResponseData(response, label);
@@ -124,9 +132,17 @@ export async function buildCampaignReview(client: CampaignPreflightClient, input
 	if (campaign.id !== input.campaign_id) throw new Error("Campaign review identity mismatch");
 	const entries = campaign.lists ?? [];
 	if (entries.length > MAX_REVIEW_LISTS) throw new Error("Campaign review supports at most 100 target lists");
-	const listIds = [...new Set(entries.map((entry) => id.parse(entry.id)))].sort(
-		(a, b) => a - b,
-	);
+	// Listmonk keeps a deleted target list's name with a null ID
+	// (campaign_lists.list_id is ON DELETE SET NULL). Like preflight, skip
+	// entries without a positive ID; they are reported as warnings below.
+	const deletedListNames: Array<string | null> = [];
+	const targetListIds = new Set<number>();
+	for (const entry of entries) {
+		const listId = id.safeParse(entry.id);
+		if (listId.success) targetListIds.add(listId.data);
+		else deletedListNames.push(boundedText(entry.name));
+	}
+	const listIds = [...targetListIds].sort((a, b) => a - b);
 	const lists: CampaignReviewSnapshot["lists"] = [];
 	const listResponses = new Map<number, Awaited<ReturnType<ListmonkClient["list"]["getById"]>>>();
 	for (const listId of listIds) {
@@ -198,12 +214,26 @@ export async function buildCampaignReview(client: CampaignPreflightClient, input
 	const template = templateResponse && "data" in templateResponse
 		? templateResponse.data
 		: undefined;
-	if (lists.some((list) => list.subscriber_count === null)) {
+	for (const name of deletedListNames) {
 		preflight.checks.push({
-		id: "review_audience_incomplete",
-		level: "warn",
-		message: "Some list counts are unknown; audience estimate includes only known counts",
-	});
+			id: "review_deleted_list",
+			level: "warn",
+			message: name?.trim()
+				? `Target list ${JSON.stringify(name)} was deleted and is excluded from the audience estimate`
+				: "A deleted target list (name unavailable) is excluded from the audience estimate",
+		});
+		preflight.summary.warn += 1;
+	}
+	const audienceIncomplete = reviewAudienceIncompleteMessage(
+		deletedListNames.length > 0,
+		lists.some((list) => list.subscriber_count === null),
+	);
+	if (audienceIncomplete) {
+		preflight.checks.push({
+			id: "review_audience_incomplete",
+			level: "warn",
+			message: audienceIncomplete,
+		});
 		preflight.summary.warn += 1;
 	}
 	const snapshot = campaignReviewSnapshotSchema.parse({

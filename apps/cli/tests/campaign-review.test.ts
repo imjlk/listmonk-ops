@@ -17,8 +17,10 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
  const path = new URL(request.url).pathname;
  calls.push(`${request.method} ${path}`);
  if (request.method !== "GET") return new Response("Mutations forbidden", { status: 405 });
- if (path === "/api/campaigns/42/preview") return new Response("<p>Preview</p>", { headers: { "content-type": "text/html" } });
+ if (/^\/api\/campaigns\/4[23]\/preview$/.test(path)) return new Response("<p>Preview</p>", { headers: { "content-type": "text/html" } });
  if (path === "/api/campaigns/42") return Response.json({ data: { id: 42, uuid: "review-uuid", updated_at: "r1", name: "Review", subject: "Hello", body: "Body", status: "draft", lists: [{ id: 7 }] } });
+ // Listmonk 6.2 keeps a deleted target list's name with a null ID.
+ if (path === "/api/campaigns/43") return Response.json({ data: { id: 43, uuid: "deleted-list-uuid", updated_at: "r1", name: "Review", subject: "Hello", body: "Body", status: "draft", lists: [{ id: 7, name: "Audience" }, { id: null, name: "Retired list" }] } });
  if (path === "/api/lists/7") return Response.json({ data: { id: 7, name: "Audience", subscriber_count: 10 } });
  return new Response("Not found", { status: 404 });
 } });
@@ -26,7 +28,7 @@ afterAll(async () => {
 	await server.stop(true);
 	rmSync(directory, { recursive: true, force: true });
 });
-async function run(args: string[]) {
+async function run(args: string[], campaignId = "42") {
 	const child = Bun.spawn(
 		[
 			"bun",
@@ -34,7 +36,7 @@ async function run(args: string[]) {
 			"ops",
 			"campaign-review",
 			"--campaign-id",
-			"42",
+			campaignId,
 			"--format",
 			"json",
 			...args,
@@ -92,5 +94,23 @@ describe("campaign review CLI", () => {
 		const before = calls.length;
 		for (const path of [invalid, large]) expect((await run(["--compare", path])).code).not.toBe(0);
 		expect(calls.length).toBe(before);
+	}, 15000);
+	test("reports a deleted target list as a warning instead of failing", async () => {
+		const before = calls.length;
+		const review = await run([], "43");
+		expect(review.code).toBe(0);
+		expect(review.stderr).toBe("");
+		const result = JSON.parse(review.stdout);
+		expect(result.snapshot.lists).toEqual([
+			{ id: 7, name: "Audience", subscriber_count: 10 },
+		]);
+		expect(result.preflight.checks).toContainEqual({
+			id: "review_deleted_list",
+			level: "warn",
+			message: 'Target list "Retired list" was deleted and is excluded from the audience estimate',
+		});
+		expect(
+			calls.slice(before).filter((call) => call.startsWith("GET /api/lists/")),
+		).toEqual(["GET /api/lists/7"]);
 	}, 15000);
 });
