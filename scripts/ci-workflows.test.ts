@@ -62,9 +62,10 @@ type RenovateUpdate = {
 
 /**
  * Applies `packageRules` in order, as Renovate does: each matching rule sets
- * its options, so a later rule overrides an earlier one. Only exact-value
- * matchers used by renovate.json are modeled; any other matcher or a
- * glob/regex value throws instead of being ignored.
+ * its options, so a later rule overrides an earlier one, while `addLabels`
+ * accumulates across matching rules. Only exact-value matchers used by
+ * renovate.json are modeled; any other matcher or a glob/regex value throws
+ * instead of being ignored.
  */
 function effectiveRenovateOptions(
 	rules: readonly RenovateRule[],
@@ -96,7 +97,14 @@ function effectiveRenovateOptions(
 			});
 		if (!applies) continue;
 		for (const [key, value] of Object.entries(rule)) {
-			if (!isCondition(key) && key !== "description") options[key] = value;
+			if (isCondition(key) || key === "description") continue;
+			options[key] =
+				key === "addLabels"
+					? [
+							...(Array.isArray(options.addLabels) ? options.addLabels : []),
+							...(Array.isArray(value) ? value : []),
+						]
+					: value;
 		}
 	}
 	return options;
@@ -476,9 +484,9 @@ test.skipIf(!Bun.which("sha256sum"))(
 );
 
 test("Renovate never automerges GitHub Actions updates", () => {
-	// Actions run with write and npm publishing permissions. The generic
-	// patch/pin/digest automerge rule also matches them, so a later rule
-	// must turn automerge back off.
+	// Actions run with write and npm publishing permissions. The automerge
+	// rule is limited to npm/Bun, and a final github-actions rule turns
+	// automerge off even if a broader rule ever matches actions again.
 	const { packageRules } = JSON.parse(read("renovate.json")) as {
 		packageRules: RenovateRule[];
 	};
@@ -500,6 +508,9 @@ test("Renovate never automerges GitHub Actions updates", () => {
 		expect(options.automerge, updateType).toBe(false);
 		expect(options.minimumReleaseAge, updateType).toBe("7 days");
 		expect(options.groupName, updateType).toBe("github-actions");
+		// Labels only accumulate, so no rule may add `automerge` to an
+		// action PR that will not automerge.
+		expect(options.addLabels, updateType).not.toContain("automerge");
 	}
 
 	// npm and Bun patch, pin, and digest updates still automerge.
@@ -515,25 +526,41 @@ test("Renovate never automerges GitHub Actions updates", () => {
 			updateType,
 		});
 		expect(options.automerge, `${manager} ${updateType}`).toBe(true);
+		expect(options.addLabels, `${manager} ${updateType}`).toContain("automerge");
 		expect(options.minimumReleaseAge, `${manager} ${updateType}`).toBeUndefined();
 	}
 
-	// The order is what makes it work: ahead of the automerge rule, the same
-	// GitHub Actions rule would be overridden.
+	// The final rule is a backstop that works by order: if the automerge rule
+	// matched actions again, the rule after it would still win, and the same
+	// rule moved ahead of it would be overridden.
+	const automergeRule = packageRules.findIndex(
+		(rule) => rule.automerge === true,
+	);
 	const actionRule = packageRules.findIndex(
 		(rule) =>
 			rule.automerge === false &&
 			Array.isArray(rule.matchManagers) &&
 			rule.matchManagers.includes("github-actions"),
 	);
-	expect(actionRule).toBeGreaterThanOrEqual(0);
-	const reordered = [
-		packageRules[actionRule] ?? {},
-		...packageRules.filter((_, index) => index !== actionRule),
-	];
-	expect(effectiveRenovateOptions(reordered, action("digest")).automerge).toBe(
-		true,
+	expect(automergeRule).toBeGreaterThanOrEqual(0);
+	expect(actionRule).toBeGreaterThan(automergeRule);
+	const broadened = packageRules.map((rule, index) =>
+		index === automergeRule
+			? Object.fromEntries(
+					Object.entries(rule).filter(([key]) => key !== "matchManagers"),
+				)
+			: rule,
 	);
+	expect(effectiveRenovateOptions(broadened, action("digest")).automerge).toBe(
+		false,
+	);
+	const actionRuleFirst = [
+		broadened[actionRule] ?? {},
+		...broadened.filter((_, index) => index !== actionRule),
+	];
+	expect(
+		effectiveRenovateOptions(actionRuleFirst, action("digest")).automerge,
+	).toBe(true);
 });
 
 test("workflow scripts take event data from env, never from ${{ }} expressions", () => {

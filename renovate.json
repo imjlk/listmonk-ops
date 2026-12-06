@@ -41,6 +41,7 @@
 			"addLabels": ["dependencies", "runtime"]
 		},
 		{
+			"matchManagers": ["bun", "npm"],
 			"matchUpdateTypes": ["patch", "pin", "digest"],
 			"automerge": true,
 			"automergeType": "pr",
