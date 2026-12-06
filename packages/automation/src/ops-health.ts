@@ -246,7 +246,7 @@ const unavailableReasons: Record<string, string> = {
  schema_missing: "The listmonk-ops Postgres schema or a required table is missing; read-only inspection never creates or migrates it",
  schema_outdated: "The stored Postgres schema version is older than this release expects; the runtime repository migrates it on its own startup, read-only inspection does not",
  schema_unsupported: "The stored Postgres schema version is newer or unrecognized; use a listmonk-ops release that supports it",
- configuration_invalid: "The Postgres connection string was rejected: use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name or password as %25",
+ configuration_invalid: "The Postgres connection string was rejected: use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name, password or host as %25",
  postgres_unreachable: "Postgres could not be reached or the connection closed; no state was inferred",
  postgres_auth_failed: "Postgres rejected the configured credentials",
  postgres_timeout: "Read-only inspection exceeded its statement or lock timeout or its overall deadline; retry later rather than treating the store as healthy",

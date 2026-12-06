@@ -42,7 +42,7 @@ export type PostgresReadOnlyInspectionState =
 
 const errorMessages: Record<PostgresReadOnlyErrorCode, string> = {
 	configuration_invalid:
-		"Postgres connection string was rejected: use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name or password as %25",
+		"Postgres connection string was rejected: use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name, password or host as %25",
 	postgres_unreachable: "Postgres could not be reached or the connection closed",
 	postgres_auth_failed: "Postgres rejected the configured credentials",
 	postgres_timeout:
