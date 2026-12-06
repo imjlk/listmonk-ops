@@ -171,6 +171,19 @@ export LISTMONK_OPS_PROVIDER_CONFIG="$HOME/.listmonk-ops/providers.json"
 소유 프로세스가 더 이상 실행 중이지 않음을 확인한 뒤에만 해당 잠금 파일을
 삭제하세요.
 
+`LISTMONK_OPS_WEBHOOK_DATABASE_URL`과 `LISTMONK_OPS_SEQUENCE_DATABASE_URL`에는
+`postgres://` 또는 `postgresql://` URL을 지정합니다. 사용자 이름, 비밀번호,
+호스트의 예약 문자는 퍼센트 인코딩하세요(`%` 문자 자체는 `%25`). 디코딩되지 않는
+URL은 거부됩니다. libpq와 마찬가지로 쿼리 파라미터 `host`와 `port`는 URL의
+호스트와 포트를 대체하고(디렉터리 호스트는 그 안의 Unix 소켓에 연결하며, 쉼표로
+구분한 `port`는 여러 호스트에 각각의 포트를 지정합니다), `sslmode`,
+`sslrootcert`(시스템 CA는 `system`), `sslcert`, `sslkey`로 TLS를 설정합니다.
+인증서 파일은 저장소의 클라이언트를 만들 때 읽으며, 읽을 수 없는 파일이 있으면
+URL이 거부됩니다. URL에 없는 값은 표준 `PG*` 환경 변수(`PGSSLMODE` 포함)로
+채웁니다. URL과 `PGPASSWORD`에 비밀번호가 없으면 `~/.pgpass`(또는 `PGPASSFILE`이
+가리키는 파일)에서 일치하는 항목을 사용하며, 이 파일은 소유자만 읽을 수 있어야
+합니다.
+
 토큰은 Listmonk 관리자 UI에서 생성/관리할 수 있습니다.
 
 `LISTMONK_TIMEOUT`과 `LISTMONK_RETRIES`는 CLI와 MCP 서버 모두에 적용되며 엄격하게
@@ -1904,7 +1917,7 @@ listmonk-cli ops health --scope sequences --at 2026-11-07T00:00:00Z --worker-sta
 
 심볼릭 링크가 아닌 일반 파일만 **4 MiB**까지 읽고, 각 컬렉션을 저장 순서 앞부분부터 `scan_limit`개(기본 1000, 최대 10000) 조사합니다. `coverage`에 전체/조사/잘림을 따로 표시하며 잘린 개수는 하한값입니다. `complete`는 조사 완전성이지 전송 가능성 보장이 아닙니다. 필수 메타데이터 오류·버전 불일치·누락·과대·읽기 오류·읽는 중 변경은 unavailable입니다. 전체 페이로드/리비전 토폴로지를 검증하지 않습니다.
 
-`LISTMONK_OPS_SEQUENCE_DATABASE_URL` / `LISTMONK_OPS_WEBHOOK_DATABASE_URL`로 Postgres를 선택하면 health는 런타임 저장소(쓰기 전에 advisory lock 아래에서 스키마를 준비)를 **절대** 열지 않습니다. 대신 저장소마다 연결 하나로 `REPEATABLE READ, READ ONLY` 트랜잭션 하나를 열고(statement 5초 / lock 1초 타임아웃, 전체 기한 30초: 기한이 지나도 끝나지 않은 읽기는 중단하고 연결을 강제로 닫아 `postgres_timeout`으로 보고), 먼저 `listmonk_ops` 테이블과 저장된 스키마 버전을 확인한 뒤 분류에 필요한 컬럼만 제한된 `SELECT`로 읽습니다(`LIMIT scan_limit`, `coverage`용 정확한 `count(*)` 합계 포함): 정의 `id`/`status`, 등록 `sequence_id`·`status`·`next_run_at`·`lease_expires_at`와 `enrollment` jsonb의 `retryCount` 키, 엔드포인트 `id`·`enabled`·`circuit_state`·`circuit_open_until`, 전송 `endpoint_id`·`status`·`next_attempt_at`·`last_attempt_at`·`lease_expires_at`, 워커 `status`/`heartbeat_at`. ID는 레코드 연결에만 쓰이고 보고서에 나오지 않습니다. 정의/등록/엔드포인트는 생성 순서, 전송은 다음 시도 시각 순서, 워커는 최신 heartbeat 순서로 조사합니다. DDL, 마이그레이션, advisory·행 잠금, 행 쓰기를 실행하지 않습니다. 단, 일반 `SELECT`도 `ACCESS SHARE` 테이블 잠금을 잡으므로 동시에 DDL이 실행되면 lock 타임아웃까지 기다릴 수 있으며(`postgres_timeout`으로 보고). 리더는 `SELECT`가 아닌 문장을 전송 전에 거부합니다. 트랜잭션 안에서는 단일 `SELECT`/`WITH` 쿼리만 extended protocol로 보내므로 한 문자열에 두 번째 명령을 실을 수 없으며, `SELECT … INTO`, 행 잠금, 그리고 READ ONLY로 막히지 않는 부작용이 있는 함수(advisory lock, `pg_notify`, 다른 백엔드에 보내는 신호, `dblink`, large object 등)도 거부합니다. 스키마 누락(`schema_missing`), 구버전(`schema_outdated`), 신버전/인식 불가(`schema_unsupported`)와 연결·인증·타임아웃·권한 실패(`postgres_unreachable`, `postgres_auth_failed`, `postgres_timeout`, `postgres_permission_denied` 등)는 정제된 코드만 담아 **unknown**으로 표시하며, 연결 문자열과 서버 오류 문구는 보고서에 포함하지 않습니다. 형식이 잘못되었거나 드라이버가 거부하는 옵션이 담긴 연결 문자열은 `configuration_invalid`입니다. 사용자 이름, 비밀번호, 호스트의 예약 문자는 퍼센트 인코딩하세요(`%` 문자 자체는 `%25`). 다른 백엔드로 우회하지 않습니다. 전용 읽기 전용 역할 사용을 권장합니다(필수 아님):
+`LISTMONK_OPS_SEQUENCE_DATABASE_URL` / `LISTMONK_OPS_WEBHOOK_DATABASE_URL`로 Postgres를 선택하면 health는 런타임 저장소(쓰기 전에 advisory lock 아래에서 스키마를 준비)를 **절대** 열지 않습니다. 대신 저장소마다 연결 하나로 `REPEATABLE READ, READ ONLY` 트랜잭션 하나를 열고(statement 5초 / lock 1초 타임아웃, 전체 기한 30초: 기한이 지나도 끝나지 않은 읽기는 중단하고 연결을 강제로 닫아 `postgres_timeout`으로 보고), 먼저 `listmonk_ops` 테이블과 저장된 스키마 버전을 확인한 뒤 분류에 필요한 컬럼만 제한된 `SELECT`로 읽습니다(`LIMIT scan_limit`, `coverage`용 정확한 `count(*)` 합계 포함): 정의 `id`/`status`, 등록 `sequence_id`·`status`·`next_run_at`·`lease_expires_at`와 `enrollment` jsonb의 `retryCount` 키, 엔드포인트 `id`·`enabled`·`circuit_state`·`circuit_open_until`, 전송 `endpoint_id`·`status`·`next_attempt_at`·`last_attempt_at`·`lease_expires_at`, 워커 `status`/`heartbeat_at`. ID는 레코드 연결에만 쓰이고 보고서에 나오지 않습니다. 정의/등록/엔드포인트는 생성 순서, 전송은 다음 시도 시각 순서, 워커는 최신 heartbeat 순서로 조사합니다. DDL, 마이그레이션, advisory·행 잠금, 행 쓰기를 실행하지 않습니다. 단, 일반 `SELECT`도 `ACCESS SHARE` 테이블 잠금을 잡으므로 동시에 DDL이 실행되면 lock 타임아웃까지 기다릴 수 있으며(`postgres_timeout`으로 보고). 리더는 `SELECT`가 아닌 문장을 전송 전에 거부합니다. 트랜잭션 안에서는 단일 `SELECT`/`WITH` 쿼리만 extended protocol로 보내므로 한 문자열에 두 번째 명령을 실을 수 없으며, `SELECT … INTO`, 행 잠금, 그리고 READ ONLY로 막히지 않는 부작용이 있는 함수(advisory lock, `pg_notify`, 다른 백엔드에 보내는 신호, `dblink`, large object 등)도 거부합니다. 스키마 누락(`schema_missing`), 구버전(`schema_outdated`), 신버전/인식 불가(`schema_unsupported`)와 연결·인증·타임아웃·권한 실패(`postgres_unreachable`, `postgres_auth_failed`, `postgres_timeout`, `postgres_permission_denied` 등)는 정제된 코드만 담아 **unknown**으로 표시하며, 연결 문자열과 서버 오류 문구는 보고서에 포함하지 않습니다. 형식이 잘못되었거나, 드라이버가 거부하는 옵션 또는 읽을 수 없는 인증서 파일이 담긴 연결 문자열은 `configuration_invalid`입니다. 사용자 이름, 비밀번호, 호스트의 예약 문자는 퍼센트 인코딩하세요(`%` 문자 자체는 `%25`). 다른 백엔드로 우회하지 않습니다. 전용 읽기 전용 역할 사용을 권장합니다(필수 아님):
 
 ```sql
 CREATE ROLE listmonk_ops_health LOGIN PASSWORD '…';
