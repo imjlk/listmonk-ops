@@ -47,7 +47,7 @@ export default defineGroup({
   },
   handler: async ({ flags, ...args }) => {
    // Reject an unusable destination before any remote read instead of
-   // discarding a collected review at the end.
+   // after the review.
    if (flags["snapshot-output"]) await assertNewPrivateSnapshotDestination(flags["snapshot-output"]);
    let previous: unknown;
    if (flags.compare) {
@@ -60,11 +60,14 @@ export default defineGroup({
    const result = await invokeCampaignReviewOperation({ client }, {
     campaign_id: flags["campaign-id"], max_audience: flags["max-audience"], previous_snapshot: previous,
    });
+   // Print first so a failure that only publishing can detect, such as a
+   // destination created during the review, still keeps the review and
+   // exits nonzero.
+   getOutput().json(result);
    if (flags["snapshot-output"]) {
     // Publish complete bytes atomically; never replace existing files or symlinks.
     await writeNewPrivateSnapshot(flags["snapshot-output"], `${JSON.stringify(result.snapshot, null, 2)}\n`);
    }
-   getOutput().json(result);
   },
  }),
  defineCommand({

@@ -1,9 +1,11 @@
+import { constants } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
-import { link, lstat, mkdtemp, open, rm, stat } from "node:fs/promises";
+import { access, link, lstat, mkdtemp, open, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 type StagedSnapshotFile = Pick<FileHandle, "close" | "sync" | "writeFile">;
 type SnapshotFiles = {
+	access: typeof access;
 	link: typeof link;
 	lstat: typeof lstat;
 	mkdtemp: typeof mkdtemp;
@@ -11,7 +13,7 @@ type SnapshotFiles = {
 	rm: typeof rm;
 	stat: typeof stat;
 };
-const files: SnapshotFiles = { link, lstat, mkdtemp, open, rm, stat };
+const files: SnapshotFiles = { access, link, lstat, mkdtemp, open, rm, stat };
 
 function errorCode(error: unknown): string | undefined {
 	const code = typeof error === "object" && error !== null && "code" in error
@@ -47,12 +49,13 @@ function snapshotOutputError(destination: string, error: unknown): unknown {
 /**
  * Fail before any remote read when a snapshot could not be published at
  * `path`: nothing may exist there, not even a dangling symlink, and its parent
- * must be an existing directory. Publication still links atomically, so a
- * destination created after this check is never overwritten.
+ * must be an existing directory the user may create entries in. Publication
+ * still links atomically, so a destination created after this check is never
+ * overwritten.
  */
 export async function assertNewPrivateSnapshotDestination(
 	path: string,
-	io: Pick<SnapshotFiles, "lstat" | "stat"> = files,
+	io: Pick<SnapshotFiles, "access" | "lstat" | "stat"> = files,
 ): Promise<void> {
 	const destination = resolve(path);
 	const directory = dirname(destination);
@@ -63,6 +66,11 @@ export async function assertNewPrivateSnapshotDestination(
 		throw snapshotOutputError(destination, error);
 	}
 	if (!isDirectory) throw new Error(`Snapshot output parent is not a directory: ${directory}`);
+	try {
+		await io.access(directory, constants.W_OK | constants.X_OK);
+	} catch (error) {
+		throw snapshotOutputError(destination, error);
+	}
 	try {
 		await io.lstat(destination);
 	} catch (error) {
@@ -109,5 +117,15 @@ export async function writeNewPrivateSnapshot(path: string, content: string, io:
 		);
 		throw snapshotOutputError(destination, error);
 	}
-	await io.rm(temporary, { recursive: true, force: true });
+	try {
+		await io.rm(temporary, { recursive: true, force: true });
+	} catch (error) {
+		// The snapshot is already published, so do not fail the write. The
+		// leftover directory holds a second link to the private snapshot;
+		// name it so it can be removed.
+		const code = errorCode(error);
+		console.warn(
+			`Snapshot saved to ${destination}, but its staging directory could not be removed${code ? ` (${code})` : ""}: ${temporary}`,
+		);
+	}
 }

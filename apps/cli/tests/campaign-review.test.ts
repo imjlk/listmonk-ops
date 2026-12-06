@@ -14,12 +14,20 @@ import { fileURLToPath } from "node:url";
 const cliDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const directory = mkdtempSync(join(tmpdir(), "campaign-review-cli-"));
 const calls: string[] = [];
+// Campaign 44's final revision read creates this path, as a concurrent
+// writer could after the destination pre-check.
+const racedSnapshot = join(directory, "raced.json");
+let campaign44Reads = 0;
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
  const path = new URL(request.url).pathname;
  calls.push(`${request.method} ${path}`);
  if (request.method !== "GET") return new Response("Mutations forbidden", { status: 405 });
- if (/^\/api\/campaigns\/4[23]\/preview$/.test(path)) return new Response("<p>Preview</p>", { headers: { "content-type": "text/html" } });
+ if (/^\/api\/campaigns\/4[234]\/preview$/.test(path)) return new Response("<p>Preview</p>", { headers: { "content-type": "text/html" } });
  if (path === "/api/campaigns/42") return Response.json({ data: { id: 42, uuid: "review-uuid", updated_at: "r1", name: "Review", subject: "Hello", body: "Body", status: "draft", lists: [{ id: 7 }] } });
+ if (path === "/api/campaigns/44") {
+  if (++campaign44Reads === 2) writeFileSync(racedSnapshot, "raced");
+  return Response.json({ data: { id: 44, uuid: "raced-uuid", updated_at: "r1", name: "Review", subject: "Hello", body: "Body", status: "draft", lists: [{ id: 7 }] } });
+ }
  // Listmonk 6.2 keeps a deleted target list's name with a null ID.
  if (path === "/api/campaigns/43") return Response.json({ data: { id: 43, uuid: "deleted-list-uuid", updated_at: "r1", name: "Review", subject: "Hello", body: "Body", status: "draft", lists: [{ id: 7, name: "Audience" }, { id: null, name: "Retired list" }] } });
  if (path === "/api/lists/7") return Response.json({ data: { id: 7, name: "Audience", subscriber_count: 10 } });
@@ -120,6 +128,22 @@ describe("campaign review CLI", () => {
 			readdirSync(directory).filter((name) => name.startsWith(".campaign-review-")),
 		).toEqual([]);
 	}, 20000);
+	test("keeps the collected review on stdout when publishing finds a new destination", async () => {
+		const review = await run(["--snapshot-output", racedSnapshot], "44");
+		expect(campaign44Reads).toBe(2);
+		expect(review.code).not.toBe(0);
+		expect(JSON.parse(review.stdout).snapshot).toMatchObject({
+			campaign_id: 44,
+			campaign_uuid: "raced-uuid",
+		});
+		expect(JSON.parse(review.stderr).error.message).toBe(
+			`Snapshot output already exists and is never overwritten; choose a new path: ${racedSnapshot}`,
+		);
+		expect(readFileSync(racedSnapshot, "utf8")).toBe("raced");
+		expect(
+			readdirSync(directory).filter((name) => name.startsWith(".campaign-review-")),
+		).toEqual([]);
+	}, 15000);
 	test("reports a deleted target list as a warning instead of failing", async () => {
 		const before = calls.length;
 		const review = await run([], "43");

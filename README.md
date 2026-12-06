@@ -357,7 +357,7 @@ Interactive prompts and `ops digest --markdown-only` require `--format human`.
 
 ### Campaign review package (no send)
 
-Snapshot output is checked before anything is read from Listmonk: nothing may exist at the path yet (not even a symlink) and its directory must exist, so an unusable path fails at once instead of after the review. The snapshot is then staged privately beside its destination, flushed to disk, and atomically published without replacing existing files or symlinks. A failed staging write leaves the destination absent; filesystems without hard-link support fail closed. Because snapshots are never overwritten, save a refreshed snapshot to a new path when comparing.
+Snapshot output is checked before anything is read from Listmonk: nothing may exist at the path yet (not even a symlink) and its directory must exist and be writable, so an unusable path fails at once instead of after the review. The review is printed before the snapshot is saved, so a failure that only saving can detect (for example, a file created at the path during the review) still prints the review and then exits nonzero. The snapshot is staged privately beside its destination, flushed to disk, and atomically published without replacing existing files or symlinks. A failed staging write leaves the destination absent; filesystems without hard-link support fail closed. Because snapshots are never overwritten, save a refreshed snapshot to a new path when comparing.
 
 ```bash
 listmonk-cli ops campaign-review --campaign-id 42 --snapshot-output review-42.json
