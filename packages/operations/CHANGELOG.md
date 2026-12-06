@@ -1,5 +1,21 @@
 # @listmonk-ops/operations
 
+## 0.23.0 — 2026-12-06
+
+### Fixed
+
+- [3efda44](https://github.com/imjlk/listmonk-ops/commit/3efda4459f33b706a0a4f9d03b3f2ae178bc94ba) Document the one write that a campaign review causes inside Listmonk. Listmonk renders the preview through its link tracking, which upserts each tracked link it has not cached yet into its `links` table unless `privacy.disable_tracking` is on; `ops preflight` and `campaigns preview` render the same way. The write is idempotent, so `ops.campaign.review` (`listmonk_ops_campaign_review`) stays marked read-only, and its description and the review's `limitations` now state it. The retry reasons of `ops.campaign.review`, `ops.campaign.preflight` and `campaigns.preview` state it too, so the operation catalog no longer claims that preflight and preview never change Listmonk. The `ops.campaign.review` spec now reports `since` 0.21.0, the release that introduced it, instead of 0.10.0. The MCP README lists `listmonk_ops_campaign_review` and `listmonk_ops_health`, and the automation README mentions the campaign review exports. — Thanks @imjlk!
+- [2863ca3](https://github.com/imjlk/listmonk-ops/commit/2863ca3822a8136d3cf63e085da830c29e7937b2) The `ops.health` operation spec's `since` now names 0.21.0, the release that first shipped it, instead of 0.10.0. — Thanks @imjlk!
+- [1906368](https://github.com/imjlk/listmonk-ops/commit/1906368885d28ea0c692508051a16c52ccb23986) The `sequences.simulate` operation spec now reports `since: "0.21.0"`, the `@listmonk-ops/operations` release that first shipped the no-send sequence simulator, instead of `0.10.0`. The generated `operations.md`, `operations-spec.json` and schema snapshot are regenerated to match. The operation contract and behavior are unchanged. — Thanks @imjlk!
+
+### Added
+
+- [35437ef](https://github.com/imjlk/listmonk-ops/commit/35437ef14938e499ebfc340305122e9fdb8d00e0) `listmonk-cli status` now prints its JSON report when the configured API token cannot be used, for example when `LISTMONK_API_TOKEN_FILE` points at a missing or empty file, instead of exiting with an error before any report. The report sets `listmonk.credentials_configured` to false, explains why in the new optional `listmonk.credential_error` field, and lists setup `next_actions`. Status then sends no credential and checks only public health. The default exit stays 0, and `--check` exits nonzero. The reason names the setting, plus the errno code when a file cannot be opened or read, for example `The token file set by LISTMONK_API_TOKEN_FILE could not be opened (ENOENT: file does not exist)`, and never the file path, token, or file contents. `@listmonk-ops/common` adds `ListmonkCredentialError` and `describeListmonkCredentialError` for that reason, and `@listmonk-ops/operations` adds the `target.credentialError` status input and `describeListmonkCredentialSetup` for shared setup guidance. — Thanks @imjlk!
+
+### Patch changes
+
+- Updated dependencies: common@0.8.0
+
 ## 0.22.0 — 2026-12-06
 
 ### Minor changes
