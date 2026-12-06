@@ -91,8 +91,9 @@ PR 검증:
    `bun run check`와 `bun run test`를 실행한 뒤, OIDC trusted publishing과
    provenance로 npm 패키지를 배포하고 패키지 버전 태그를 push합니다.
 
-메인테이너는 `workflow_dispatch`로 워크플로를 수동 실행할 수도 있습니다. 이때는
-CI 성공 조건을 건너뛰지만, 배포 전 빌드·검사·테스트 단계는 그대로 실행됩니다.
+메인테이너는 `main`에서 `workflow_dispatch`로 워크플로를 수동 실행할 수도
+있습니다. 이때는 CI 성공 조건을 건너뛰지만, 배포 전 빌드·검사·테스트 단계는
+그대로 실행됩니다. 다른 브랜치나 태그에서 실행하면 모든 작업을 건너뜁니다.
 
 CLI 바이너리 릴리즈:
 

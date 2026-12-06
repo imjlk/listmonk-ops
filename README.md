@@ -673,6 +673,17 @@ npm Trusted Publishing setup required (one-time on npm):
 - Repository: `imjlk/listmonk-ops`
 - Workflow file: `.github/workflows/sampo-release-publish.yml`
 
+Manual runs (`workflow_dispatch`) of the release workflow act only on `main`;
+a dispatch from any other branch or tag skips every job. The workflow pins
+Sampo's release branch to `main`, so this ref guard is what stops a manual run
+from publishing another branch.
+
+Recommended owner hardening, not configured in this repository: create a
+protected GitHub environment that only `main` can deploy to, set it as the
+publishing job's `environment:`, and enter the same environment name in the npm
+trusted publisher settings. Change the workflow and the npm setting together:
+once npm expects an environment, it rejects OIDC tokens from runs without it.
+
 ## Dependency Automation
 
 This repository uses Renovate for npm/Bun/GitHub Actions updates.

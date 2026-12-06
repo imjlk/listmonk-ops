@@ -3,6 +3,105 @@ import { readFileSync } from "node:fs";
 const root = new URL("../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf8");
 
+/**
+ * Evaluates the subset of GitHub Actions expression syntax that these job
+ * conditions use: context paths, string and boolean literals, `!`, `==`,
+ * `!=`, `&&`, `||`, parentheses and `always()`. Strings compare
+ * case-insensitively, as on GitHub. Any other syntax throws, so a new
+ * construct fails the test instead of being misread.
+ */
+function evaluateCondition(expression: string, context: object): boolean {
+	const source = expression.trim();
+	const tokens: string[] = [];
+	const tokenPattern =
+		/\s*('(?:[^']|'')*'|&&|\|\||==|!=|!|\(|\)|[A-Za-z_][\w.-]*)/y;
+	while (tokenPattern.lastIndex < source.length) {
+		const token = tokenPattern.exec(source)?.[1];
+		if (token === undefined) {
+			throw new Error(`Unsupported expression syntax: ${source}`);
+		}
+		tokens.push(token);
+	}
+	let position = 0;
+	const take = (expected?: string): string => {
+		const token = tokens[position];
+		if (token === undefined || (expected !== undefined && token !== expected)) {
+			throw new Error(`Expected ${expected ?? "a token"} in: ${source}`);
+		}
+		position += 1;
+		return token;
+	};
+	const isTruthy = (value: unknown) =>
+		value !== false &&
+		value !== 0 &&
+		value !== "" &&
+		value !== null &&
+		value !== undefined;
+	const lookup = (path: string): unknown =>
+		path
+			.split(".")
+			.reduce<unknown>(
+				(value, key) =>
+					value !== null && typeof value === "object"
+						? (value as Record<string, unknown>)[key]
+						: undefined,
+				context,
+			);
+
+	function primary(): unknown {
+		const token = take();
+		if (token === "(") {
+			const value = disjunction();
+			take(")");
+			return value;
+		}
+		if (token === "!") return !isTruthy(primary());
+		if (token.startsWith("'")) return token.slice(1, -1).replaceAll("''", "'");
+		if (token === "true" || token === "false") return token === "true";
+		if (tokens[position] === "(") {
+			take("(");
+			take(")");
+			if (token === "always") return true;
+			throw new Error(`Unsupported function ${token}() in: ${source}`);
+		}
+		return lookup(token);
+	}
+	function comparison(): unknown {
+		const left = primary();
+		const operator = tokens[position];
+		if (operator !== "==" && operator !== "!=") return left;
+		take();
+		const right = primary();
+		const equal =
+			String(left ?? "").toLowerCase() === String(right ?? "").toLowerCase();
+		return operator === "==" ? equal : !equal;
+	}
+	function conjunction(): unknown {
+		let value = comparison();
+		while (tokens[position] === "&&") {
+			take();
+			const right = comparison();
+			value = isTruthy(value) ? right : value;
+		}
+		return value;
+	}
+	function disjunction(): unknown {
+		let value = conjunction();
+		while (tokens[position] === "||") {
+			take();
+			const right = conjunction();
+			value = isTruthy(value) ? value : right;
+		}
+		return value;
+	}
+
+	const result = disjunction();
+	if (position !== tokens.length) {
+		throw new Error(`Unexpected ${tokens[position]} in: ${source}`);
+	}
+	return isTruthy(result);
+}
+
 test("CI reuses the full build without removing binary or integration coverage", () => {
 	const workflow = read(".github/workflows/ci.yml");
 	expect(workflow.indexOf("run: bun run build")).toBeLessThan(
@@ -50,6 +149,102 @@ test("Sampo release checks packed declarations before publishing", () => {
 	expect(build).toBeGreaterThanOrEqual(0);
 	expect(verification).toBeGreaterThan(build);
 	expect(publish).toBeGreaterThan(verification);
+});
+
+test("Sampo release jobs act on a manual run only from main", () => {
+	// SAMPO_RELEASE_BRANCH overrides Sampo's own release-branch check, so the
+	// job conditions are what stop a dispatch from publishing another ref.
+	const workflow = Bun.YAML.parse(
+		read(".github/workflows/sampo-release-publish.yml"),
+	) as { jobs: Record<string, { if?: unknown }> };
+	const repository = "imjlk/listmonk-ops";
+	// Every upstream job succeeded and asked for release-PR verification, so
+	// only the event and ref guards can turn a job off.
+	const needs = {
+		"release-and-publish": {
+			result: "success",
+			outputs: { release_sha: "0".repeat(40), verify_release_pr: "true" },
+		},
+		"verify-release-pr": { result: "success", outputs: {} },
+	};
+	const dispatch = (ref: string) => ({
+		github: { event_name: "workflow_dispatch", ref, repository, event: {} },
+		needs,
+	});
+	const ciRun = (run: Record<string, unknown> = {}) => ({
+		github: {
+			event_name: "workflow_run",
+			// For workflow_run, GitHub sets github.ref to the default branch.
+			ref: "refs/heads/main",
+			repository,
+			event: {
+				workflow_run: {
+					conclusion: "success",
+					head_branch: "main",
+					head_repository: { full_name: repository },
+					...run,
+				},
+			},
+		},
+		needs,
+	});
+
+	const jobs = Object.entries(workflow.jobs);
+	expect(jobs.map(([name]) => name)).toEqual(
+		expect.arrayContaining([
+			"release-and-publish",
+			"verify-release-pr",
+			"report-release-pr-ci",
+		]),
+	);
+	for (const [name, job] of jobs) {
+		expect(typeof job.if, name).toBe("string");
+		const condition = String(job.if);
+		for (const ref of [
+			"refs/heads/feature",
+			"refs/heads/sampo/release",
+			"refs/tags/@listmonk-ops/cli-v0.21.0",
+		]) {
+			expect(evaluateCondition(condition, dispatch(ref)), `${name}: ${ref}`).toBe(
+				false,
+			);
+		}
+		expect(evaluateCondition(condition, dispatch("refs/heads/main")), name).toBe(
+			true,
+		);
+		expect(evaluateCondition(condition, ciRun()), name).toBe(true);
+	}
+
+	const publish = String(workflow.jobs["release-and-publish"]?.if);
+	expect(evaluateCondition(publish, ciRun({ conclusion: "failure" }))).toBe(
+		false,
+	);
+	expect(evaluateCondition(publish, ciRun({ head_branch: "feature" }))).toBe(
+		false,
+	);
+	expect(
+		evaluateCondition(
+			publish,
+			ciRun({ head_repository: { full_name: "someone/listmonk-ops" } }),
+		),
+	).toBe(false);
+});
+
+test("the job-condition evaluator follows GitHub expression semantics", () => {
+	const context = { github: { ref: "refs/heads/Main", event_name: "push" } };
+	expect(evaluateCondition("github.ref == 'refs/heads/main'", context)).toBe(
+		true,
+	);
+	expect(evaluateCondition("!(github.event_name == 'push')", context)).toBe(
+		false,
+	);
+	expect(
+		evaluateCondition("github.missing == '' && always() || false", context),
+	).toBe(true);
+	expect(evaluateCondition("'it''s' != 'it''s'", context)).toBe(false);
+	expect(() => evaluateCondition("success()", context)).toThrow();
+	expect(() => evaluateCondition("github.ref > 'a'", context)).toThrow();
+	expect(() => evaluateCondition("(github.ref", context)).toThrow();
 });
 
 test("built tests preserve per-package isolation and do not invoke build hooks", () => {

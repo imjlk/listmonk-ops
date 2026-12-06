@@ -659,6 +659,17 @@ npm Trusted Publishing 사전 설정(1회 필요):
 - Repository: `imjlk/listmonk-ops`
 - Workflow file: `.github/workflows/sampo-release-publish.yml`
 
+릴리스 워크플로의 수동 실행(`workflow_dispatch`)은 `main`에서만 동작하며,
+다른 브랜치나 태그에서 실행하면 모든 작업을 건너뜁니다. 워크플로가 Sampo의
+릴리스 브랜치를 `main`으로 고정하므로, 수동 실행이 다른 브랜치를 배포하지
+못하게 막는 것은 이 ref 조건입니다.
+
+권장 소유자 조치(이 저장소에는 설정되어 있지 않음): `main`만 배포할 수 있는
+보호된 GitHub environment를 만들고, 배포 작업의 `environment:`로 지정한 뒤,
+npm trusted publisher 설정에 같은 environment 이름을 입력하세요. 워크플로와
+npm 설정은 함께 바꿔야 합니다. npm에 environment를 지정하면 그 environment가
+없는 실행의 OIDC 토큰은 거부됩니다.
+
 ## 디펜던시 자동화
 
 이 저장소는 npm/Bun/GitHub Actions 업데이트에 Renovate를 사용합니다.

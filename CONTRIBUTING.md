@@ -92,9 +92,10 @@ After a merge to `main`:
    `bun run check` and `bun run test`, publishes the npm packages with OIDC
    trusted publishing and provenance, and pushes the package version tags.
 
-A maintainer can also start the workflow manually (`workflow_dispatch`). That
-skips the CI-success gate, but the build, check, and test steps still run
-before anything is published.
+A maintainer can also start the workflow manually (`workflow_dispatch`) from
+`main`. That skips the CI-success gate, but the build, check, and test steps
+still run before anything is published. A dispatch from any other branch or
+tag skips every job.
 
 CLI release binaries:
 
