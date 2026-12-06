@@ -344,6 +344,10 @@ Use `createFileSequenceRepository()` for a single host. Set
 workers, `SKIP LOCKED` claims, lease fencing, and shared transactional
 idempotency claims. Its `forReads()` view and `getRuntimeHealth()` read
 definitions, enrollments and health without creating or migrating the schema,
-in the same way as the webhook repository. Use the enrollment list/get
+in the same way as the webhook repository. Its claim store
+(`idempotencyStore`) has a `forReads()` view as well, which transactional
+record inspection uses: its `load()` and `get()` never create or migrate the
+schema. The claim store's own methods still set the schema up first, because a
+worker loads claims before it claims due work. Use the enrollment list/get
 operations to discover individual ambiguous or failed enrollment IDs before
 reconciliation.

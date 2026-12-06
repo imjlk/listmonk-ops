@@ -147,6 +147,14 @@ export interface TransactionalIdempotencyStore {
 	}): Promise<{ key: string; decision: "accepted" | "retry"; reconciledAt: string; revision?: string }>;
 	/** Called after a sequence enrollment has durably left its send step; removes its reconciliation event and accepted receipt. */
 	forgetReconciliation?(options: { key: string; targetHash: string }): Promise<void>;
+	/**
+	 * This store for record inspection. Its `load` and `get` never create,
+	 * initialize or migrate the store; the other methods behave as usual.
+	 * Inspection reads a store that leaves this out through its own `load`.
+	 * The file-backed store leaves it out: its `load` may create the file or
+	 * promote a version 1 document so that older releases fail closed.
+	 */
+	forReads?(): TransactionalIdempotencyStore;
 }
 
 /**

@@ -250,7 +250,7 @@ export const transactionalRecordsOperationSpec = defineOperationSpec({
 	resource: "message",
 	verb: "list",
 	title: "Inspect transactional send records",
-	description: "Inspect redacted idempotency records for the selected Listmonk target; may initialize or migrate the claim store.",
+	description: "Inspect redacted idempotency records for the selected Listmonk target; only reads a Postgres claim store, but may create the file claim store or upgrade a version 1 file.",
 	contract: {
 		input: transactionalRecordsInputContract,
 		output: transactionalRecordsOutputContract,
@@ -259,7 +259,7 @@ export const transactionalRecordsOperationSpec = defineOperationSpec({
 	policy: { confirmation: "never", audit: "required", dryRun: false },
 	retry: {
 		kind: "safe",
-		reason: "Inspection may migrate the local claim store, but never sends mail or changes a claim.",
+		reason: "Inspection may create the file claim store or upgrade a version 1 file, but never sends mail or changes a claim.",
 	},
 	agent: {
 		useWhen: [

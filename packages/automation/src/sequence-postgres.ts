@@ -499,11 +499,77 @@ async function sweepExpiredIdempotencyRecords(
 	`;
 }
 
+/**
+ * The sequence database's transactional claim store. Its own methods set the
+ * schema up first, through `ready`. Its `forReads()` view loads and gets
+ * through `readable` instead, which never creates or migrates the schema and
+ * reports an empty store while nothing has been stored.
+ */
 function createPostgresTransactionalIdempotencyStore(
 	sql: Sql,
 	ready: () => Promise<void>,
+	readable: () => Promise<boolean>,
 ): TransactionalIdempotencyStore {
-	return {
+	const initialized = async (): Promise<boolean> => {
+		await ready();
+		return true;
+	};
+	const loadWith =
+		(gate: () => Promise<boolean>) =>
+		async (): Promise<StoredTransactionalDocument> => {
+			if (!(await gate())) {
+				return {
+					version: 2,
+					records: Object.create(null),
+					reconciliations: [],
+				};
+			}
+			// Deliberately preserve expired records for read-only diagnostics and
+			// ambiguous-send reconciliation. Mutating paths sweep them under the
+			// shared advisory lock, matching the file-backed store contract.
+			const rows = await sql<IdempotencyRow[]>`
+				SELECT *
+				FROM listmonk_ops.sequence_idempotency_records
+			`;
+			const records: Record<string, TransactionalSendRecord> = Object.create(
+				null,
+			);
+			for (const row of rows) {
+				const record = toIdempotencyRecord(row);
+				records[record.key] = record;
+			}
+			const reconciliations = await sql<ReconciliationRow[]>`
+				SELECT key, target_hash, payload_hash, previous_status,
+					previous_revision::text, decision, reason, reconciled_at
+				FROM listmonk_ops.sequence_idempotency_reconciliations
+				ORDER BY id ASC
+			`;
+			return {
+				version: 2,
+				records,
+				reconciliations: reconciliations.map((row) => ({
+					key: row.key,
+					targetHash: row.target_hash,
+					payloadHash: row.payload_hash,
+					previousStatus: row.previous_status,
+					previousRevision: row.previous_revision,
+					decision: row.decision,
+					reason: row.reason,
+					reconciledAt: requiredTimestamp(row.reconciled_at),
+				})),
+			};
+		};
+	const getWith =
+		(gate: () => Promise<boolean>) =>
+		async (key: string): Promise<TransactionalSendRecord | undefined> => {
+			if (!(await gate())) return undefined;
+			const rows = await sql<IdempotencyRow[]>`
+				SELECT * FROM listmonk_ops.sequence_idempotency_records
+				WHERE key = ${key}
+			`;
+			return rows[0] ? toIdempotencyRecord(rows[0]) : undefined;
+		};
+	const store: TransactionalIdempotencyStore = {
 		async claim(options): Promise<TransactionalClaimResult> {
 			await ready();
 			const ttlMs = options.ttlMs ?? DEFAULT_TRANSACTIONAL_TTL_MS;
@@ -623,49 +689,11 @@ function createPostgresTransactionalIdempotencyStore(
 				`;
 			});
 		},
-		async load(): Promise<StoredTransactionalDocument> {
-			await ready();
-			// Deliberately preserve expired records for read-only diagnostics and
-			// ambiguous-send reconciliation. Mutating paths sweep them under the
-			// shared advisory lock, matching the file-backed store contract.
-			const rows = await sql<IdempotencyRow[]>`
-				SELECT *
-				FROM listmonk_ops.sequence_idempotency_records
-			`;
-			const records: Record<string, TransactionalSendRecord> = Object.create(null);
-			for (const row of rows) {
-				const record = toIdempotencyRecord(row);
-				records[record.key] = record;
-			}
-			const reconciliations = await sql<ReconciliationRow[]>`
-				SELECT key, target_hash, payload_hash, previous_status,
-					previous_revision::text, decision, reason, reconciled_at
-				FROM listmonk_ops.sequence_idempotency_reconciliations
-				ORDER BY id ASC
-			`;
-			return {
-				version: 2,
-				records,
-				reconciliations: reconciliations.map((row) => ({
-					key: row.key,
-					targetHash: row.target_hash,
-					payloadHash: row.payload_hash,
-					previousStatus: row.previous_status,
-					previousRevision: row.previous_revision,
-					decision: row.decision,
-					reason: row.reason,
-					reconciledAt: requiredTimestamp(row.reconciled_at),
-				})),
-			};
-		},
-		async get(key): Promise<TransactionalSendRecord | undefined> {
-			await ready();
-			const rows = await sql<IdempotencyRow[]>`
-				SELECT * FROM listmonk_ops.sequence_idempotency_records
-				WHERE key = ${key}
-			`;
-			return rows[0] ? toIdempotencyRecord(rows[0]) : undefined;
-		},
+		// The runtime's own reads set the schema up first, as its writes do: a
+		// worker loads claims before it claims due work, and a worker is what
+		// migrates an outdated schema. Inspection uses the `forReads()` view.
+		load: loadWith(initialized),
+		get: getWith(initialized),
 		async reconcile(options) {
 			await ready();
 			if (options.reason.trim().length < 10 || options.reason.length > 500 || /[\u0000-\u001f\u007f]/u.test(options.reason)) {
@@ -750,7 +778,15 @@ function createPostgresTransactionalIdempotencyStore(
 				`;
 			});
 		},
+		forReads: () => reads,
 	};
+	/** This store with a load and get that never create or migrate the schema. */
+	const reads: TransactionalIdempotencyStore = {
+		...store,
+		load: loadWith(readable),
+		get: getWith(readable),
+	};
+	return store;
 }
 
 /**
@@ -808,10 +844,10 @@ export function createPostgresSequenceRepository(
 	};
 	let readsVerified = false;
 	/**
-	 * Schema gate for read-only operations and runtime health. It never creates
-	 * or migrates the schema: it resolves false while nothing has been stored,
-	 * and throws a PostgresRuntimeSchemaError for a schema this release cannot
-	 * read as it is.
+	 * Schema gate for read-only operations, runtime health and transactional
+	 * record inspection. It never creates or migrates the schema: it resolves
+	 * false while nothing has been stored, and throws a
+	 * PostgresRuntimeSchemaError for a schema this release cannot read as it is.
 	 */
 	const readable = async (): Promise<boolean> => {
 		if (readsVerified) return true;
@@ -923,7 +959,11 @@ export function createPostgresSequenceRepository(
 
 	const repository: SequenceRepository = {
 		kind: "postgres",
-		idempotencyStore: createPostgresTransactionalIdempotencyStore(sql, ready),
+		idempotencyStore: createPostgresTransactionalIdempotencyStore(
+			sql,
+			ready,
+			readable,
+		),
 		listDefinitions: listDefinitionsWith(initialized),
 		getDefinition,
 		async createDefinition(definition) {

@@ -1581,13 +1581,24 @@ claim so delayed enrollment recovery remains possible, while bounding direct-sen
 approve retry while an earlier sender may still be active.
 When `LISTMONK_OPS_SEQUENCE_DATABASE_URL` is set, direct transactional sends,
 inspection, and reconciliation use the sequence PostgreSQL claim store. The
-version 3 schema migration preserves existing claims.
+version 3 schema migration preserves existing claims. Inspection only reads
+this store: it never creates or migrates the schema, so a role with the
+table-wide `SELECT` grant shown for `ops health` can run it. Before anything is
+stored it lists no records. On an older schema it fails and names both versions
+until the next write, such as a keyed send or a sequence worker, migrates it; on
+a newer or incomplete schema it fails and names the problem. Like the sequence
+read commands, each process keeps its first successful schema check or setup,
+so a long-running process such as the MCP server notices a schema that another
+release changes later only after it restarts.
 
 Without a sequence database, the store path defaults to
 `<resolved-data-directory>/transactional.json`; override it with
 `LISTMONK_OPS_TRANSACTIONAL_STORE`. Inspection may create or migrate this
 store. Version 1 files migrate to version 2 on the next store access; older binaries reject version 2 instead of
-silently discarding unresolved claims or decision history.
+silently discarding unresolved claims or decision history. Because of this
+file-store behavior, the MCP tool `listmonk_transactional_records` stays marked
+as mutating and audited, even though inspection only reads a PostgreSQL claim
+store.
 
 Both stores retain at most 10,000 records by default. Accepted and failed direct
 sends stay for their 24-hour TTL, accepted sequence-step receipts until their
@@ -2020,7 +2031,7 @@ GRANT USAGE ON SCHEMA listmonk_ops TO listmonk_ops_health;
 GRANT SELECT ON ALL TABLES IN SCHEMA listmonk_ops TO listmonk_ops_health;
 ```
 
-`GRANT … ON ALL TABLES` covers only the tables that exist when it runs. Run it after the runtime repositories have created the schema, which happens the first time a sequence or webhook worker or a command that writes to that store opens that database. Read commands never create it: `ops health`, `sequences simulate`, and the runtime status, list and get commands below. Those runtime reads also work with this role. Run it again after any upgrade that adds a table: for example, webhook schema v2 added `webhook_workers`. Until then, health on that store can fail with `postgres_permission_denied`. To cover future tables as well, the role that creates the runtime tables (the one in the runtime connection string), or a superuser, can run the following, with `listmonk_ops_runtime` replaced by that role:
+`GRANT … ON ALL TABLES` covers only the tables that exist when it runs. Run it after the runtime repositories have created the schema, which happens the first time a sequence or webhook worker or a command that writes to that store opens that database. Read commands never create it: `ops health`, `sequences simulate`, the runtime status, list and get commands below, and `tx records` on the sequence claim store. Those runtime reads and `tx records` also work with this role. Run it again after any upgrade that adds a table: for example, webhook schema v2 added `webhook_workers`. Until then, health on that store can fail with `postgres_permission_denied`. To cover future tables as well, the role that creates the runtime tables (the one in the runtime connection string), or a superuser, can run the following, with `listmonk_ops_runtime` replaced by that role:
 
 ```sql
 ALTER DEFAULT PRIVILEGES FOR ROLE listmonk_ops_runtime IN SCHEMA listmonk_ops
@@ -2029,7 +2040,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE listmonk_ops_runtime IN SCHEMA listmonk_ops
 
 If `CONNECT` on the database has been revoked from `PUBLIC`, also grant `CONNECT ON DATABASE` to the role.
 
-For a role used only by `ops health`, column grants can replace the table-wide `SELECT`. The role then reads only the columns that health uses, but the whole `enrollment` document stays readable, because health reads its `retryCount` key. Default privileges do not cover columns, so add a grant whenever an upgrade adds a column that health reads. `sequences simulate` also needs `SELECT (definition)` on `listmonk_ops.sequence_definitions`.
+For a role used only by `ops health`, column grants can replace the table-wide `SELECT`. The role then reads only the columns that health uses, but the whole `enrollment` document stays readable, because health reads its `retryCount` key. Default privileges do not cover columns, so add a grant whenever an upgrade adds a column that health reads. `sequences simulate` also needs `SELECT (definition)` on `listmonk_ops.sequence_definitions`. These grants leave out the transactional claim tables, so such a role cannot run `tx records`.
 
 ```sql
 GRANT SELECT (key, value) ON listmonk_ops.sequence_runtime_meta, listmonk_ops.webhook_runtime_meta TO listmonk_ops_health;
@@ -2224,7 +2235,8 @@ store. As with the webhook runtime, the read commands (`sequences status`,
 `sequences list`, `sequences get`, `sequences enrollments list`, `sequences
 enrollments get`, and their MCP tools) never create or migrate the schema.
 It also stores transactional idempotency claims in the
-same database so every worker observes one shared send decision. Like the
+same database so every worker observes one shared send decision; inspecting
+them with `tx records` does not create or migrate the schema either. Like the
 webhook runtime, it avoids named prepared statements for transaction-mode
 poolers such as PgBouncer and discards server notices instead of printing them.
 `sequences status` reports due work, ambiguity, leases,

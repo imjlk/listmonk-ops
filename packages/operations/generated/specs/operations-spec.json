@@ -2053,7 +2053,7 @@
           "stage": "normalized"
         }
       },
-      "description": "Inspect redacted idempotency records for the selected Listmonk target; may initialize or migrate the claim store.",
+      "description": "Inspect redacted idempotency records for the selected Listmonk target; only reads a Postgres claim store, but may create the file claim store or upgrade a version 1 file.",
       "effects": [
         {
           "kind": "write",
@@ -2081,7 +2081,7 @@
       "resource": "message",
       "retry": {
         "kind": "safe",
-        "reason": "Inspection may migrate the local claim store, but never sends mail or changes a claim."
+        "reason": "Inspection may create the file claim store or upgrade a version 1 file, but never sends mail or changes a claim."
       },
       "since": "0.18.0",
       "stability": "stable",

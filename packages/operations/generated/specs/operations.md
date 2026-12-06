@@ -80,7 +80,7 @@ Send a transactional email through Listmonk
 
 ## `transactional.list`
 
-Inspect redacted idempotency records for the selected Listmonk target; may initialize or migrate the claim store.
+Inspect redacted idempotency records for the selected Listmonk target; only reads a Postgres claim store, but may create the file claim store or upgrade a version 1 file.
 
 - Resource / verb: `message.list`
 - MCP tool: `listmonk_transactional_records`

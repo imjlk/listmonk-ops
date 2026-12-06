@@ -1502,14 +1502,25 @@ listmonk-cli tx reconcile --key ORDER_KEY --expected-revision REVISION \
 기존 발송이 진행 중일 가능성이 있다면 재시도를 허용하지 마세요.
 `LISTMONK_OPS_SEQUENCE_DATABASE_URL`을 설정하면 직접 transactional 발송,
 조회, 재조정도 sequence PostgreSQL claim 저장소를 사용합니다. Version 3 스키마
-마이그레이션은 기존 claim을 유지합니다.
+마이그레이션은 기존 claim을 유지합니다. 조회는 이 저장소를 읽기만 합니다.
+스키마를 만들거나 마이그레이션하지 않으므로 `ops health`에 안내한 테이블 전체
+`SELECT` 권한을 가진 역할로도 실행할 수 있습니다. 아직 저장된 것이 없으면
+레코드가 없다고 보고합니다. 이전 버전 스키마에서는 키 기반 발송이나 sequence
+worker 같은 다음 쓰기가 마이그레이션할 때까지 두 버전을 알려 주며 실패하고,
+더 새로운 버전이거나 일부가 빠진 스키마에서는 문제를 알려 주며 실패합니다.
+sequence 읽기 명령과 마찬가지로 각 프로세스는 처음 성공한 스키마 확인이나
+설정 결과를 계속 사용하므로, MCP 서버처럼 오래 실행되는 프로세스는 다른
+릴리스가 나중에 바꾼 스키마를 재시작한 뒤에야 알아챕니다.
 
 Sequence 데이터베이스를 사용하지 않을 때 저장소 경로 기본값은
 `<resolved-data-directory>/transactional.json`이며
 `LISTMONK_OPS_TRANSACTIONAL_STORE`로 재정의할 수 있습니다. 첫 조회에서
 저장소를 생성하거나 마이그레이션할 수 있습니다. Version 1 파일은
 다음 저장소 접근에서 version 2로 이전됩니다. 이전 바이너리는 version 2를
-거부하므로 미확정 claim이나 판단 이력을 조용히 삭제하지 않습니다.
+거부하므로 미확정 claim이나 판단 이력을 조용히 삭제하지 않습니다. 이런 파일
+저장소 동작 때문에, PostgreSQL claim 저장소에서는 조회가 읽기만 하더라도 MCP
+도구 `listmonk_transactional_records`는 계속 변경 도구이자 감사 대상으로
+표시됩니다.
 
 두 저장소 모두 기본적으로 최대 10,000개의 레코드를 보존합니다. 직접 발송의
 accepted와 failed 레코드는 24시간 TTL 동안, accepted sequence 단계 영수증은
@@ -1912,7 +1923,7 @@ GRANT USAGE ON SCHEMA listmonk_ops TO listmonk_ops_health;
 GRANT SELECT ON ALL TABLES IN SCHEMA listmonk_ops TO listmonk_ops_health;
 ```
 
-`GRANT … ON ALL TABLES`는 실행 시점에 존재하는 테이블에만 적용됩니다. 런타임 저장소가 스키마를 만든 뒤에 실행하세요. 스키마는 시퀀스나 웹훅의 워커 또는 그 저장소에 쓰는 명령이 해당 데이터베이스를 처음 열 때 만들어집니다. 읽기 명령은 스키마를 만들지 않습니다. `ops health`, `sequences simulate`, 그리고 아래의 런타임 status·목록·조회 명령이 그렇습니다. 이 런타임 읽기 명령도 이 역할로 실행할 수 있습니다. 테이블을 추가하는 업그레이드 뒤에도 다시 실행하세요. 예를 들어 웹훅 스키마 v2에서 `webhook_workers`가 추가되었습니다. 그 전까지 해당 저장소의 health는 `postgres_permission_denied`로 실패할 수 있습니다. 앞으로 만들어질 테이블까지 포함하려면 런타임 테이블을 만드는 역할(런타임 연결 문자열의 역할)이나 superuser가 다음을 실행합니다. `listmonk_ops_runtime`은 그 역할 이름으로 바꾸세요.
+`GRANT … ON ALL TABLES`는 실행 시점에 존재하는 테이블에만 적용됩니다. 런타임 저장소가 스키마를 만든 뒤에 실행하세요. 스키마는 시퀀스나 웹훅의 워커 또는 그 저장소에 쓰는 명령이 해당 데이터베이스를 처음 열 때 만들어집니다. 읽기 명령은 스키마를 만들지 않습니다. `ops health`, `sequences simulate`, 아래의 런타임 status·목록·조회 명령, 그리고 sequence claim 저장소에 대한 `tx records`가 그렇습니다. 이 런타임 읽기 명령과 `tx records`도 이 역할로 실행할 수 있습니다. 테이블을 추가하는 업그레이드 뒤에도 다시 실행하세요. 예를 들어 웹훅 스키마 v2에서 `webhook_workers`가 추가되었습니다. 그 전까지 해당 저장소의 health는 `postgres_permission_denied`로 실패할 수 있습니다. 앞으로 만들어질 테이블까지 포함하려면 런타임 테이블을 만드는 역할(런타임 연결 문자열의 역할)이나 superuser가 다음을 실행합니다. `listmonk_ops_runtime`은 그 역할 이름으로 바꾸세요.
 
 ```sql
 ALTER DEFAULT PRIVILEGES FOR ROLE listmonk_ops_runtime IN SCHEMA listmonk_ops
@@ -1921,7 +1932,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE listmonk_ops_runtime IN SCHEMA listmonk_ops
 
 데이터베이스의 `CONNECT` 권한을 `PUBLIC`에서 회수했다면 이 역할에 `CONNECT ON DATABASE`도 부여하세요.
 
-`ops health`에서만 쓰는 역할이라면 테이블 전체 `SELECT` 대신 컬럼 단위 권한을 줄 수 있습니다. 이 역할은 health가 쓰는 컬럼만 읽지만, health가 `retryCount` 키를 읽으므로 `enrollment` 문서 전체는 여전히 읽을 수 있습니다. 기본 권한(default privileges)은 컬럼에 적용되지 않으므로 업그레이드로 health가 읽는 컬럼이 추가되면 권한도 추가하세요. `sequences simulate`에는 `listmonk_ops.sequence_definitions`의 `SELECT (definition)`도 필요합니다.
+`ops health`에서만 쓰는 역할이라면 테이블 전체 `SELECT` 대신 컬럼 단위 권한을 줄 수 있습니다. 이 역할은 health가 쓰는 컬럼만 읽지만, health가 `retryCount` 키를 읽으므로 `enrollment` 문서 전체는 여전히 읽을 수 있습니다. 기본 권한(default privileges)은 컬럼에 적용되지 않으므로 업그레이드로 health가 읽는 컬럼이 추가되면 권한도 추가하세요. `sequences simulate`에는 `listmonk_ops.sequence_definitions`의 `SELECT (definition)`도 필요합니다. 이 권한에는 transactional claim 테이블이 빠져 있으므로 이런 역할로는 `tx records`를 실행할 수 없습니다.
 
 ```sql
 GRANT SELECT (key, value) ON listmonk_ops.sequence_runtime_meta, listmonk_ops.webhook_runtime_meta TO listmonk_ops_health;
@@ -2111,7 +2122,8 @@ advisory-lock 기반 schema 초기화를 사용하며, 초기화는 worker나 �
 list`, `sequences enrollments get`과 대응하는 MCP 도구)은 schema를 만들거나
 migration하지 않습니다. Transactional idempotency
 claim도 같은 데이터베이스에 저장하므로 모든 worker가 하나의 발송 판단을
-공유합니다. webhook 런타임과 마찬가지로 PgBouncer 같은 transaction-mode
+공유하며, `tx records`로 이 claim을 조회해도 schema를 만들거나
+migration하지 않습니다. webhook 런타임과 마찬가지로 PgBouncer 같은 transaction-mode
 pooler를 위해 named prepared statement를 사용하지 않으며, 서버 NOTICE는
 출력하지 않고 버립니다. `sequences status`는 due work,
 ambiguous 상태, lease, running/stale/stopped/failed worker health를 보고하며

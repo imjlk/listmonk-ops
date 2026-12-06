@@ -86,7 +86,8 @@ The `retry` decision only unblocks a later explicit send and requires elapsed
 TTL plus `--quiesced` after stopping the sender. A verified `accepted` decision
 does not wait for TTL because it never dispatches mail.
 With `LISTMONK_OPS_SEQUENCE_DATABASE_URL`, transactional sends and these
-inspection commands share the sequence PostgreSQL claim store. For an
+inspection commands share the sequence PostgreSQL claim store; `tx records`
+only reads it and never creates or migrates its schema. For an
 ambiguous sequence enrollment, reconcile its claim first, then resolve the
 enrollment as `sent` after `accepted` or `not_sent` after `retry`.
 
