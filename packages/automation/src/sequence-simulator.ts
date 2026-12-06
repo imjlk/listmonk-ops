@@ -60,7 +60,13 @@ export function assertSequenceSimulationBounds(value: unknown): void {
 		if (item.value && typeof item.value === "object") {
 			if (seen.has(item.value)) continue;
 			seen.add(item.value);
-			for (const child of Object.values(item.value)) pending.push({ value: child, depth: item.depth + 1 });
+			const array = Array.isArray(item.value);
+			for (const child of Object.values(item.value)) {
+				// JSON omits undefined object fields (such as unset optional step
+				// fields), so they are not nodes; undefined array items become null.
+				if (child === undefined && !array) continue;
+				pending.push({ value: child, depth: item.depth + 1 });
+			}
 		}
 	}
 	let serialized: string;
@@ -101,7 +107,11 @@ function normalizeSimulationSubscriber(
 
 /** Pure snapshot explanation, stopping at the first send. No repository/client/claim/send capability. */
 export async function simulateSequenceSnapshot(snapshot: SequenceSimulationSnapshot, options: SequenceSimulationOptions): Promise<SequenceSimulationResult> {
-	assertSequenceSimulationBounds({ snapshot, options });
+	// The selected snapshot and the options are each bounded on their own, like
+	// the operation input they come from. Wrapping them in one object nested
+	// every option a level deeper than the operation preflight saw it.
+	assertSequenceSimulationBounds(snapshot);
+	assertSequenceSimulationBounds(options);
 	if (snapshot.steps.length === 0 || snapshot.steps.length > MAX_SEQUENCE_SIMULATION_STEPS) throw new Error("Sequence simulation requires 1 to 500 steps");
 	const enrollment = snapshot.enrollment;
 	if (enrollment && options.context !== undefined) throw new Error("Enrollment simulations use stored context; context overrides are not supported");

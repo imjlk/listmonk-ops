@@ -463,7 +463,7 @@ legacy sends without consent-list scope retain the engine's legacy policy. Snaps
 are supplied evidence, not verified live subscriber state. Context values, subscriber
 identity and message data are not returned. No Listmonk lookups, sends, claims,
 receipt/sequence-store writes or subscriber exports occur; ordinary adapter audit
-logging may still occur. Inputs/selected snapshots are bounded to 256 KiB, depth 32,
+logging may still occur. Inputs and selected snapshots are each bounded to 256 KiB, depth 32,
 10,000 JSON nodes and 500 definition/path steps. Unsupported types/topologies fail.
 
 ### Shared connection profiles

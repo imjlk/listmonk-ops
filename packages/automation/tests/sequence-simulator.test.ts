@@ -40,6 +40,11 @@ const stop: SequenceStep = { id: "stop", type: "stop" };
 function options(extra: Record<string, unknown> = {}) {
 	return sequenceSimulationOptionsSchema.parse({ at, subscriber, ...extra });
 }
+function keyed(count: number): Record<string, number> {
+	return Object.fromEntries(
+		Array.from({ length: count }, (_, index) => [`k${index}`, index]),
+	);
+}
 function definition(steps: readonly SequenceStep[]): SequenceDefinition {
 	return {
 		id,
@@ -284,6 +289,51 @@ describe("fixed-clock no-send sequence simulator", () => {
   expect(() => assertSequenceSimulationBounds(nested)).toThrow("depth");
   await expect(simulateSequenceSnapshot({ steps: Array(501).fill(stop) }, options())).rejects.toThrow("500");
  });
+	test("operation inputs at each documented JSON limit are simulated, not re-rejected by the simulator", async () => {
+		const enabled = { status: "enabled", lists: [] };
+		const blobSend = (blob: string) => ({ at, subscriber: enabled, steps: [{ id: "send", type: "send", template_id: 3, data: { blob } }] });
+		const emptyBytes = Buffer.byteLength(JSON.stringify(blobSend("")));
+		// 11 JSON nodes besides the data values: the input, at, subscriber (3), steps, the step (4) and data.
+		const keyedSend = (count: number) => ({ at, subscriber: enabled, steps: [{ id: "send", type: "send", template_id: 3, data: keyed(count) }] });
+		const deepContext = (levels: number) => {
+			let context: unknown = 1;
+			for (let level = 0; level < levels; level += 1) context = { a: context };
+			return { at, subscriber: enabled, context, steps: [
+				{ id: "branch", type: "condition", path: Array(levels).fill("a").join("."), operator: "exists", on_true: "send", on_false: "stop" },
+				{ id: "send", type: "send", template_id: 3 },
+				{ id: "stop", type: "stop" },
+			] };
+		};
+		// Each pair is the largest input the operation preflight accepts and one unit more:
+		// 256 KiB of JSON, 10,000 JSON nodes, and a context leaf at depth 32.
+		for (const [atLimit, overLimit] of [
+			[blobSend("x".repeat(262144 - emptyBytes)), blobSend("x".repeat(262145 - emptyBytes))],
+			[keyedSend(10000 - 11), keyedSend(10001 - 11)],
+			[deepContext(31), deepContext(32)],
+		] as const) {
+			expect(() => assertSequenceSimulationBounds(atLimit)).not.toThrow();
+			expect(() => assertSequenceSimulationBounds(overLimit)).toThrow();
+			const result = await invokeSequenceSimulateOperation({}, atLimit);
+			expect(result.outcome).toBe("send_boundary");
+			expect(await invokeSequenceOperationByMcpName({}, "listmonk_sequences_simulate", atLimit)).toMatchObject({ output: result });
+			await expect(invokeSequenceSimulateOperation({}, overLimit)).rejects.toThrow(/256 KiB|depth or node limits/);
+		}
+	});
+	test("a 500-step definition is counted by its JSON, not by optional step fields left undefined", async () => {
+		const steps = Array.from({ length: 500 }, (_, index) => ({ id: `send-${index}`, type: "send", template_id: 3, data: keyed(14) }));
+		const input = { at, subscriber: { status: "enabled", lists: [] }, steps };
+		expect(() => assertSequenceSimulationBounds(input)).not.toThrow();
+		expect((await invokeSequenceSimulateOperation({}, input)).outcome).toBe("send_boundary");
+		await expect(invokeSequenceSimulateOperation({}, { ...input, steps: [...steps, { id: "extra", type: "stop" }] })).rejects.toThrow();
+	});
+	test("direct simulator calls still bound the selected snapshot and the options", async () => {
+		const blob = "x".repeat(262144);
+		await expect(simulateSequenceSnapshot({ steps: [{ ...send, data: { blob } }] }, options())).rejects.toThrow("256 KiB");
+		await expect(simulateSequenceSnapshot({ steps: [stop] }, options({ context: { blob } }))).rejects.toThrow("256 KiB");
+		let context: unknown = 1;
+		for (let level = 0; level < 33; level += 1) context = { a: context };
+		await expect(simulateSequenceSnapshot({ steps: [stop] }, options({ context }))).rejects.toThrow("depth");
+	});
  test("conflicting inputs and missing fixed clock fail before any repository read", async () => {
   const { value, calls } = repository(definition([stop]));
   for (const input of [{ id }, { at }, { at, id, steps: [{ id: "stop", type: "stop" }] }, { at, steps: [{ id: "stop", type: "stop" }], enrollment_id: enrollmentId }, { at, id, enrollment_id: enrollmentId, context: {} }]) {
