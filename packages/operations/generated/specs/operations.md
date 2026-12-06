@@ -1244,7 +1244,7 @@ Inspect bounded file or read-only Postgres sequence and webhook evidence without
 - Effects: `read:control`
 - Policy: confirmation `never`, audit `optional`, dry-run `false`
 - Retry: `safe`
-- Stability: `experimental` since `0.10.0`
+- Stability: `experimental` since `0.21.0`
 
 ## `ops.campaign.deliverability-guard`
 

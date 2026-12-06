@@ -30901,7 +30901,7 @@
         "kind": "safe",
         "reason": "Read-only file or Postgres evidence can be inspected again; state and observation clock may change."
       },
-      "since": "0.10.0",
+      "since": "0.21.0",
       "stability": "experimental"
     },
     {

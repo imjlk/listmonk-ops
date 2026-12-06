@@ -1,3 +1,4 @@
+import { Socket } from "node:net";
 import postgres, { type Sql } from "postgres";
 import { OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION } from "./outbound-webhook-postgres";
 import { createRuntimePostgresClientOptions } from "./postgres-client-options";
@@ -8,9 +9,14 @@ import { SEQUENCE_POSTGRES_SCHEMA_VERSION } from "./sequence-postgres";
  * simulation). Unlike the runtime repositories, nothing here ever runs the
  * schema bootstrap: no DDL, no row writes, no advisory locks. Every read runs
  * inside `BEGIN READ ONLY` with transaction-local statement and lock
- * timeouts, so Postgres itself rejects a write even if a query is wrong.
- * Errors are reduced to fixed codes and messages: neither the connection
- * string nor server error text escapes.
+ * timeouts, so Postgres itself rejects a table write even if a query is
+ * wrong. READ ONLY does not stop every side effect (session advisory locks,
+ * session settings, notifications, other connections), so each statement is
+ * also checked by a guard that follows the Postgres lexer and refuses
+ * anything but one SELECT/WITH statement before it is sent, and statements
+ * use the extended query protocol, where Postgres refuses a string holding
+ * more than one command. Errors are reduced to fixed codes and messages:
+ * neither the connection string nor server error text escapes.
  */
 
 export type PostgresReadOnlySchemaComponent = "sequences" | "webhooks";
@@ -34,13 +40,16 @@ export type PostgresReadOnlyInspectionState =
 	| PostgresReadOnlySchemaState
 	| PostgresReadOnlyErrorCode;
 
+/** How to fix a connection string the reader rejected. Each surface that reports `configuration_invalid` puts its own prefix in front, so the wording lives here once. */
+export const POSTGRES_CONNECTION_STRING_HINT =
+	"use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name, password or host as %25";
+
 const errorMessages: Record<PostgresReadOnlyErrorCode, string> = {
-	configuration_invalid:
-		"Postgres connection string must be a valid postgres:// or postgresql:// URL",
+	configuration_invalid: `Postgres connection string was rejected: ${POSTGRES_CONNECTION_STRING_HINT}`,
 	postgres_unreachable: "Postgres could not be reached or the connection closed",
 	postgres_auth_failed: "Postgres rejected the configured credentials",
 	postgres_timeout:
-		"Postgres read-only inspection exceeded its statement or lock timeout",
+		"Postgres read-only inspection exceeded its statement or lock timeout or its overall deadline",
 	postgres_permission_denied:
 		"The configured Postgres role cannot read the listmonk-ops schema",
 	postgres_read_only_violation:
@@ -158,16 +167,29 @@ export interface PostgresReadOnlyTransactionRunner {
 			) => Promise<Record<string, unknown>[]>,
 		) => Promise<T>,
 	): Promise<T>;
-	end(): Promise<void>;
+	/**
+	 * Close the connections. With `force`, close at once and reject in-flight
+	 * queries instead of waiting for them, for a read that missed its deadline.
+	 */
+	end(options?: { force?: boolean }): Promise<void>;
 }
 
 export interface PostgresReadOnlyTimeouts {
 	statementTimeoutMs: number;
 	lockTimeoutMs: number;
+	/**
+	 * Client-side bound on one whole `readOnly` unit: connecting, BEGIN, every
+	 * statement and COMMIT. postgres.js stops its connect timer once login
+	 * completes and has no per-query timer, and `statement_timeout` only helps
+	 * while the server can still answer, so a connection that dies after login
+	 * would otherwise hang the read. On expiry the client is force-closed and
+	 * the read fails with `postgres_timeout`.
+	 */
+	deadlineMs: number;
 }
 
 export const DEFAULT_POSTGRES_READ_ONLY_TIMEOUTS: Readonly<PostgresReadOnlyTimeouts> =
-	{ statementTimeoutMs: 5000, lockTimeoutMs: 1000 };
+	{ statementTimeoutMs: 5000, lockTimeoutMs: 1000, deadlineMs: 30_000 };
 
 const MAX_TIMEOUT_MS = 60_000;
 
@@ -181,47 +203,141 @@ function resolveTimeout(value: number | undefined, fallback: number, label: stri
 	return resolved;
 }
 
-const FORBIDDEN_STATEMENT =
-	/\b(insert|update|delete|merge|upsert|create|alter|drop|truncate|grant|revoke|comment|copy|lock|vacuum|analyze|reindex|cluster|refresh|listen|notify|call|do|execute|prepare|set|reset|commit|rollback|savepoint|abort|nextval|setval|set_config|pg_advisory\w*|pg_try_advisory\w*|for\s+(no\s+key\s+)?update|for\s+(key\s+)?share)\b/i;
+/**
+ * Keywords of statements and clauses that write, lock rows, control the
+ * transaction or change settings. They are matched only outside quotes: a
+ * quoted identifier such as `"update"` is never a keyword.
+ */
+const FORBIDDEN_KEYWORD =
+	/\b(insert|update|delete|merge|upsert|create|alter|drop|truncate|grant|revoke|comment|copy|lock|vacuum|analyze|reindex|cluster|refresh|listen|notify|call|do|execute|prepare|set|reset|commit|rollback|savepoint|abort|into|for\s+(no\s+key\s+)?update|for\s+(key\s+)?share)\b/i;
+
+/**
+ * Functions whose effects READ ONLY does not stop or that outlive the
+ * transaction, plus functions that run SQL text the guard cannot inspect.
+ * Matched in bare words and in quoted identifiers, because a quoted function
+ * name such as `"pg_advisory_lock"(1)` still calls the function.
+ */
+const FORBIDDEN_FUNCTION_NAMES = [
+	// Sequences, session settings, and transaction IDs, which READ ONLY still
+	// assigns (the `_if_assigned` variants only read one).
+	"nextval",
+	"setval",
+	"set_config",
+	"txid_current",
+	"pg_current_xact_id",
+	// Advisory locks, which a session holds beyond the transaction.
+	"pg_advisory\\w*",
+	"pg_try_advisory\\w*",
+	// Notifications and signals to other sessions.
+	"pg_notify",
+	"pg_cancel_backend",
+	"pg_terminate_backend",
+	// Server administration, WAL, replication and statistics.
+	"pg_reload_conf",
+	"pg_rotate_logfile\\w*",
+	"pg_promote",
+	"pg_switch_wal",
+	"pg_create_restore_point",
+	"pg_backup_\\w+",
+	"pg_start_backup",
+	"pg_stop_backup",
+	"pg_wal_replay_\\w+",
+	"pg_log_backend_memory_contexts",
+	"pg_logical_emit_message",
+	"pg_\\w*replication_\\w+",
+	"pg_logical_slot_\\w+",
+	"pg_stat_reset\\w*",
+	"pg_stat_statements_reset",
+	"pg_(?:clear|restore)_\\w+_stats",
+	"pg_import_system_collations",
+	// Server file writes (adminpack) and large objects.
+	"pg_file_\\w+",
+	"lo_\\w+",
+	"lowrite",
+	// Other connections, or SQL text run outside the guard.
+	"dblink\\w*",
+	"query_to_xml\\w*",
+	"ts_stat",
+];
+const FORBIDDEN_FUNCTION = new RegExp(
+	`\\b(?:${FORBIDDEN_FUNCTION_NAMES.join("|")})\\b`,
+	"i",
+);
+
+/**
+ * Characters that start a dollar-quote tag after `$` in the Postgres lexer
+ * (`dolq_start`, which includes every non-ASCII character), plus `$` for
+ * `$$`. A digit is not one of them, so positional `$1` parameters stay valid.
+ */
+const DOLLAR_QUOTE_TAG_START = /[A-Za-z_$\u0080-\uffff]/;
 
 function readOnlyViolation(): never {
 	throw new PostgresReadOnlyError("postgres_read_only_violation");
 }
 
+interface MaskedPostgresStatement {
+	/** Statement text with literals, quoted identifiers and comments neutralized. */
+	text: string;
+	/** Each quoted identifier's contents, with doubled quotes collapsed. */
+	quotedIdentifiers: string[];
+}
+
 /**
- * Mask SQL in one left-to-right pass: string literals become `''`, quoted
- * identifiers `""` and comments a space, so a `--` or `;` inside a literal
- * cannot hide the rest of the statement (and vice versa). Constructs whose
- * boundaries need more context are refused: backslash escapes (E'' strings),
- * dollar-quoted strings and unterminated literals or comments.
+ * Mask SQL in one left-to-right pass that follows the Postgres lexer: string
+ * literals become `''`, quoted identifiers `""` and comments a space, so a
+ * `--` or `;` inside a literal cannot hide the rest of the statement (and vice
+ * versa). As in Postgres, a `--` comment ends at `\n` or `\r`. Quoted
+ * identifier contents are returned for the function denylist. Constructs
+ * whose boundaries or contents need more context are refused: backslash
+ * escapes (E'' strings), dollar-quoted strings (`$$` or `$tag$`, whose tag may
+ * contain non-ASCII letters), Unicode-escaped identifiers (`U&"…"`, which can
+ * spell any name) and unterminated literals, identifiers or comments.
  */
-function maskPostgresStatement(text: string): string {
+function maskPostgresStatement(text: string): MaskedPostgresStatement {
 	let masked = "";
+	const quotedIdentifiers: string[] = [];
 	let index = 0;
 	while (index < text.length) {
 		const char = text[index]!;
 		const next = text[index + 1];
 		if (char === "'" || char === '"') {
+			if (
+				char === '"' &&
+				/^[uU]&$/.test(text.slice(Math.max(0, index - 2), index))
+			) {
+				readOnlyViolation();
+			}
 			let cursor = index + 1;
+			let contents = "";
 			for (;;) {
 				if (cursor >= text.length) readOnlyViolation();
 				const current = text[cursor]!;
 				if (current === "\\" && char === "'") readOnlyViolation();
 				if (current === char) {
 					if (text[cursor + 1] === char) {
+						contents += char;
 						cursor += 2;
 						continue;
 					}
 					break;
 				}
+				contents += current;
 				cursor += 1;
 			}
+			if (char === '"') quotedIdentifiers.push(contents);
 			masked += char === "'" ? "''" : '""';
 			index = cursor + 1;
 		} else if (char === "-" && next === "-") {
-			const newline = text.indexOf("\n", index);
+			let cursor = index + 2;
+			while (
+				cursor < text.length &&
+				text[cursor] !== "\n" &&
+				text[cursor] !== "\r"
+			) {
+				cursor += 1;
+			}
 			masked += " ";
-			index = newline === -1 ? text.length : newline;
+			index = cursor;
 		} else if (char === "/" && next === "*") {
 			// Postgres block comments nest.
 			let depth = 1;
@@ -240,7 +356,11 @@ function maskPostgresStatement(text: string): string {
 			}
 			masked += " ";
 			index = cursor;
-		} else if (char === "$" && next !== undefined && /[A-Za-z_$]/.test(next)) {
+		} else if (
+			char === "$" &&
+			next !== undefined &&
+			DOLLAR_QUOTE_TAG_START.test(next)
+		) {
 			// `$tag$...$tag$` or `$$...$$`; positional `$1` parameters are allowed.
 			readOnlyViolation();
 		} else {
@@ -248,27 +368,43 @@ function maskPostgresStatement(text: string): string {
 			index += 1;
 		}
 	}
-	return masked;
+	return { text: masked, quotedIdentifiers };
 }
 
 /**
  * Defense in depth on top of `BEGIN READ ONLY`: accept one SELECT/WITH
- * statement without write keywords, transaction control, row locks, advisory
- * locks or session settings. Statements are code-owned constants with bound
- * parameters, so a refusal is a programming error, not user input.
+ * statement without write keywords, `SELECT … INTO`, transaction control, row
+ * locks, session settings or side-effect functions (advisory locks,
+ * notifications, signals, other connections, large objects, server files),
+ * whether a function name is bare or quoted. Statements are code-owned
+ * constants with bound parameters, so a refusal is a programming error, not
+ * user input.
  */
 export function assertPostgresReadOnlyStatement(text: string): void {
-	const masked = maskPostgresStatement(text).trim();
-	if (!/^(select|with)\b/i.test(masked)) readOnlyViolation();
-	if (masked.replace(/;\s*$/, "").includes(";")) readOnlyViolation();
-	if (FORBIDDEN_STATEMENT.test(masked)) readOnlyViolation();
+	const masked = maskPostgresStatement(text);
+	const statement = masked.text.trim();
+	if (!/^(select|with)\b/i.test(statement)) readOnlyViolation();
+	if (statement.replace(/;\s*$/, "").includes(";")) readOnlyViolation();
+	if (FORBIDDEN_KEYWORD.test(statement) || FORBIDDEN_FUNCTION.test(statement)) {
+		readOnlyViolation();
+	}
+	if (
+		masked.quotedIdentifiers.some((identifier) =>
+			FORBIDDEN_FUNCTION.test(identifier),
+		)
+	) {
+		readOnlyViolation();
+	}
 }
 
 /**
  * Build a read-only client over an injected runner. Timeouts are applied with
  * transaction-local `set_config(..., true)` so they never leak to pooled
  * sessions and no connection startup parameters are required (poolers such as
- * PgBouncer may reject unknown startup parameters).
+ * PgBouncer may reject unknown startup parameters). Each `readOnly` call is
+ * also raced against `deadlineMs`: a read still running then is abandoned,
+ * the runner is force-closed and the call fails with `postgres_timeout`, as
+ * does every later read on the same client.
  */
 export function createPostgresReadOnlyClientFromRunner(
 	runner: PostgresReadOnlyTransactionRunner,
@@ -284,14 +420,32 @@ export function createPostgresReadOnlyClientFromRunner(
 		DEFAULT_POSTGRES_READ_ONLY_TIMEOUTS.lockTimeoutMs,
 		"lockTimeoutMs",
 	);
+	const deadlineMs = resolveTimeout(
+		timeouts.deadlineMs,
+		DEFAULT_POSTGRES_READ_ONLY_TIMEOUTS.deadlineMs,
+		"deadlineMs",
+	);
+	let forceClosed = false;
+	/** Start a forced close once; never wait for it, since the connection may be dead. */
+	function forceClose(): void {
+		if (forceClosed) return;
+		forceClosed = true;
+		try {
+			runner.end({ force: true }).catch(() => undefined);
+		} catch {
+			// A runner that throws synchronously has nothing left to close.
+		}
+	}
 	return {
 		kind: "postgres-read-only",
 		async readOnly(read, options = {}) {
+			// A missed deadline ended the connections; report that, not the ended client.
+			if (forceClosed) throw new PostgresReadOnlyError("postgres_timeout");
 			const mode: PostgresReadOnlyTransactionMode = options.consistentSnapshot
 				? "isolation level repeatable read read only"
 				: "read only";
-			try {
-				return await runner.begin(mode, async (execute) => {
+			const work = Promise.resolve().then(() =>
+				runner.begin(mode, async (execute) => {
 					await execute(
 						"SELECT set_config('statement_timeout', $1, true), set_config('lock_timeout', $2, true), set_config('idle_in_transaction_session_timeout', $1, true)",
 						[`${statementTimeoutMs}ms`, `${lockTimeoutMs}ms`],
@@ -305,12 +459,28 @@ export function createPostgresReadOnlyClientFromRunner(
 							return (await execute(text, parameters)) as Row[];
 						},
 					});
-				});
+				}),
+			);
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const deadline = new Promise<never>((_, reject) => {
+				timer = setTimeout(() => {
+					forceClose();
+					reject(new PostgresReadOnlyError("postgres_timeout"));
+				}, deadlineMs);
+			});
+			try {
+				return await Promise.race([work, deadline]);
 			} catch (error) {
 				throw classifyPostgresReadOnlyError(error);
+			} finally {
+				clearTimeout(timer);
+				// A read abandoned at the deadline settles later, if ever; never as an unhandled rejection.
+				work.catch(() => undefined);
 			}
 		},
 		async close() {
+			// A forced close is already under way; waiting on a dead connection would hang.
+			if (forceClosed) return;
 			try {
 				await runner.end();
 			} catch (error) {
@@ -347,13 +517,132 @@ function assertReadOnlyConnectionString(value: string): string {
 	if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
 		throw new PostgresReadOnlyError("configuration_invalid");
 	}
+	// postgres.js percent-decodes the user name, password and host. A raw `%`
+	// (for example the password `50%off`) makes it throw a URIError, which is
+	// a configuration error, not a failed read.
+	try {
+		decodeURIComponent(parsed.username);
+		decodeURIComponent(parsed.password);
+		decodeURIComponent(parsed.hostname);
+	} catch {
+		throw new PostgresReadOnlyError("configuration_invalid");
+	}
 	return trimmed;
+}
+
+/**
+ * Options for every statement the read-only runner sends. postgres.js sends
+ * an `unsafe()` call without parameters over the simple query protocol, which
+ * runs several `;`-separated commands, so a statement the guard misjudged
+ * could end the READ ONLY transaction and write. `simple: false` forces the
+ * extended protocol, where Postgres itself refuses a string holding more than
+ * one command. postgres.js reads `simple` at runtime; its typings only
+ * declare `prepare`, which stays off as in the runtime client options.
+ */
+const EXTENDED_PROTOCOL_QUERY_OPTIONS = { prepare: false, simple: false };
+
+/**
+ * Run read-only transactions on a postgres.js client, one statement per
+ * extended-protocol query. A graceful end waits up to 5 s for running
+ * queries; a forced end (`timeout: 0`) rejects them at once. Either way
+ * postgres.js only half-closes each socket, so a peer that never closes its
+ * side would keep the socket, and a CLI process, open. Once postgres.js has
+ * ended, every socket in `sockets` still open is destroyed. Destroying them
+ * any earlier could make postgres.js reconnect for a query it still holds.
+ */
+export function createPostgresJsReadOnlyTransactionRunner(
+	sql: Sql,
+	sockets: ReadonlySet<Socket> = new Set(),
+): PostgresReadOnlyTransactionRunner {
+	return {
+		begin: (mode, callback) =>
+			sql.begin(mode, (transaction) =>
+				callback(
+					async (text, parameters) =>
+						(await transaction.unsafe(
+							text,
+							[...parameters] as never[],
+							EXTENDED_PROTOCOL_QUERY_OPTIONS,
+						)) as unknown as Record<string, unknown>[],
+				),
+			) as Promise<never>,
+		async end(options) {
+			try {
+				await sql.end({ timeout: options?.force ? 0 : 5 });
+			} finally {
+				for (const socket of sockets) socket.destroy();
+			}
+		},
+	};
+}
+
+/**
+ * The connection target postgres.js passes to its `socket` option, which its
+ * README documents but its typings omit. It always holds at least one host.
+ */
+interface PostgresSocketTarget {
+	host: readonly [string, ...string[]];
+	port: readonly [number, ...number[]];
+}
+
+/**
+ * Create each connection's TCP socket for postgres.js and remember it until it
+ * closes, so the runner can destroy what a forced end leaves half-open.
+ * postgres.js never connects a socket from its `socket` option; it starts its
+ * protocol at once (writes wait for the connection) and still applies its
+ * connect timeout and TLS. For TLS it wraps the socket and removes its
+ * listeners, so the socket stays tracked until the runner ends; destroying it
+ * then also closes the TLS connection.
+ */
+function createTrackedSocketFactory(
+	sockets: Set<Socket>,
+): (target: PostgresSocketTarget) => Socket {
+	return ({ host: [host], port: [port] }) => {
+		const socket = new Socket();
+		// postgres.js names the TLS server after `socket.host`, which it sets on its own sockets.
+		Object.assign(socket, { host, port });
+		sockets.add(socket);
+		socket.once("close", () => sockets.delete(socket));
+		// Connect only once postgres.js listens, as it does with its own sockets:
+		// a connect can fail before its listeners, added after an `await`, exist
+		// (Bun reports an unusable address at once). It adds `error`, `close` and
+		// `drain` together, so a microtask queued at the first runs after all three.
+		socket.on("newListener", function connectOnceListening(event) {
+			if (event !== "error") return;
+			socket.off("newListener", connectOnceListening);
+			queueMicrotask(() => {
+				try {
+					socket.connect(port, host);
+				} catch (error) {
+					socket.destroy(
+						error instanceof Error ? error : new Error(String(error)),
+					);
+				}
+			});
+		});
+		return socket;
+	};
+}
+
+/**
+ * Whether postgres.js would connect a valid connection string to exactly one
+ * TCP host. postgres.js takes the target only from the URL's host and port;
+ * query parameters such as `host` become startup parameters. Several hosts, a
+ * Unix socket directory (a host containing `/`) and an empty host (which
+ * falls back to `PGHOST`) are left to postgres.js's own sockets, which a
+ * forced end only half-closes.
+ */
+export function connectsToSingleTcpHost(connectionString: string): boolean {
+	const host = decodeURIComponent(new URL(connectionString).hostname);
+	return host !== "" && !host.includes(",") && !host.includes("/");
 }
 
 /**
  * Create a postgres.js-backed read-only client. Connecting is lazy; creating
  * the client performs no I/O. It shares the runtime client options (notices
- * discarded, no named prepared statements) and adds no startup parameters.
+ * discarded, no named prepared statements), adds no startup parameters and
+ * skips postgres.js's array-type lookup. For a single TCP host it opens the
+ * sockets itself, so closing the client, forced or not, never leaves one open.
  */
 export function createPostgresReadOnlyClient(
 	options: PostgresReadOnlyClientOptions,
@@ -361,9 +650,9 @@ export function createPostgresReadOnlyClient(
 	const connectionString = assertReadOnlyConnectionString(
 		options.connectionString,
 	);
-	const sql: Sql = postgres(
-		connectionString,
-		createRuntimePostgresClientOptions({
+	const sockets = new Set<Socket>();
+	const clientOptions = {
+		...createRuntimePostgresClientOptions({
 			max: resolvePoolValue(options.maxConnections, 2, "maxConnections", 10),
 			idle_timeout: resolvePoolValue(
 				options.idleTimeoutSeconds,
@@ -378,21 +667,26 @@ export function createPostgresReadOnlyClient(
 				120,
 			),
 		}),
-	);
+		// The reader selects no array columns. Without this, postgres.js sends
+		// its own array-type query after login, outside the statement guard,
+		// and nothing handles that query's rejection when a forced close at the
+		// deadline interrupts it: the process would crash on an unhandled
+		// rejection whose error names the host and port.
+		fetch_types: false,
+		...(connectsToSingleTcpHost(connectionString)
+			? { socket: createTrackedSocketFactory(sockets) }
+			: {}),
+	};
+	let sql: Sql;
+	try {
+		sql = postgres(connectionString, clientOptions);
+	} catch {
+		// postgres.js parses the URL and its query options here, without I/O.
+		// Any failure is a configuration error; its message is not kept.
+		throw new PostgresReadOnlyError("configuration_invalid");
+	}
 	return createPostgresReadOnlyClientFromRunner(
-		{
-			begin: (mode, callback) =>
-				sql.begin(mode, (transaction) =>
-					callback(
-						async (text, parameters) =>
-							(await transaction.unsafe(text, [...parameters] as never[])) as unknown as Record<
-								string,
-								unknown
-							>[],
-					),
-				) as Promise<never>,
-			end: () => sql.end({ timeout: 5 }),
-		},
+		createPostgresJsReadOnlyTransactionRunner(sql, sockets),
 		options,
 	);
 }

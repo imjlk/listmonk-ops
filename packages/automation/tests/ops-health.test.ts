@@ -13,6 +13,7 @@ import { join } from "node:path";
 import {
 	collectOpsHealth,
 	MAX_OPS_HEALTH_FILE_BYTES,
+	OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS,
 	opsHealthInputSchema,
 	summarizeOpsHealthSequence,
 	summarizeOpsHealthWebhooks,
@@ -108,16 +109,55 @@ describe("consolidated read-only ops health", () => {
   expect(result.metrics).toMatchObject({ exhausted: 1, dead_letter: 1, circuit_open: 1, expired_leases: 1, unleased_delivering: 1 });
   expect(codes(result)).toEqual(expect.arrayContaining(["dead_letter", "circuit_open", "expired_lease", "unleased_delivering"]));
  });
- test("staleness equality is fresh, one millisecond older is stale, future timestamps are unknown", () => {
+ test("staleness equality is fresh, one millisecond older is stale, skew up to the tolerance is fresh, later timestamps are unknown", () => {
   const boundary = new Date(now.getTime() - 90000).toISOString();
   expect(summarizeOpsHealthSequence(sequence([], [worker(boundary)]), input, now).severity).toBe("healthy");
   const stale = summarizeOpsHealthWebhooks(webhook([], [], [worker(new Date(now.getTime() - 90001).toISOString())]), input, now);
   expect(stale.metrics).toMatchObject({ workers_running: 0, workers_stale: 1 });
   expect(stale.severity).toBe("unknown");
-  const future = summarizeOpsHealthSequence(sequence([], [worker("2026-11-07T00:00:00.001Z")]), input, now);
+  const skewed = summarizeOpsHealthSequence(sequence([], [worker(new Date(now.getTime() + OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS).toISOString())]), input, now);
+  expect(skewed.metrics).toMatchObject({ workers_running: 1, workers_future: 0 });
+  expect(skewed.severity).toBe("healthy");
+  const future = summarizeOpsHealthSequence(sequence([], [worker(new Date(now.getTime() + OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS + 1).toISOString())]), input, now);
   expect(future.metrics).toMatchObject({ workers_running: 0, workers_future: 1 });
   expect(codes(future)).toContain("future_heartbeat");
   expect(future.severity).toBe("unknown");
+ });
+ test("a worker clock slightly ahead is live; a heartbeat beyond the tolerance keeps due work unknown, never critical", () => {
+  const ahead = (offsetMs: number) => [worker(new Date(now.getTime() + offsetMs).toISOString())];
+  const classify = (records: ReturnType<typeof ahead>) => [summarizeOpsHealthSequence(sequence([enrollment()], records), input, now), summarizeOpsHealthWebhooks(webhook([delivery()], [], records), input, now)];
+  for (const result of classify(ahead(200))) {
+   expect(result.metrics).toMatchObject({ workers_running: 1, workers_future: 0 });
+   expect(result.severity).toBe("healthy");
+   expect(codes(result)).toEqual([]);
+  }
+  const beyond = OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS + 1;
+  // A stale record next to the future heartbeat still cannot prove the queue is unattended.
+  for (const records of [ahead(beyond), [...ahead(beyond), worker("2026-11-06T00:00:00Z")]]) {
+   for (const result of classify(records)) {
+    expect(result.metrics).toMatchObject({ workers_running: 0, workers_future: 1 });
+    expect(result.severity).toBe("unknown");
+    expect(result.findings.find((finding) => finding.code === "due_without_worker")).toMatchObject({ severity: "unknown", count: 1 });
+    expect(result.findings.some((finding) => finding.severity === "critical")).toBe(false);
+   }
+  }
+ });
+ test("stopped and failed records ahead of the clock never soften a missing worker; a running one does", () => {
+  const beyond = new Date(now.getTime() + OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS + 1).toISOString();
+  const classify = (records: { status: string; heartbeatAt: string }[]) => [summarizeOpsHealthSequence(sequence([enrollment()], records), input, now), summarizeOpsHealthWebhooks(webhook([delivery()], [], records), input, now)];
+  // Engines stamp stoppedAt and failedAt from the worker's own clock, but such a record is never a live worker.
+  const finished = [{ status: "stopped", heartbeatAt: beyond }, { status: "failed", heartbeatAt: beyond }];
+  for (const result of classify(finished)) {
+   expect(result.metrics).toMatchObject({ workers_running: 0, workers_future: 2 });
+   expect(codes(result)).toContain("future_heartbeat");
+   expect(result.findings.find((finding) => finding.code === "due_without_worker")).toMatchObject({ severity: "critical", count: 1 });
+   expect(result.severity).toBe("critical");
+  }
+  for (const result of classify([...finished, worker(beyond)])) {
+   expect(result.metrics).toMatchObject({ workers_running: 0, workers_future: 3 });
+   expect(result.findings.find((finding) => finding.code === "due_without_worker")).toMatchObject({ severity: "unknown", count: 1 });
+   expect(result.severity).toBe("unknown");
+  }
  });
  test("fresh workers cover retained restart history without false liveness alarms", () => {
  const records = [worker(), worker("2026-11-06T00:00:00Z"), { status: "failed", heartbeatAt: at }];

@@ -8,6 +8,7 @@ import {
 } from "../src/outbound-webhooks";
 import {
 	collectOpsHealth,
+	OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS,
 	type OpsHealthContext,
 	opsHealthInputSchema,
 } from "../src/ops-health";
@@ -258,6 +259,53 @@ describe("ops health over read-only Postgres projections", () => {
 		expect(JSON.stringify(report)).not.toContain("private-password");
 	});
 
+	test("a raw % in the password is configuration_invalid, not a failed read, and nothing leaks", async () => {
+		// postgres.js would throw a URIError while decoding the password; no connection is attempted.
+		const databaseUrl = "postgres://private-user:private-50%off@db.invalid/private";
+		const report = await collectOpsHealth(
+			{ sequenceSource: { kind: "postgres", databaseUrl }, webhookSource: { kind: "postgres", databaseUrl } },
+			input,
+		);
+		for (const component of report.components) {
+			expect(component).toMatchObject({ backend: "postgres", availability: "unavailable", severity: "unknown" });
+			expect(component.findings.map((finding) => finding.code)).toEqual(["configuration_invalid"]);
+		}
+		const serialized = JSON.stringify(report);
+		expect(serialized).not.toContain("private");
+		expect(serialized).not.toContain("50%off");
+		expect(serialized).not.toContain("db.invalid");
+	});
+
+	test("a connection that stops answering after login is force-closed at the deadline and reported as postgres_timeout", async () => {
+		const ends: unknown[] = [];
+		const runner: PostgresReadOnlyTransactionRunner = {
+			begin: (_mode, callback) =>
+				callback(async (text) =>
+					text.startsWith("SELECT set_config") ? [{}] : new Promise<never>(() => {}),
+				),
+			end: (options) => {
+				ends.push(options);
+				return new Promise<never>(() => {});
+			},
+		};
+		const context: OpsHealthContext = {
+			sequenceSource: { kind: "postgres", databaseUrl: secretUrl },
+			webhookSource: { kind: "postgres", databaseUrl: secretUrl },
+			createPostgresReadOnlyClient: () => createPostgresReadOnlyClientFromRunner(runner, { deadlineMs: 20 }),
+		};
+		const started = performance.now();
+		const report = await collectOpsHealth(context, input);
+		expect(performance.now() - started).toBeLessThan(2000);
+		expect(report).toMatchObject({ severity: "unknown", check_passed: false, complete: false });
+		for (const component of report.components) {
+			expect(component).toMatchObject({ backend: "postgres", availability: "unavailable", severity: "unknown" });
+			expect(component.findings[0]?.code).toBe("postgres_timeout");
+		}
+		// One forced close per component; the dead connections are never awaited.
+		expect(ends).toEqual([{ force: true }, { force: true }]);
+		expect(JSON.stringify(report)).not.toContain("private");
+	});
+
 	test("without --at, a heartbeat written while connecting is not treated as a future heartbeat", async () => {
 		const rows = sequenceRows();
 		const heartbeat = new Date("2026-11-07T00:00:02.000Z");
@@ -274,6 +322,53 @@ describe("ops health over read-only Postgres projections", () => {
 		expect(component?.metrics).toMatchObject({ due: 1, workers_running: 1, workers_future: 0 });
 		expect(component?.findings.map((finding) => finding.code)).not.toContain("due_without_worker");
 		expect(component?.severity).toBe("healthy");
+	});
+
+	/** One active definition or enabled endpoint, one due record, and a single running worker heartbeat. */
+	function dueWorkRows(heartbeatAt: Date): Rows {
+		const sequences = sequenceRows();
+		sequences.sequence_enrollments = [sequences.sequence_enrollments[0]!];
+		sequences.sequence_workers = [{ status: "running", heartbeat_at: heartbeatAt }];
+		return {
+			...sequences,
+			webhook_endpoints: [{ id: endpointId, enabled: true, circuit_state: "closed", circuit_open_until: null }],
+			webhook_deliveries: [
+				{
+					endpoint_id: endpointId,
+					status: "pending",
+					next_attempt_at: new Date("2026-11-06T00:00:00Z"),
+					last_attempt_at: null,
+					lease_expires_at: null,
+				},
+			],
+			webhook_workers: [{ status: "running", heartbeat_at: heartbeatAt }],
+		};
+	}
+
+	test("a worker heartbeat slightly ahead of the observation clock is live, not a missing worker", async () => {
+		// Workers stamp heartbeats with their own clocks; 200 ms of skew must not raise a critical alarm.
+		const fake = fakeContext({ rows: dueWorkRows(new Date(Date.parse(at) + 200)) });
+		const report = await collectOpsHealth(fake.context, input);
+		expect(report).toMatchObject({ severity: "healthy", check_passed: true, complete: true });
+		for (const component of report.components) {
+			expect(component.metrics).toMatchObject({ workers_running: 1, workers_future: 0 });
+			expect(component.findings).toEqual([]);
+		}
+		expect(report.components[0]?.metrics).toMatchObject({ due: 1, due_active_definition: 1 });
+		expect(report.components[1]?.metrics).toMatchObject({ due: 1, due_enabled_without_observed_open_circuit: 1 });
+	});
+
+	test("a heartbeat beyond the skew tolerance makes due work unknown, never a critical missing worker", async () => {
+		const beyond = new Date(Date.parse(at) + OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS + 1);
+		const report = await collectOpsHealth(fakeContext({ rows: dueWorkRows(beyond) }).context, input);
+		expect(report).toMatchObject({ severity: "unknown", check_passed: false });
+		for (const component of report.components) {
+			expect(component.severity).toBe("unknown");
+			expect(component.metrics).toMatchObject({ workers_running: 0, workers_future: 1 });
+			expect(component.findings.find((finding) => finding.code === "due_without_worker")).toMatchObject({ severity: "unknown", count: 1 });
+			expect(component.findings.map((finding) => finding.code)).toEqual(expect.arrayContaining(["future_heartbeat", "liveness_unknown"]));
+			expect(component.findings.some((finding) => finding.severity === "critical")).toBe(false);
+		}
 	});
 
 	test("a failing client close never hides the inspected result", async () => {

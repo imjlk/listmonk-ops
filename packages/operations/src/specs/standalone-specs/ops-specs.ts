@@ -575,7 +575,7 @@ export const opsHealthOperationSpec = defineOperationSpec({
 		],
 		prerequisites: [],
 		verifyWith: [],
-		related: ["sequences.status", "webhooks.runtime.status"],
+		related: [],
 		retryGuidance: "Read-only retries are safe; use at for a fixed observation clock. Truncation and unknown evidence never pass the check.",
 	},
 	projection: {
@@ -590,7 +590,7 @@ export const opsHealthOperationSpec = defineOperationSpec({
 		},
 	},
 	stability: "experimental",
-	since: "0.10.0",
+	since: "0.21.0",
 });
 export function bindOpsHealthOperationSpec(): typeof opsHealthOperationSpec {
 	return opsHealthOperationSpec;

@@ -1,10 +1,17 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { type AddressInfo, createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer as createTlsServer, TLSSocket } from "node:tls";
 import postgres, { type Sql } from "postgres";
 import { createPostgresOutboundWebhookRepository } from "../src/outbound-webhook-postgres";
 import {
 	assertPostgresReadOnlyStatement,
 	classifyPostgresReadOnlyError,
+	connectsToSingleTcpHost,
+	createPostgresJsReadOnlyTransactionRunner,
 	createPostgresReadOnlyClient,
 	createPostgresReadOnlyClientFromRunner,
 	inspectPostgresReadOnlySchema,
@@ -65,6 +72,91 @@ function allRelations(component: PostgresReadOnlySchemaComponent): Set<string> {
 	return new Set([schema.metaTable, ...schema.requiredRelations]);
 }
 
+/**
+ * Loopback fake, not a database: answer any startup message with a trust
+ * login, then never answer another message or close, like a hung backend or
+ * pooler. Records "startup" for a protocol 3.0 startup message, then the type
+ * of each later message.
+ */
+function answerLoginThenStall(stream: Socket, received: string[]): void {
+	let started = false;
+	stream.on("error", () => {});
+	stream.on("data", (chunk: Buffer) => {
+		if (started) {
+			received.push(String.fromCharCode(chunk[0] ?? 0));
+			return;
+		}
+		started = true;
+		received.push(chunk.length >= 8 && chunk.readInt32BE(4) === 196_608 ? "startup" : "other");
+		stream.write(
+			Buffer.from([
+				...[0x52, 0, 0, 0, 8, 0, 0, 0, 0], // AuthenticationOk
+				...[0x4b, 0, 0, 0, 12, 0, 0, 0, 1, 0, 0, 0, 2], // BackendKeyData
+				...[0x5a, 0, 0, 0, 5, 0x49], // ReadyForQuery, idle
+			]),
+		);
+	});
+}
+
+/**
+ * Deadline for a child read against a fake that stalls after login. It leaves
+ * room for the login and BEGIN, TLS handshake included, on a busy CI runner,
+ * so the fake has seen them by the time the read times out.
+ */
+const STALLED_READ_DEADLINE_MS = 1_000;
+
+/**
+ * Run one read with the postgres.js-backed client in a child process, which
+ * prints the outcome and must then exit by itself. A child still running
+ * after 10 s is killed and reported as lingering.
+ */
+async function readInChild(connectionString: string, deadlineMs: number) {
+	const moduleUrl = new URL(
+		"../src/postgres-readonly.ts",
+		import.meta.url,
+	).href;
+	const script = `
+		const { createPostgresReadOnlyClient } = await import(${JSON.stringify(moduleUrl)});
+		const client = createPostgresReadOnlyClient({ connectionString: ${JSON.stringify(connectionString)}, deadlineMs: ${deadlineMs} });
+		const started = performance.now();
+		const outcome = await client
+			.readOnly((transaction) => transaction.query("SELECT 1 AS one"))
+			.then(() => "read", (error) => error.code);
+		const elapsedMs = Math.round(performance.now() - started);
+		await client.close();
+		console.log(JSON.stringify({ outcome, elapsedMs }));
+	`;
+	const child = Bun.spawn([process.execPath, "-e", script], {
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	try {
+		const exited = await Promise.race([
+			child.exited,
+			Bun.sleep(10_000).then(() => "lingered" as const),
+		]);
+		if (exited === "lingered") child.kill();
+		const [stdout, stderr] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+		]);
+		let printed: { outcome?: string; elapsedMs?: number } = {};
+		try {
+			printed = JSON.parse(stdout);
+		} catch {
+			// Reported through `outcome` below.
+		}
+		return {
+			exited,
+			outcome: printed.outcome ?? stdout.trim(),
+			elapsedMs: printed.elapsedMs,
+			stderr,
+		};
+	} finally {
+		child.kill();
+	}
+}
+
 describe("read-only Postgres statement guard", () => {
 	test("accepts single SELECT/WITH statements and quoted write words", () => {
 		for (const text of [
@@ -76,8 +168,58 @@ describe("read-only Postgres statement guard", () => {
 			"SELECT 'it''s -- not a comment; nor /* this */' AS v -- trailing comment",
 			"SELECT 1 /* nested /* comment */ still */ AS one",
 			"SELECT CASE WHEN $1 = 'a' THEN 1 ELSE 0 END",
+			"SELECT $1::int + $2 AS total",
+			"SELECT 1 -- a comment ends at a carriage return\r",
+			"SELECT 'é$x' AS v, \"é\" FROM t",
+			'SELECT "status", "into_column" FROM t',
+			"SELECT txid_current_if_assigned()::text AS xid, (SELECT count(*)::int FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory') AS advisory",
+			// Reading whether the transaction has an ID, or the snapshot, assigns none.
+			"SELECT pg_current_xact_id_if_assigned()::text AS xid, txid_current_snapshot()::text AS snapshot",
 		]) {
 			expect(() => assertPostgresReadOnlyStatement(text)).not.toThrow();
+		}
+	});
+
+	test("follows Postgres lexer rules and refuses quoted function names, SELECT INTO and side-effect functions", () => {
+		for (const text of [
+			// Postgres ends a `--` comment at \r too, so the rest is a second statement.
+			"SELECT 1 --\r; COMMIT; DELETE FROM listmonk_ops.webhook_deliveries",
+			"SELECT 1 --\r, pg_advisory_lock(1)",
+			// A dollar-quote tag may start with a non-ASCII letter; the quote hides the `'`.
+			"SELECT $é$'$é$ AS a, pg_advisory_lock(1) AS b, $é$'$é$ AS c",
+			"SELECT $é$1$é$ AS v",
+			// Quoted function names still call the function.
+			'SELECT "pg_advisory_lock"(1)',
+			"SELECT \"set_config\"('search_path', 'public', false)",
+			"SELECT pg_catalog.\"pg_notify\"('channel', 'payload')",
+			"SELECT \"NEXTVAL\"('s')",
+			// Unicode-escaped identifiers can spell any name.
+			"SELECT U&\"pg\\005fnotify\"('channel', 'payload')",
+			"SELECT u&\"nextval\"('s')",
+			// SELECT … INTO creates a table.
+			"SELECT * INTO stolen FROM listmonk_ops.webhook_endpoints",
+			// Side effects READ ONLY does not stop, or SQL text the guard cannot see.
+			"SELECT pg_notify('channel', 'payload')",
+			"SELECT pg_terminate_backend(1)",
+			"SELECT pg_cancel_backend(1)",
+			"SELECT dblink_exec('dbname=listmonk', 'DELETE FROM listmonk_ops.webhook_deliveries')",
+			"SELECT * FROM dblink('dbname=listmonk', 'SELECT 1') AS t(a int)",
+			"SELECT lo_unlink(1)",
+			"SELECT lo_import('/etc/hosts')",
+			"SELECT query_to_xml('SELECT pg_advisory_lock(1)', true, true, '')",
+			"SELECT * FROM ts_stat('SELECT 1')",
+			"SELECT pg_reload_conf()",
+			"SELECT pg_stat_reset()",
+			"SELECT pg_drop_replication_slot('slot')",
+			"SELECT pg_file_write('file', 'data', false)",
+			// READ ONLY still assigns a transaction ID to these.
+			"SELECT txid_current()",
+			"SELECT pg_current_xact_id()",
+			'SELECT "txid_current"()',
+		]) {
+			expect(() => assertPostgresReadOnlyStatement(text), JSON.stringify(text)).toThrow(
+				PostgresReadOnlyError,
+			);
 		}
 	});
 
@@ -264,21 +406,330 @@ describe("read-only Postgres client over an injected runner", () => {
 		]);
 	});
 
+	test("the postgres.js runner sends every statement over the extended protocol", async () => {
+		const calls: { text: string; parameters: unknown[]; options: unknown }[] = [];
+		const modes: string[] = [];
+		const endOptions: unknown[] = [];
+		const sql = {
+			async begin(mode: string, callback: (transaction: unknown) => Promise<unknown>) {
+				modes.push(mode);
+				return callback({
+					async unsafe(text: string, parameters: unknown[], options: unknown) {
+						calls.push({ text, parameters, options });
+						return [{ one: 1 }];
+					},
+				});
+			},
+			async end(options: unknown) {
+				endOptions.push(options);
+			},
+		};
+		const client = createPostgresReadOnlyClientFromRunner(
+			createPostgresJsReadOnlyTransactionRunner(sql as unknown as Sql),
+		);
+		const rows = await client.readOnly(
+			(transaction) => transaction.query("SELECT 1 AS one"),
+			{ consistentSnapshot: true },
+		);
+		expect(rows).toEqual([{ one: 1 }]);
+		expect(modes).toEqual(["isolation level repeatable read read only"]);
+		// A parameterless query would otherwise use the simple protocol, which runs several commands.
+		expect(calls.map((call) => [call.text, call.parameters.length, call.options])).toEqual([
+			[expect.stringContaining("set_config"), 2, expect.objectContaining({ simple: false })],
+			["SELECT 1 AS one", 0, expect.objectContaining({ simple: false })],
+		]);
+		await client.close();
+		expect(endOptions).toEqual([{ timeout: 5 }]);
+		// A forced end asks postgres.js to reject running queries at once.
+		await createPostgresJsReadOnlyTransactionRunner(sql as unknown as Sql).end({ force: true });
+		expect(endOptions).toEqual([{ timeout: 5 }, { timeout: 0 }]);
+	});
+
+	test("the postgres.js runner destroys its sockets only once postgres.js has ended, even if ending fails", async () => {
+		const events: string[] = [];
+		const socket = (name: string) => ({ destroy: () => events.push(`destroy ${name}`) });
+		const sockets = new Set([socket("a"), socket("b")]) as unknown as Set<Socket>;
+		let fail = false;
+		const sql = {
+			async end(options: { timeout: number }) {
+				events.push(`end ${options.timeout} started`);
+				await Bun.sleep(5);
+				events.push(`end ${options.timeout} finished`);
+				if (fail) throw new Error("end failed");
+			},
+		};
+		const runner = createPostgresJsReadOnlyTransactionRunner(sql as unknown as Sql, sockets);
+		await runner.end({ force: true });
+		expect(events).toEqual(["end 0 started", "end 0 finished", "destroy a", "destroy b"]);
+		events.length = 0;
+		fail = true;
+		await expect(runner.end()).rejects.toThrow("end failed");
+		expect(events).toEqual(["end 5 started", "end 5 finished", "destroy a", "destroy b"]);
+	});
+
+	test("only a single TCP host gets reader-owned sockets, and postgres.js resolves the same target", async () => {
+		for (const [connectionString, single] of [
+			["postgres://u:pw@db.example/private", true],
+			["postgresql://u:pw@127.0.0.1:6543/private?sslmode=require", true],
+			// Query parameters never move the target: postgres.js sends them as startup parameters.
+			["postgres://u:pw@db.example/private?host=/var/run/postgresql&port=6000", true],
+			// postgres.js 3.4 turns a bracketed IPv6 literal into the host "[" with or
+			// without reader-owned sockets; the factory connects wherever it resolves.
+			["postgres://u:pw@[::1]:5432/private", true],
+			// postgres.js chooses among several hosts, and connects to a Unix socket, itself.
+			["postgres://u:pw@db1.example,db2.example:5432/private", false],
+			["postgres://u:pw@db1.example%2Cdb2.example/private", false],
+			["postgres://u:pw@%2Fvar%2Frun%2Fpostgresql/private", false],
+			// An empty host falls back to PGHOST, which may be either.
+			["postgres:///private", false],
+		] as const) {
+			expect(connectsToSingleTcpHost(connectionString), connectionString).toBe(single);
+			// Creating a client performs no I/O.
+			const sql = postgres(connectionString, { max: 1, onnotice: () => {} });
+			try {
+				if (single) {
+					expect(
+						{ hosts: sql.options.host.length, path: sql.options.path },
+						connectionString,
+					).toEqual({ hosts: 1, path: false });
+				}
+			} finally {
+				await sql.end({ timeout: 0 });
+			}
+		}
+	});
+
+	test("a read that outlives its deadline is force-closed and fails with postgres_timeout", async () => {
+		const ends: unknown[] = [];
+		const statements: string[] = [];
+		let begins = 0;
+		// Login and BEGIN succeed, then the connection stops answering; closing it never finishes either.
+		const runner: PostgresReadOnlyTransactionRunner = {
+			begin: (_mode, callback) => {
+				begins += 1;
+				return callback(async (text) => {
+					statements.push(text);
+					return text.startsWith("SELECT set_config") ? [{}] : new Promise<never>(() => {});
+				});
+			},
+			end: (options) => {
+				ends.push(options);
+				return new Promise<never>(() => {});
+			},
+		};
+		const client = createPostgresReadOnlyClientFromRunner(runner, { deadlineMs: 25 });
+		const started = performance.now();
+		await expect(
+			client.readOnly((transaction) => transaction.query("SELECT 1 AS one")),
+		).rejects.toMatchObject({ code: "postgres_timeout" });
+		expect(performance.now() - started).toBeLessThan(2000);
+		expect(statements).toEqual([expect.stringContaining("set_config"), "SELECT 1 AS one"]);
+		expect(ends).toEqual([{ force: true }]);
+		// A later read on the force-closed client fails the same way at once, without the runner.
+		await expect(
+			client.readOnly((transaction) => transaction.query("SELECT 2 AS two")),
+		).rejects.toMatchObject({ code: "postgres_timeout" });
+		expect(begins).toBe(1);
+		// close() after a forced close must not wait on the dead connection or close it again.
+		await client.close();
+		expect(ends).toEqual([{ force: true }]);
+	});
+
+	test("a postgres.js client stalled right after login times out, and its process exits on its own without an unhandled rejection", async () => {
+		const held: Socket[] = [];
+		const received: string[] = [];
+		const server = createServer({ allowHalfOpen: true }, (socket) => {
+			held.push(socket);
+			answerLoginThenStall(socket, received);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const { port } = server.address() as AddressInfo;
+		try {
+			// A socket the forced close left open would keep the child running; a
+			// query postgres.js issued for itself (such as its array-type lookup)
+			// and nothing awaits would end it with an unhandled rejection whose
+			// error names the host and port.
+			const child = await readInChild(
+				`postgres://reader:not-a-password@127.0.0.1:${port}/none?sslmode=disable`,
+				STALLED_READ_DEADLINE_MS,
+			);
+			expect({ exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
+				exited: 0,
+				outcome: "postgres_timeout",
+			});
+			expect(child.stderr).not.toContain(String(port));
+			// The reader's own socket carried the login both ways and then BEGIN.
+			expect(received.slice(0, 2)).toEqual(["startup", "Q"]);
+		} finally {
+			for (const socket of held) socket.destroy();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	}, 20_000);
+
+	// openssl makes a throwaway self-signed certificate, so no key is committed.
+	// CI's Postgres step requires every reader test, so there a missing openssl
+	// fails this test instead of skipping it.
+	const openssl = Bun.which("openssl");
+	const requireReaderTests = process.env.LISTMONK_OPS_REQUIRE_POSTGRES_TESTS === "1";
+	test.skipIf(openssl === null && !requireReaderTests)(
+		"over TLS, negotiated either way, a client stalled after login also times out and its process exits on its own",
+		async () => {
+			if (openssl === null) {
+				throw new Error(
+					"LISTMONK_OPS_REQUIRE_POSTGRES_TESTS=1 but openssl is not on PATH, so the TLS reader test cannot run",
+				);
+			}
+			// postgres.js wraps the reader's socket in TLS itself and removes the
+			// socket's listeners; destroying that socket must still end the TLS
+			// connection. Direct negotiation wraps it before it has connected.
+			const directory = await mkdtemp(join(tmpdir(), "listmonk-ops-readonly-tls-"));
+			try {
+				const keyPath = join(directory, "key.pem");
+				const certPath = join(directory, "cert.pem");
+				const generated = Bun.spawnSync(
+					[`${openssl}`, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-days", "1", "-keyout", keyPath, "-out", certPath],
+					{ stdout: "ignore", stderr: "pipe" },
+				);
+				if (generated.exitCode !== 0) {
+					throw new Error(`openssl failed: ${generated.stderr.toString()}`);
+				}
+				const tls = { key: await readFile(keyPath), cert: await readFile(certPath) };
+				for (const negotiation of ["sslrequest", "direct"] as const) {
+					const held: Socket[] = [];
+					const received: string[] = [];
+					const server =
+						negotiation === "direct"
+							? createTlsServer({ ...tls, ALPNProtocols: ["postgresql"], allowHalfOpen: true }, (secure) => {
+									held.push(secure);
+									answerLoginThenStall(secure, received);
+								})
+							: createServer({ allowHalfOpen: true }, (socket) => {
+									held.push(socket);
+									socket.on("error", () => {});
+									socket.once("data", (chunk) => {
+										received.push(chunk.length >= 8 && chunk.readInt32BE(4) === 80_877_103 ? "sslrequest" : "other");
+										socket.write("S");
+										const secure = new TLSSocket(socket, { ...tls, isServer: true });
+										held.push(secure);
+										answerLoginThenStall(secure, received);
+									});
+								});
+					await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+					const { port } = server.address() as AddressInfo;
+					try {
+						const query = negotiation === "direct" ? "sslmode=require&sslnegotiation=direct" : "sslmode=require";
+						const child = await readInChild(
+							`postgres://reader:not-a-password@127.0.0.1:${port}/none?${query}`,
+							STALLED_READ_DEADLINE_MS,
+						);
+						expect({ negotiation, exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
+							negotiation,
+							exited: 0,
+							outcome: "postgres_timeout",
+						});
+						// The fake answers only over TLS, so a login proves the handshake.
+						expect(received.slice(0, negotiation === "direct" ? 2 : 3)).toEqual(
+							negotiation === "direct" ? ["startup", "Q"] : ["sslrequest", "startup", "Q"],
+						);
+					} finally {
+						for (const socket of held) socket.destroy();
+						await new Promise((resolve) => server.close(resolve));
+					}
+				}
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		},
+		30_000,
+	);
+
+	test("a single host that fails before postgres.js listens fails the read at once without an unhandled error", async () => {
+		// Port 0 is never served: the connect fails locally, and Bun reports it
+		// at once, before postgres.js has added its listeners to the socket.
+		const child = await readInChild(
+			"postgres://reader:not-a-password@127.0.0.1:0/none?sslmode=disable",
+			5_000,
+		);
+		expect({ exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
+			exited: 0,
+			outcome: expect.stringMatching(/^postgres_(unreachable|read_failed)$/),
+		});
+		expect(child.elapsedMs).toBeLessThan(2_000);
+		expect(child.stderr).not.toContain("127.0.0.1");
+	}, 20_000);
+
+	test("a read that finishes before its deadline closes gracefully and never forces", async () => {
+		const ends: unknown[] = [];
+		const fake = fakeRunner({
+			relations: allRelations("webhooks"),
+			versions: { "listmonk_ops.webhook_runtime_meta": "3" },
+		});
+		const client = createPostgresReadOnlyClientFromRunner(
+			{ begin: fake.runner.begin, end: async (options) => { ends.push(options); } },
+			{ deadlineMs: 50 },
+		);
+		expect((await inspectPostgresReadOnlySchema(client, "webhooks")).state).toBe("ok");
+		await Bun.sleep(80);
+		expect(ends).toEqual([]);
+		await client.close();
+		expect(ends).toEqual([undefined]);
+	});
+
+	test("postgres.js 3.4 chooses the simple protocol for a parameterless unsafe() unless simple is false", async () => {
+		// Pins the library behavior the runner relies on. Building queries without awaiting them performs no I/O.
+		const sql = postgres("postgres://user:not-a-password@127.0.0.1:1/none", {
+			max: 1,
+			prepare: false,
+			onnotice: () => {},
+		});
+		const options = (query: unknown) => (query as { options: { simple?: boolean } }).options;
+		try {
+			expect(options(sql.unsafe("SELECT 1")).simple).toBe(true);
+			expect(options(sql.unsafe("SELECT $1::int", [1])).simple).toBe(false);
+			expect(
+				options(sql.unsafe("SELECT 1", [], { prepare: false, simple: false } as never)).simple,
+			).toBe(false);
+		} finally {
+			await sql.end({ timeout: 0 });
+		}
+	});
+
 	test("rejects invalid timeouts and connection strings without echoing them", () => {
 		const fake = fakeRunner({ relations: new Set(), versions: {} });
 		expect(() => createPostgresReadOnlyClientFromRunner(fake.runner, { statementTimeoutMs: 0 })).toThrow(RangeError);
 		expect(() => createPostgresReadOnlyClientFromRunner(fake.runner, { lockTimeoutMs: 60_001 })).toThrow(RangeError);
-		for (const connectionString of ["mysql://u:hunter2@h/db", "not a url hunter2"]) {
+		expect(() => createPostgresReadOnlyClientFromRunner(fake.runner, { deadlineMs: 0 })).toThrow(RangeError);
+		expect(() => createPostgresReadOnlyClientFromRunner(fake.runner, { deadlineMs: 60_001 })).toThrow(RangeError);
+		for (const connectionString of [
+			"mysql://u:hunter2@h/db",
+			"not a url hunter2",
+			// postgres.js percent-decodes the user name, password and host; a raw % throws a URIError.
+			"postgres://u:hunter2-50%off@db.invalid/private",
+			"postgres://u:hunter2-50%@db.invalid/private",
+			"postgres://hunter2%zz:pw@db.invalid/private",
+			"postgres://u:pw@hunter2%zz.invalid/private",
+			// Any other synchronous postgres.js option failure is also a configuration error.
+			"postgres://u:hunter2@db.invalid/private?target_session_attrs=hunter2",
+		]) {
 			let caught: unknown;
 			try {
 				createPostgresReadOnlyClient({ connectionString });
 			} catch (error) {
 				caught = error;
 			}
-			expect(caught).toBeInstanceOf(PostgresReadOnlyError);
+			expect(caught, connectionString).toBeInstanceOf(PostgresReadOnlyError);
 			expect((caught as PostgresReadOnlyError).code).toBe("configuration_invalid");
-			expect(String((caught as Error).message)).not.toContain("hunter2");
+			const serialized = `${(caught as Error).message} ${JSON.stringify(caught)} ${String((caught as Error).stack)}`;
+			expect(serialized).not.toContain("hunter2");
+			expect(serialized).not.toContain("db.invalid");
 		}
+	});
+
+	test("a percent-encoded % in the password is a valid connection string and creating the client performs no I/O", async () => {
+		const client = createPostgresReadOnlyClient({
+			connectionString: "postgres://user:50%25off@127.0.0.1:1/private",
+		});
+		await client.close();
 	});
 });
 

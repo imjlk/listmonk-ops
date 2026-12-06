@@ -21,11 +21,23 @@ import {
 	classifyPostgresReadOnlyError,
 	createPostgresReadOnlyClient,
 	inspectPostgresReadOnlySchemaInTransaction,
+	POSTGRES_CONNECTION_STRING_HINT,
 	type PostgresReadOnlyClient,
 	type PostgresReadOnlyClientOptions,
 } from "./postgres-readonly";
 
 export const MAX_OPS_HEALTH_FILE_BYTES = 4 * 1024 * 1024;
+/**
+ * Workers stamp heartbeats with their own clocks, so a live worker on a host
+ * slightly ahead of the observer writes heartbeats that look a little in the
+ * future. A heartbeat at most this far ahead of the observation clock counts
+ * as fresh. One further ahead is a future heartbeat and cannot prove liveness.
+ * While a running record has one, due work without a fresh worker is reported
+ * as unknown rather than critical, because that record may belong to a live
+ * worker. Stopped and failed records also carry the worker's clock, but they
+ * are never live, so their timestamps do not soften the alarm.
+ */
+export const OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS = 5_000;
 export const opsHealthInputSchema = z.object({
 	scope: z.enum(["all", "sequences", "webhooks"]).default("all").describe(
 		"Components to inspect (file- or Postgres-backed sequences and webhooks)",
@@ -235,10 +247,10 @@ const unavailableReasons: Record<string, string> = {
  schema_missing: "The listmonk-ops Postgres schema or a required table is missing; read-only inspection never creates or migrates it",
  schema_outdated: "The stored Postgres schema version is older than this release expects; the runtime repository migrates it on its own startup, read-only inspection does not",
  schema_unsupported: "The stored Postgres schema version is newer or unrecognized; use a listmonk-ops release that supports it",
- configuration_invalid: "The Postgres connection string is not a valid postgres:// or postgresql:// URL",
+ configuration_invalid: `The Postgres connection string was rejected: ${POSTGRES_CONNECTION_STRING_HINT}`,
  postgres_unreachable: "Postgres could not be reached or the connection closed; no state was inferred",
  postgres_auth_failed: "Postgres rejected the configured credentials",
- postgres_timeout: "Read-only inspection exceeded its statement or lock timeout; retry later rather than treating the store as healthy",
+ postgres_timeout: "Read-only inspection exceeded its statement or lock timeout or its overall deadline; retry later rather than treating the store as healthy",
  postgres_permission_denied: "The configured role cannot read the listmonk_ops schema; grant USAGE on the schema and SELECT on its tables",
  postgres_read_only_violation: "A statement was refused by the read-only guard or database; no state was changed",
  postgres_read_failed: "Postgres read-only inspection failed; no state was inferred",
@@ -319,16 +331,32 @@ function base(component: "sequences" | "webhooks", coverage: OpsHealthComponent[
 		findings: [],
 	};
 }
-function workers(component: OpsHealthComponent, records: z.output<typeof workerSchema>[], now: Date, running: number, stale: number, failed: number, stopped: number) {
-	const future = records.filter(
-		(worker) => Date.parse(worker.heartbeatAt) > now.getTime(),
-	).length;
+/** True when a heartbeat is further ahead of the observation clock than the skew tolerance. */
+function isFutureHeartbeat(heartbeatAt: string, nowMs: number): boolean {
+	return Date.parse(heartbeatAt) > nowMs + OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS;
+}
+/** Heartbeats within the skew tolerance; the shared reducers count one slightly ahead of the clock as fresh. */
+function nonFutureWorkers<Worker extends { heartbeatAt: string }>(records: readonly Worker[], nowMs: number): Worker[] {
+	return records.filter(
+		(worker) => !isFutureHeartbeat(worker.heartbeatAt, nowMs),
+	);
+}
+/**
+ * Classify worker evidence. Every heartbeat beyond the skew tolerance is
+ * reported; the return value counts only running records among them, the
+ * ones that may still be live workers on a skewed clock.
+ */
+function workers(component: OpsHealthComponent, records: z.output<typeof workerSchema>[], now: Date, running: number, stale: number, failed: number, stopped: number): number {
+	const nowMs = now.getTime();
+	const future = records.filter((worker) =>
+		isFutureHeartbeat(worker.heartbeatAt, nowMs),
+	);
 	add(
 	 component,
 	 "future_heartbeat",
 	 "unknown",
-	 future,
-	 "Future heartbeat timestamps cannot establish worker liveness; check clocks",
+	 future.length,
+	 `Heartbeats more than ${OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS / 1000} s ahead of the observation clock cannot establish worker liveness; check worker and observer clocks`,
  );
 	add(
 	 component,
@@ -351,7 +379,25 @@ function workers(component: OpsHealthComponent, records: z.output<typeof workerS
 	component.metrics.workers_stale = stale;
 	component.metrics.workers_failed = failed;
 	component.metrics.workers_stopped = stopped;
-	component.metrics.workers_future = future;
+	component.metrics.workers_future = future.length;
+	return future.filter((worker) => worker.status === "running").length;
+}
+
+/**
+ * Due candidates without a fresh worker are critical unless a running record
+ * has a heartbeat beyond the skew tolerance. That record may belong to a live
+ * worker on a skewed clock, so liveness, and therefore the alarm, is unknown.
+ */
+function dueWithoutWorker(component: OpsHealthComponent, count: number, futureRunning: number, criticalReason: string) {
+	add(
+		component,
+		"due_without_worker",
+		futureRunning > 0 ? "unknown" : "critical",
+		count,
+		futureRunning > 0
+			? "Due candidates have no fresh worker heartbeat, but a running worker's heartbeat beyond the clock-skew tolerance may belong to a live worker; liveness is unknown until clocks agree"
+			: criticalReason,
+	);
 }
 
 /** Classify only a bounded, privacy-minimal projection; shared status reducers remain authoritative for status counts. */
@@ -380,7 +426,7 @@ export function summarizeOpsHealthSequenceProjection(selected: Record<string, un
 		backend,
 		data.definitions,
 		data.enrollments,
-		data.workers.filter((worker) => Date.parse(worker.heartbeatAt) <= nowMs),
+		nonFutureWorkers(data.workers, nowMs),
 		{ now, workerStaleMs: input.worker_stale_ms },
 	);
 	const definitions = new Map(
@@ -408,7 +454,7 @@ export function summarizeOpsHealthSequenceProjection(selected: Record<string, un
 	 (entry) => entry.status === "failed" && entry.retryCount >= SEQUENCE_RETRY_MAX_ATTEMPTS,
  ).length;
 	component.metrics = { due: health.enrollments.due, due_active_definition: claimable, paused_due: due.filter((entry) => definitions.get(entry.sequenceId) === "paused").length, ambiguous: health.enrollments.ambiguous, failed: health.enrollments.failed, retries_exhausted: exhausted, expired_leases: expired, unleased_running: unfenced };
-	workers(
+	const futureRunning = workers(
 		component,
 		data.workers,
 		now,
@@ -461,7 +507,7 @@ export function summarizeOpsHealthSequenceProjection(selected: Record<string, un
 			? "Due enrollment definitions are outside the bounded definition sample"
 			: "Due enrollments reference absent definitions and cannot be claimed",
 	);
-	if (claimable > 0 && health.workers.running === 0 && !coverage.find((entry) => entry.collection === "workers")!.truncated) add(component, "due_without_worker", "critical", claimable, "Due candidates reference active definitions but no fresh non-future heartbeat; execution eligibility is not established");
+	if (claimable > 0 && health.workers.running === 0 && !coverage.find((entry) => entry.collection === "workers")!.truncated) dueWithoutWorker(component, claimable, futureRunning, "Due candidates reference active definitions but no fresh non-future heartbeat; execution eligibility is not established");
 	return finish(component);
 }
 
@@ -492,7 +538,7 @@ export function summarizeOpsHealthWebhookProjection(selected: Record<string, unk
 		data.endpoints,
 		data.deliveries,
 		data.endpointRuntime,
-		data.workers.filter((worker) => Date.parse(worker.heartbeatAt) <= nowMs),
+		nonFutureWorkers(data.workers, nowMs),
 		now,
 		input.worker_stale_ms,
 	);
@@ -522,7 +568,7 @@ export function summarizeOpsHealthWebhookProjection(selected: Record<string, unk
 	 (delivery) => delivery.status === "delivering" && delivery.leaseExpiresAt === undefined,
  ).length;
 	component.metrics = { due: health.deliveries.due, due_enabled_without_observed_open_circuit: claimable, exhausted: health.deliveries.exhausted, dead_letter: health.deliveries.deadLetter, circuit_open: health.endpoints.circuitOpen, expired_leases: expired, unleased_delivering: unfenced };
-	workers(
+	const futureRunning = workers(
 		component,
 		data.workers,
 		now,
@@ -582,7 +628,7 @@ export function summarizeOpsHealthWebhookProjection(selected: Record<string, unk
 	const runtimeTruncated = coverage.find(
 		(entry) => entry.collection === "endpointRuntime",
 	)!.truncated;
-	if (claimable > 0 && health.workers.running === 0 && !runtimeTruncated && !coverage.find((entry) => entry.collection === "workers")!.truncated) add(component, "due_without_worker", "critical", claimable, "Due candidates reference enabled endpoints without an observed open circuit, but no fresh worker heartbeat exists");
+	if (claimable > 0 && health.workers.running === 0 && !runtimeTruncated && !coverage.find((entry) => entry.collection === "workers")!.truncated) dueWithoutWorker(component, claimable, futureRunning, "Due candidates reference enabled endpoints without an observed open circuit, but no fresh worker heartbeat exists");
 	return finish(component);
 }
 function finish(component: OpsHealthComponent): OpsHealthComponent {
@@ -711,7 +757,7 @@ export async function collectOpsHealth(context: OpsHealthContext, input: OpsHeal
 		 "Scope is sequence and outbound-webhook file or Postgres state evidence, not SMTP/provider/Listmonk connectivity or actual delivery confirmation.",
 		 "Due counts are scheduling candidates, not proof of runnable steps, valid pinned revisions, consent or future delivery.",
 		 "Each file is read independently without locks or a cross-store transaction; state may change immediately afterward. No recovery, sending, claim, schema initialization or sequence/receipt mutation occurs.",
-		 "Each Postgres store is read in its own REPEATABLE READ, READ ONLY transaction with statement and lock timeouts, never through the runtime repositories: no DDL, migration, advisory lock or row write occurs, and missing, outdated or unsupported schemas, unreachable servers and timeouts are unknown. There is no cross-store snapshot. Without --at, each Postgres component is classified at a clock read after its snapshot, which may be slightly later than checked_at.",
+		 "Each Postgres store is read in its own REPEATABLE READ, READ ONLY transaction with statement and lock timeouts and an overall deadline, never through the runtime repositories: no DDL, migration, advisory lock or row write occurs, and missing, outdated or unsupported schemas, unreachable servers and timeouts are unknown. There is no cross-store snapshot. Without --at, each Postgres component is classified at a clock read after its snapshot, which may be slightly later than checked_at.",
 		 "Missing, invalid and oversized file evidence is unknown.",
 		 "Metadata projections do not validate complete payloads or revision topology; a healthy report only describes the supported status evidence.",
 		 "Metadata-only projections omit subscriber identity/context, message/event bodies, endpoint URLs/secrets, worker IDs and raw error strings. Read-only adapters do not enqueue lifecycle events or audit writes.",
