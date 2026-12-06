@@ -107,7 +107,10 @@ function answerLoginThenStall(stream: Socket, received: string[]): void {
  */
 const STALLED_READ_DEADLINE_MS = 1_000;
 
-/** A loopback port that nothing listens on: bound once, then closed. */
+/**
+ * A loopback port that nothing listens on: bound once, then closed. Another
+ * process could take it in between, a window too short to matter here.
+ */
 async function unusedPort(): Promise<number> {
 	const server = createServer();
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -142,7 +145,14 @@ async function readInChild(connectionString: string, deadlineMs: number) {
 		await client.close();
 		console.log(JSON.stringify({ outcome, elapsedMs }));
 	`;
+	// The child ignores this machine's libpq environment and falls back to
+	// port 1, never 5432: should postgres.js stop honouring a URL's query
+	// `host` or `port`, a read fails instead of reaching a real local server.
+	const env = Object.fromEntries(
+		Object.entries(process.env).filter(([name]) => !name.startsWith("PG")),
+	);
 	const child = Bun.spawn([process.execPath, "-e", script], {
+		env: { ...env, PGPORT: "1" },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -509,11 +519,11 @@ describe("read-only Postgres client over an injected runner", () => {
 		});
 		// A short prefix keeps the socket path within the Unix socket length limit.
 		const directory = await mkdtemp(join(tmpdir(), "lo-pg-"));
-		const path = join(directory, ".s.PGSQL.1");
-		await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
-		await new Promise<void>((resolve) => unix.listen(path, resolve));
-		const { port } = tcp.address() as AddressInfo;
 		try {
+			const path = join(directory, ".s.PGSQL.1");
+			await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
+			await new Promise<void>((resolve) => unix.listen(path, resolve));
+			const { port } = tcp.address() as AddressInfo;
 			const overTcp = await connect({ path: false }, "127.0.0.1", port);
 			expect(overTcp.remotePort).toBe(port);
 			// postgres.js passes no host with a Unix socket path. Were the path
@@ -552,17 +562,19 @@ describe("read-only Postgres client over an injected runner", () => {
 		// The runner destroys every socket still open once postgres.js has
 		// ended, including one postgres.js is still waiting for. Its error code
 		// is final for postgres.js, which retries a closed connection.
-		const server = createServer(() => {});
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		const { port } = server.address() as AddressInfo;
+		const accepted: Socket[] = [];
+		const server = createServer((socket) => accepted.push(socket));
 		try {
+			await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+			const { port } = server.address() as AddressInfo;
 			const pending = connect({ path: false }, "127.0.0.1", port);
 			expect(sockets.size).toBe(1);
 			for (const socket of sockets) socket.destroy();
 			await expect(pending).rejects.toMatchObject({ code: "CONNECTION_DESTROYED" });
 			expect(sockets.size).toBe(0);
 		} finally {
-			server.close();
+			for (const socket of accepted) socket.destroy();
+			await new Promise((resolve) => server.close(resolve));
 		}
 	});
 
@@ -602,8 +614,8 @@ describe("read-only Postgres client over an injected runner", () => {
 			answerLoginThenStall(socket, received);
 		});
 		const directory = await mkdtemp(join(tmpdir(), "lo-pg-"));
-		await new Promise<void>((resolve) => server.listen(join(directory, ".s.PGSQL.1"), resolve));
 		try {
+			await new Promise<void>((resolve) => server.listen(join(directory, ".s.PGSQL.1"), resolve));
 			// postgres.js takes the target from `host` and `port` in the query,
 			// as libpq does, and connects to <directory>/.s.PGSQL.<port>. Port 1
 			// keeps a TCP fallback from reaching any service.
