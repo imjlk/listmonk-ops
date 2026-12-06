@@ -56,6 +56,18 @@ function completedTest(overrides: Partial<AbTest> = {}): AbTest {
 	});
 }
 
+/**
+ * The JSON of an operation's output with its ISO timestamps masked. They come
+ * from the wall clock, so their digits can match an ID a test looks for: a
+ * timestamp ending in .777Z is not subscriber 777.
+ */
+function jsonWithoutTimestamps(value: unknown): string {
+	return JSON.stringify(value).replace(
+		/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?/g,
+		"<timestamp>",
+	);
+}
+
 let tempDir: string | undefined;
 let warnSpy: ReturnType<typeof spyOn> | undefined;
 
@@ -392,7 +404,7 @@ describe("shared-source opt-out chronology", () => {
   for (const output of [result, await invokeGetAbTestOperation({ client: fake.client, storePath }, { test_id: "a" }), await invokeListAbTestsOperation({ client: fake.client, storePath }, {})]) {
    expect(JSON.stringify(output)).not.toContain("sourceSettlements");
    expect(JSON.stringify(output)).not.toContain("settledSubscriberIds");
-   expect(JSON.stringify(output)).not.toContain("777");
+   expect(jsonWithoutTimestamps(output)).not.toContain("777");
   }
  });
  test("a genuinely newer opt-out still propagates; no-op syncs do not extend old checkpoints", async () => {
@@ -461,7 +473,7 @@ describe("shared-source opt-out chronology", () => {
 		expect(fake.unsubscribes.slice(writes)).toEqual([{ ids: [777], target_list_ids: [SOURCE_B] }]);
 		expect(JSON.stringify(output)).not.toContain("sourceSettlements");
 		expect(JSON.stringify(output)).not.toContain("optOutSourceSettlements");
-		expect(JSON.stringify(output)).not.toContain("777");
+		expect(jsonWithoutTimestamps(output)).not.toContain("777");
 		if (action === "stop") expect((await loadStoredAbTests(storePath))[0]?.status).toBe("cancelled");
 		else expect(await loadStoredAbTests(storePath)).toEqual([]);
 	});
