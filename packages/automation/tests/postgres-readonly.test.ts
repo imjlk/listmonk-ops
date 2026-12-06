@@ -6,6 +6,7 @@ import { createPostgresOutboundWebhookRepository } from "../src/outbound-webhook
 import {
 	assertPostgresReadOnlyStatement,
 	classifyPostgresReadOnlyError,
+	connectsToSingleTcpHost,
 	createPostgresJsReadOnlyTransactionRunner,
 	createPostgresReadOnlyClient,
 	createPostgresReadOnlyClientFromRunner,
@@ -65,6 +66,58 @@ function fakeRunner(catalog: {
 function allRelations(component: PostgresReadOnlySchemaComponent): Set<string> {
 	const schema = POSTGRES_READ_ONLY_SCHEMAS[component];
 	return new Set([schema.metaTable, ...schema.requiredRelations]);
+}
+
+/**
+ * Run one read with the postgres.js-backed client in a child process, which
+ * prints the outcome and must then exit by itself. A child still running
+ * after 10 s is killed and reported as lingering.
+ */
+async function readInChild(connectionString: string, deadlineMs: number) {
+	const moduleUrl = new URL(
+		"../src/postgres-readonly.ts",
+		import.meta.url,
+	).href;
+	const script = `
+		const { createPostgresReadOnlyClient } = await import(${JSON.stringify(moduleUrl)});
+		const client = createPostgresReadOnlyClient({ connectionString: ${JSON.stringify(connectionString)}, deadlineMs: ${deadlineMs} });
+		const started = performance.now();
+		const outcome = await client
+			.readOnly((transaction) => transaction.query("SELECT 1 AS one"))
+			.then(() => "read", (error) => error.code);
+		const elapsedMs = Math.round(performance.now() - started);
+		await client.close();
+		console.log(JSON.stringify({ outcome, elapsedMs }));
+	`;
+	const child = Bun.spawn([process.execPath, "-e", script], {
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	try {
+		const exited = await Promise.race([
+			child.exited,
+			Bun.sleep(10_000).then(() => "lingered" as const),
+		]);
+		if (exited === "lingered") child.kill();
+		const [stdout, stderr] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+		]);
+		let printed: { outcome?: string; elapsedMs?: number } = {};
+		try {
+			printed = JSON.parse(stdout);
+		} catch {
+			// Reported through `outcome` below.
+		}
+		return {
+			exited,
+			outcome: printed.outcome ?? stdout.trim(),
+			elapsedMs: printed.elapsedMs,
+			stderr,
+		};
+	} finally {
+		child.kill();
+	}
 }
 
 describe("read-only Postgres statement guard", () => {
@@ -349,16 +402,56 @@ describe("read-only Postgres client over an injected runner", () => {
 		expect(endOptions).toEqual([{ timeout: 5 }, { timeout: 0 }]);
 	});
 
+	test("the postgres.js runner destroys its sockets only once postgres.js has ended, even if ending fails", async () => {
+		const events: string[] = [];
+		const socket = (name: string) => ({ destroy: () => events.push(`destroy ${name}`) });
+		const sockets = new Set([socket("a"), socket("b")]) as unknown as Set<Socket>;
+		let fail = false;
+		const sql = {
+			async end(options: { timeout: number }) {
+				events.push(`end ${options.timeout} started`);
+				await Bun.sleep(5);
+				events.push(`end ${options.timeout} finished`);
+				if (fail) throw new Error("end failed");
+			},
+		};
+		const runner = createPostgresJsReadOnlyTransactionRunner(sql as unknown as Sql, sockets);
+		await runner.end({ force: true });
+		expect(events).toEqual(["end 0 started", "end 0 finished", "destroy a", "destroy b"]);
+		events.length = 0;
+		fail = true;
+		await expect(runner.end()).rejects.toThrow("end failed");
+		expect(events).toEqual(["end 5 started", "end 5 finished", "destroy a", "destroy b"]);
+	});
+
+	test("only a single TCP host gets reader-owned sockets", () => {
+		for (const [connectionString, single] of [
+			["postgres://u:pw@db.example/private", true],
+			["postgresql://u:pw@127.0.0.1:6543/private?sslmode=require", true],
+			// postgres.js chooses among several hosts, and connects to a Unix socket, itself.
+			["postgres://u:pw@db1.example,db2.example:5432/private", false],
+			["postgres://u:pw@db1.example%2Cdb2.example/private", false],
+			["postgres://u:pw@%2Fvar%2Frun%2Fpostgresql/private", false],
+			// An empty host falls back to PGHOST, which may be either.
+			["postgres:///private", false],
+		] as const) {
+			expect(connectsToSingleTcpHost(connectionString), connectionString).toBe(single);
+		}
+	});
+
 	test("a read that outlives its deadline is force-closed and fails with postgres_timeout", async () => {
 		const ends: unknown[] = [];
 		const statements: string[] = [];
+		let begins = 0;
 		// Login and BEGIN succeed, then the connection stops answering; closing it never finishes either.
 		const runner: PostgresReadOnlyTransactionRunner = {
-			begin: (_mode, callback) =>
-				callback(async (text) => {
+			begin: (_mode, callback) => {
+				begins += 1;
+				return callback(async (text) => {
 					statements.push(text);
 					return text.startsWith("SELECT set_config") ? [{}] : new Promise<never>(() => {});
-				}),
+				});
+			},
 			end: (options) => {
 				ends.push(options);
 				return new Promise<never>(() => {});
@@ -372,19 +465,32 @@ describe("read-only Postgres client over an injected runner", () => {
 		expect(performance.now() - started).toBeLessThan(2000);
 		expect(statements).toEqual([expect.stringContaining("set_config"), "SELECT 1 AS one"]);
 		expect(ends).toEqual([{ force: true }]);
+		// A later read on the force-closed client fails the same way at once, without the runner.
+		await expect(
+			client.readOnly((transaction) => transaction.query("SELECT 2 AS two")),
+		).rejects.toMatchObject({ code: "postgres_timeout" });
+		expect(begins).toBe(1);
 		// close() after a forced close must not wait on the dead connection or close it again.
 		await client.close();
 		expect(ends).toEqual([{ force: true }]);
 	});
 
-	test("the postgres.js client stalled right after login fails at the deadline without an unhandled rejection", async () => {
+	test("a postgres.js client stalled right after login times out, and its process exits on its own without an unhandled rejection", async () => {
 		// Loopback fake, not a database: it accepts any startup message with a
-		// trust login, then never answers another message and never closes.
+		// trust login, then never answers another message and never closes its
+		// side, like a hung backend or pooler.
 		const held: Socket[] = [];
+		const received: string[] = [];
 		const server = createServer({ allowHalfOpen: true }, (socket) => {
 			held.push(socket);
 			socket.on("error", () => {});
-			socket.once("data", () => {
+			socket.on("data", (chunk) => {
+				if (received.length > 0) {
+					received.push(String.fromCharCode(chunk[0] ?? 0));
+					return;
+				}
+				// A startup message carries protocol 3.0 after its length.
+				received.push(chunk.length >= 8 && chunk.readInt32BE(4) === 196_608 ? "startup" : "other");
 				socket.write(
 					Buffer.from([
 						...[0x52, 0, 0, 0, 8, 0, 0, 0, 0], // AuthenticationOk
@@ -396,29 +502,42 @@ describe("read-only Postgres client over an injected runner", () => {
 		});
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const { port } = server.address() as AddressInfo;
-		const unhandled: unknown[] = [];
-		const onUnhandled = (reason: unknown) => unhandled.push(reason);
-		process.on("unhandledRejection", onUnhandled);
 		try {
-			const client = createPostgresReadOnlyClient({
-				connectionString: `postgres://reader:not-a-password@127.0.0.1:${port}/none`,
-				deadlineMs: 200,
+			// A socket the forced close left open would keep the child running; a
+			// query postgres.js issued for itself (such as its array-type lookup)
+			// and nothing awaits would end it with an unhandled rejection whose
+			// error names the host and port.
+			const child = await readInChild(
+				`postgres://reader:not-a-password@127.0.0.1:${port}/none?sslmode=disable`,
+				200,
+			);
+			expect({ exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
+				exited: 0,
+				outcome: "postgres_timeout",
 			});
-			await expect(
-				client.readOnly((transaction) => transaction.query("SELECT 1 AS one")),
-			).rejects.toMatchObject({ code: "postgres_timeout" });
-			await client.close();
-			// The forced close rejects every query in flight on a later tick. A query
-			// postgres.js issued for itself, such as its array-type lookup, has no
-			// handler, and its rejection would crash the process.
-			await Bun.sleep(250);
-			expect(unhandled).toEqual([]);
+			expect(child.stderr).not.toContain(String(port));
+			// The reader's own socket carried the login both ways and then BEGIN.
+			expect(received.slice(0, 2)).toEqual(["startup", "Q"]);
 		} finally {
-			process.off("unhandledRejection", onUnhandled);
 			for (const socket of held) socket.destroy();
 			await new Promise((resolve) => server.close(resolve));
 		}
-	});
+	}, 20_000);
+
+	test("a single host that fails before postgres.js listens fails the read at once without an unhandled error", async () => {
+		// Port 0 is never served: the connect fails locally, and Bun reports it
+		// at once, before postgres.js has added its listeners to the socket.
+		const child = await readInChild(
+			"postgres://reader:not-a-password@127.0.0.1:0/none?sslmode=disable",
+			5_000,
+		);
+		expect({ exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
+			exited: 0,
+			outcome: expect.stringMatching(/^postgres_(unreachable|read_failed)$/),
+		});
+		expect(child.elapsedMs).toBeLessThan(2_000);
+		expect(child.stderr).not.toContain("127.0.0.1");
+	}, 20_000);
 
 	test("a read that finishes before its deadline closes gracefully and never forces", async () => {
 		const ends: unknown[] = [];

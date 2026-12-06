@@ -30,7 +30,7 @@ const reasons: Record<SequenceSimulationSourceErrorCode, string> = {
 	schema_missing: "the listmonk-ops sequence schema or a required table is missing; simulation never creates or migrates it",
 	schema_outdated: "the stored sequence schema version is older than this release expects; the runtime repository migrates it on its own startup, simulation does not",
 	schema_unsupported: "the stored sequence schema version is newer or unrecognized; use a listmonk-ops release that supports it",
-	configuration_invalid: "the connection string is not a valid postgres:// or postgresql:// URL; percent-encode a literal % in the user name or password as %25",
+	configuration_invalid: "the connection string was rejected: use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name or password as %25",
 	postgres_unreachable: "Postgres could not be reached or the connection closed",
 	postgres_auth_failed: "Postgres rejected the configured credentials",
 	postgres_timeout: "the read exceeded its statement or lock timeout or its overall deadline",

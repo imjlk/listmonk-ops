@@ -1,3 +1,4 @@
+import { Socket } from "node:net";
 import postgres, { type Sql } from "postgres";
 import { OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION } from "./outbound-webhook-postgres";
 import { createRuntimePostgresClientOptions } from "./postgres-client-options";
@@ -41,7 +42,7 @@ export type PostgresReadOnlyInspectionState =
 
 const errorMessages: Record<PostgresReadOnlyErrorCode, string> = {
 	configuration_invalid:
-		"Postgres connection string must be a valid postgres:// or postgresql:// URL; percent-encode a literal % in the user name or password as %25",
+		"Postgres connection string was rejected: use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name or password as %25",
 	postgres_unreachable: "Postgres could not be reached or the connection closed",
 	postgres_auth_failed: "Postgres rejected the configured credentials",
 	postgres_timeout:
@@ -396,7 +397,8 @@ export function assertPostgresReadOnlyStatement(text: string): void {
  * sessions and no connection startup parameters are required (poolers such as
  * PgBouncer may reject unknown startup parameters). Each `readOnly` call is
  * also raced against `deadlineMs`: a read still running then is abandoned,
- * the runner is force-closed and the call fails with `postgres_timeout`.
+ * the runner is force-closed and the call fails with `postgres_timeout`, as
+ * does every later read on the same client.
  */
 export function createPostgresReadOnlyClientFromRunner(
 	runner: PostgresReadOnlyTransactionRunner,
@@ -431,6 +433,8 @@ export function createPostgresReadOnlyClientFromRunner(
 	return {
 		kind: "postgres-read-only",
 		async readOnly(read, options = {}) {
+			// A missed deadline ended the connections; report that, not the ended client.
+			if (forceClosed) throw new PostgresReadOnlyError("postgres_timeout");
 			const mode: PostgresReadOnlyTransactionMode = options.consistentSnapshot
 				? "isolation level repeatable read read only"
 				: "read only";
@@ -534,13 +538,15 @@ const EXTENDED_PROTOCOL_QUERY_OPTIONS = { prepare: false, simple: false };
 /**
  * Run read-only transactions on a postgres.js client, one statement per
  * extended-protocol query. A graceful end waits up to 5 s for running
- * queries. A forced end (`timeout: 0`) rejects them at once, but postgres.js
- * only half-closes each socket: a peer that never closes its side keeps the
- * socket, and so a CLI process, open until the peer or the operating system
- * closes it.
+ * queries; a forced end (`timeout: 0`) rejects them at once. Either way
+ * postgres.js only half-closes each socket, so a peer that never closes its
+ * side would keep the socket, and a CLI process, open. Once postgres.js has
+ * ended, every socket in `sockets` still open is destroyed. Destroying them
+ * any earlier could make postgres.js reconnect for a query it still holds.
  */
 export function createPostgresJsReadOnlyTransactionRunner(
 	sql: Sql,
+	sockets: ReadonlySet<Socket> = new Set(),
 ): PostgresReadOnlyTransactionRunner {
 	return {
 		begin: (mode, callback) =>
@@ -554,15 +560,81 @@ export function createPostgresJsReadOnlyTransactionRunner(
 						)) as unknown as Record<string, unknown>[],
 				),
 			) as Promise<never>,
-		end: (options) => sql.end({ timeout: options?.force ? 0 : 5 }),
+		async end(options) {
+			try {
+				await sql.end({ timeout: options?.force ? 0 : 5 });
+			} finally {
+				for (const socket of sockets) socket.destroy();
+			}
+		},
 	};
+}
+
+/**
+ * The connection target postgres.js passes to its `socket` option, which its
+ * README documents but its typings omit. It always holds at least one host.
+ */
+interface PostgresSocketTarget {
+	host: readonly [string, ...string[]];
+	port: readonly [number, ...number[]];
+}
+
+/**
+ * Create each connection's TCP socket for postgres.js and remember it until it
+ * closes, so the runner can destroy what a forced end leaves half-open.
+ * postgres.js never connects a socket from its `socket` option; it starts its
+ * protocol at once (writes wait for the connection) and still applies its
+ * connect timeout and TLS. For TLS it wraps the socket and removes its
+ * listeners, so the socket stays tracked until the runner ends; destroying it
+ * then also closes the TLS connection.
+ */
+function createTrackedSocketFactory(
+	sockets: Set<Socket>,
+): (target: PostgresSocketTarget) => Socket {
+	return ({ host: [host], port: [port] }) => {
+		const socket = new Socket();
+		// postgres.js names the TLS server after `socket.host`, which it sets on its own sockets.
+		Object.assign(socket, { host, port });
+		sockets.add(socket);
+		socket.once("close", () => sockets.delete(socket));
+		// Connect only once postgres.js listens, as it does with its own sockets:
+		// a connect can fail before its listeners, added after an `await`, exist
+		// (Bun reports an unusable address at once). It adds `error`, `close` and
+		// `drain` together, so a microtask queued at the first runs after all three.
+		socket.on("newListener", function connectOnceListening(event) {
+			if (event !== "error") return;
+			socket.off("newListener", connectOnceListening);
+			queueMicrotask(() => {
+				try {
+					socket.connect(port, host);
+				} catch (error) {
+					socket.destroy(
+						error instanceof Error ? error : new Error(String(error)),
+					);
+				}
+			});
+		});
+		return socket;
+	};
+}
+
+/**
+ * Whether postgres.js would connect a valid connection string to exactly one
+ * TCP host. Several hosts, a Unix socket directory (a host containing `/`)
+ * and an empty host (which falls back to `PGHOST`) are left to postgres.js's
+ * own sockets, which a forced end only half-closes.
+ */
+export function connectsToSingleTcpHost(connectionString: string): boolean {
+	const host = decodeURIComponent(new URL(connectionString).hostname);
+	return host !== "" && !host.includes(",") && !host.includes("/");
 }
 
 /**
  * Create a postgres.js-backed read-only client. Connecting is lazy; creating
  * the client performs no I/O. It shares the runtime client options (notices
  * discarded, no named prepared statements), adds no startup parameters and
- * skips postgres.js's array-type lookup.
+ * skips postgres.js's array-type lookup. For a single TCP host it opens the
+ * sockets itself, so closing the client, forced or not, never leaves one open.
  */
 export function createPostgresReadOnlyClient(
 	options: PostgresReadOnlyClientOptions,
@@ -570,6 +642,7 @@ export function createPostgresReadOnlyClient(
 	const connectionString = assertReadOnlyConnectionString(
 		options.connectionString,
 	);
+	const sockets = new Set<Socket>();
 	const clientOptions = {
 		...createRuntimePostgresClientOptions({
 			max: resolvePoolValue(options.maxConnections, 2, "maxConnections", 10),
@@ -592,6 +665,9 @@ export function createPostgresReadOnlyClient(
 		// deadline interrupts it: the process would crash on an unhandled
 		// rejection whose error names the host and port.
 		fetch_types: false,
+		...(connectsToSingleTcpHost(connectionString)
+			? { socket: createTrackedSocketFactory(sockets) }
+			: {}),
 	};
 	let sql: Sql;
 	try {
@@ -602,7 +678,7 @@ export function createPostgresReadOnlyClient(
 		throw new PostgresReadOnlyError("configuration_invalid");
 	}
 	return createPostgresReadOnlyClientFromRunner(
-		createPostgresJsReadOnlyTransactionRunner(sql),
+		createPostgresJsReadOnlyTransactionRunner(sql, sockets),
 		options,
 	);
 }
