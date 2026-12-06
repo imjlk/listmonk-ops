@@ -653,7 +653,7 @@ export const sequenceSimulateOperationSpec = defineOperationSpec({
   retryGuidance: "Retry with the same snapshots and clock for deterministic results; refreshed file or Postgres state may change the explanation. Postgres schema or connection refusals carry a sanitized code and change no state.",
  },
  projection: { mcpName: "listmonk_sequences_simulate", openWorld: false, graph: graphNodes("simulate") },
- stability: "experimental", since: "0.10.0",
+ stability: "experimental", since: "0.21.0",
 });
 export function bindSequenceSimulateOperationSpec(): typeof sequenceSimulateOperationSpec {
 	return sequenceSimulateOperationSpec;

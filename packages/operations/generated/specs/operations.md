@@ -412,7 +412,7 @@ Explain a bounded snapshot path with a fixed clock; never send, claim, enroll or
 - Effects: `read:sequence`
 - Policy: confirmation `never`, audit `optional`, dry-run `false`
 - Retry: `safe`
-- Stability: `experimental` since `0.10.0`
+- Stability: `experimental` since `0.21.0`
 
 ## `sequences.validate`
 
