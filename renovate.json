@@ -49,6 +49,12 @@
 		{
 			"matchUpdateTypes": ["minor", "major"],
 			"automerge": false
+		},
+		{
+			"description": "Actions run with write and npm publishing permissions, so a maintainer reviews every action update and new releases age first. Keep this rule after the automerge rules: later packageRules override earlier ones.",
+			"matchManagers": ["github-actions"],
+			"automerge": false,
+			"minimumReleaseAge": "7 days"
 		}
 	]
 }

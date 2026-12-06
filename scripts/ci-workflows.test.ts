@@ -44,6 +44,56 @@ const stepEnv = (step: WorkflowStep) =>
 		Object.entries(step.env ?? {}).map(([key, value]) => [key, String(value)]),
 	);
 
+type RenovateRule = Record<string, unknown>;
+type RenovateUpdate = {
+	manager: string;
+	depType: string;
+	packageName: string;
+	updateType: string;
+};
+
+/**
+ * Applies `packageRules` in order, as Renovate does: each matching rule sets
+ * its options, so a later rule overrides an earlier one. Only exact-value
+ * matchers used by renovate.json are modeled; any other matcher or a
+ * glob/regex value throws instead of being ignored.
+ */
+function effectiveRenovateOptions(
+	rules: readonly RenovateRule[],
+	update: RenovateUpdate,
+): Record<string, unknown> {
+	const matchers: Record<string, (values: string[]) => boolean> = {
+		matchManagers: (values) => values.includes(update.manager),
+		matchDepTypes: (values) => values.includes(update.depType),
+		matchPackageNames: (values) => values.includes(update.packageName),
+		excludePackageNames: (values) => !values.includes(update.packageName),
+		matchUpdateTypes: (values) => values.includes(update.updateType),
+	};
+	const isCondition = (key: string) =>
+		key.startsWith("match") || key.startsWith("exclude");
+	const options: Record<string, unknown> = {};
+	for (const rule of rules) {
+		const applies = Object.entries(rule)
+			.filter(([key]) => isCondition(key))
+			.every(([key, values]) => {
+				const matcher = matchers[key];
+				if (
+					matcher === undefined ||
+					!Array.isArray(values) ||
+					values.some((value) => /^[!/]|[*?{]/.test(String(value)))
+				) {
+					throw new Error(`Unsupported Renovate matcher ${key}`);
+				}
+				return matcher(values.map(String));
+			});
+		if (!applies) continue;
+		for (const [key, value] of Object.entries(rule)) {
+			if (!isCondition(key) && key !== "description") options[key] = value;
+		}
+	}
+	return options;
+}
+
 /**
  * Evaluates the subset of GitHub Actions expression syntax that these job
  * conditions use: context paths, string and boolean literals, `!`, `==`,
@@ -416,6 +466,67 @@ test.skipIf(!Bun.which("sha256sum"))(
 		}
 	},
 );
+
+test("Renovate never automerges GitHub Actions updates", () => {
+	// Actions run with write and npm publishing permissions. The generic
+	// patch/pin/digest automerge rule also matches them, so a later rule
+	// must turn automerge back off.
+	const { packageRules } = JSON.parse(read("renovate.json")) as {
+		packageRules: RenovateRule[];
+	};
+	const action = (updateType: string): RenovateUpdate => ({
+		manager: "github-actions",
+		depType: "action",
+		packageName: "actions/checkout",
+		updateType,
+	});
+	for (const updateType of [
+		"digest",
+		"pin",
+		"pinDigest",
+		"patch",
+		"minor",
+		"major",
+	]) {
+		const options = effectiveRenovateOptions(packageRules, action(updateType));
+		expect(options.automerge, updateType).toBe(false);
+		expect(options.minimumReleaseAge, updateType).toBe("7 days");
+		expect(options.groupName, updateType).toBe("github-actions");
+	}
+
+	// npm and Bun patch, pin, and digest updates still automerge.
+	for (const [manager, depType, updateType] of [
+		["npm", "devDependencies", "patch"],
+		["bun", "dependencies", "digest"],
+		["bun", "devDependencies", "pin"],
+	] as const) {
+		const options = effectiveRenovateOptions(packageRules, {
+			manager,
+			depType,
+			packageName: "zod",
+			updateType,
+		});
+		expect(options.automerge, `${manager} ${updateType}`).toBe(true);
+		expect(options.minimumReleaseAge, `${manager} ${updateType}`).toBeUndefined();
+	}
+
+	// The order is what makes it work: ahead of the automerge rule, the same
+	// GitHub Actions rule would be overridden.
+	const actionRule = packageRules.findIndex(
+		(rule) =>
+			rule.automerge === false &&
+			Array.isArray(rule.matchManagers) &&
+			rule.matchManagers.includes("github-actions"),
+	);
+	expect(actionRule).toBeGreaterThanOrEqual(0);
+	const reordered = [
+		packageRules[actionRule] ?? {},
+		...packageRules.filter((_, index) => index !== actionRule),
+	];
+	expect(effectiveRenovateOptions(reordered, action("digest")).automerge).toBe(
+		true,
+	);
+});
 
 test("the job-condition evaluator follows GitHub expression semantics", () => {
 	const context = { github: { ref: "refs/heads/Main", event_name: "push" } };
