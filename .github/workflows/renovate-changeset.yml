@@ -4,8 +4,15 @@ name: Renovate Dependency Changeset
 # public repositories by default (enforced since 2026-12-02), which made every
 # run of this workflow a startup failure. Renovate pushes its branches to this
 # repository, so a pull_request run for them still gets the write token
-# requested below. The job condition skips fork pull requests, which only get
-# a read-only token.
+# requested below; fork pull requests only get a read-only token.
+#
+# Trust model: a pull_request run takes this file, including the job
+# condition, from the pull request's merge commit, not from the base branch.
+# The condition is therefore a filter, not a base-trusted guard: a Renovate
+# pull request that edits this file (for example an actions/checkout pin
+# bump) runs its edited copy with contents: write. That needs push access to
+# a renovate/ branch of this repository, which already allows writing to it.
+# The generator script is still read from the base branch.
 on:
   pull_request:
     types:
@@ -35,6 +42,7 @@ jobs:
         github.event.pull_request.user.login == 'renovate[bot]'
       )
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout Renovate branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
