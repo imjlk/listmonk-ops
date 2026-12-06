@@ -56,7 +56,7 @@
 	"devDependencies": {
 		"@types/bun": "1.4.2",
 		"esbuild": "0.28.2",
-		"ttsc": "0.34.3",
+		"ttsc": "0.39.2",
 		"typia": "15.2.2",
 		"typescript": "7.0.2"
 	}
