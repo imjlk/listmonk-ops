@@ -357,11 +357,12 @@ Interactive prompts and `ops digest --markdown-only` require `--format human`.
 
 ### Campaign review package (no send)
 
-Snapshot output is staged privately beside its destination and atomically published without replacing existing files or symlinks. A failed staging write leaves the destination absent; filesystems without hard-link support fail closed.
+Snapshot output is checked before anything is read from Listmonk: nothing may exist at the path yet (not even a symlink) and its directory must exist and be writable, so an unusable path fails at once instead of after the review. The review is printed before the snapshot is saved, so a failure that only saving can detect (for example, a file created at the path during the review) still prints the review and then exits nonzero. The snapshot is staged privately beside its destination, flushed to disk, and atomically published without replacing existing files or symlinks. A failed staging write leaves the destination absent; filesystems without hard-link support fail closed. Because snapshots are never overwritten, save a refreshed snapshot to a new path when comparing.
 
 ```bash
 listmonk-cli ops campaign-review --campaign-id 42 --snapshot-output review-42.json
 listmonk-cli ops campaign-review --campaign-id 42 --compare review-42.json
+listmonk-cli ops campaign-review --campaign-id 42 --compare review-42.json --snapshot-output review-42-next.json
 ```
 
 The shared MCP tool is `listmonk_ops_campaign_review` with `campaign_id`, optional
@@ -375,11 +376,20 @@ MCP never reads or writes local snapshot paths: retain and pass the object yours
 
 This is read-only evidence, **not approval** and not an atomic send guarantee.
 No messages, test sends, link checks, schedule/status changes, registry writes or
-subscriber exports occur. Each review reads at most 100 target lists, a single
-preview (at most 2,000,000 characters), and the referenced template. It checks the
-campaign revision again at the end and rejects detected edits. Preview failure
-produces failed preflight findings and a null preview; missing `updated_at`,
-failed campaign/list reads, and excessive bounds fail the operation. A successful
+subscriber exports occur. One kind of write happens inside Listmonk: it renders
+the preview through its link tracking, which upserts each tracked link it has not
+cached yet into its `links` table (`INSERT … ON CONFLICT (url) DO UPDATE`) unless
+`privacy.disable_tracking` is on. The write is idempotent and `ops preflight` and
+`campaigns preview` render the same way, so the review stays marked read-only.
+
+Each review reads at most 100 target lists, a single preview (at most 2,000,000
+characters), and the referenced template. It checks the campaign revision again
+at the end and rejects detected edits. Preview failure produces failed preflight
+findings and a null preview; missing `updated_at`, failed campaign/list reads, and
+excessive bounds fail the operation. A target list deleted in Listmonk stays in
+the campaign by name with a null ID: the review skips it like `ops preflight`,
+names it in a `review_deleted_list` warning and adds `review_audience_incomplete`,
+because the audience estimate covers only lists that still exist. A successful
 review command does not mean preflight passed: inspect `preflight.summary`.
 
 Snapshots contain sender, subject, schedule, campaign revision, list counts and

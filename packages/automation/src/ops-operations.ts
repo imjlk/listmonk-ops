@@ -705,7 +705,7 @@ export async function executeCampaignReviewOperation(context: OpsOperationContex
 
 export const campaignReviewOperation = defineOperation({
  id: "ops.campaign.review", title: "Build campaign review package",
- description: "Collect bounded read-only campaign evidence, rendered preview and preflight; compare an earlier snapshot. Never approves, sends or schedules.",
+ description: "Collect bounded read-only campaign evidence, rendered preview and preflight; compare an earlier snapshot. Never approves, sends or schedules. Like ops.campaign.preflight and campaigns.preview, rendering the preview lets Listmonk upsert tracked links it has not cached into its links table (idempotent; skipped when privacy.disable_tracking is on).",
  inputSchema: campaignReviewInputSchema, outputSchema: campaignReviewOutputSchema,
  safety: readSafety, mcp: { name: "listmonk_ops_campaign_review" },
  spec: bindOpsCampaignReviewOperationSpec(), execute: executeCampaignReviewOperation,

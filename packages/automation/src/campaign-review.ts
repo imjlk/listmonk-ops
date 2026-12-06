@@ -104,6 +104,14 @@ async function readReview<T>(read: () => Promise<T>, label: string): Promise<T> 
 		);
 	}
 }
+function reviewAudienceIncompleteMessage(deletedLists: boolean, unknownCounts: boolean): string | undefined {
+	if (deletedLists && unknownCounts) {
+		return "Some target lists were deleted and some list counts are unknown; audience estimate includes only known counts of lists that still exist";
+	}
+	if (deletedLists) return "Some target lists were deleted; audience estimate includes only lists that still exist";
+	if (unknownCounts) return "Some list counts are unknown; audience estimate includes only known counts";
+	return undefined;
+}
 function reviewData<T>(response: Parameters<typeof unwrapResponseData<T>>[0], label: string): T {
 	try {
 		return unwrapResponseData(response, label);
@@ -114,7 +122,11 @@ function reviewData<T>(response: Parameters<typeof unwrapResponseData<T>>[0], la
 	}
 }
 
-/** Read-only capture. No subscriber enumeration, link requests, local registry writes or sends. */
+/**
+ * Read-only capture. No subscriber enumeration, link requests, local registry
+ * writes or sends. Listmonk itself may register tracked links while rendering
+ * the preview, as it does for preflight (see the limitations below).
+ */
 export async function buildCampaignReview(client: CampaignPreflightClient, input: z.output<typeof campaignReviewInputSchema>) {
 	const campaignResponse = await readReview(
 		() => client.campaign.getById({ path: { id: input.campaign_id } }),
@@ -124,9 +136,18 @@ export async function buildCampaignReview(client: CampaignPreflightClient, input
 	if (campaign.id !== input.campaign_id) throw new Error("Campaign review identity mismatch");
 	const entries = campaign.lists ?? [];
 	if (entries.length > MAX_REVIEW_LISTS) throw new Error("Campaign review supports at most 100 target lists");
-	const listIds = [...new Set(entries.map((entry) => id.parse(entry.id)))].sort(
-		(a, b) => a - b,
-	);
+	// Listmonk keeps a deleted target list's name with a null ID
+	// (campaign_lists.list_id is ON DELETE SET NULL). Preflight skips those
+	// entries too. The review accepts only positive integer IDs, without
+	// preflight's numeric coercion, and reports every other entry below.
+	const deletedListNames: Array<string | null> = [];
+	const targetListIds = new Set<number>();
+	for (const entry of entries) {
+		const listId = id.safeParse(entry.id);
+		if (listId.success) targetListIds.add(listId.data);
+		else deletedListNames.push(boundedText(entry.name));
+	}
+	const listIds = [...targetListIds].sort((a, b) => a - b);
 	const lists: CampaignReviewSnapshot["lists"] = [];
 	const listResponses = new Map<number, Awaited<ReturnType<ListmonkClient["list"]["getById"]>>>();
 	for (const listId of listIds) {
@@ -198,14 +219,27 @@ export async function buildCampaignReview(client: CampaignPreflightClient, input
 	const template = templateResponse && "data" in templateResponse
 		? templateResponse.data
 		: undefined;
-	if (lists.some((list) => list.subscriber_count === null)) {
-		preflight.checks.push({
-		id: "review_audience_incomplete",
+	const reviewWarnings: typeof preflight.checks = deletedListNames.map((name) => ({
+		id: "review_deleted_list",
 		level: "warn",
-		message: "Some list counts are unknown; audience estimate includes only known counts",
-	});
-		preflight.summary.warn += 1;
+		message: name?.trim()
+			? `Target list ${JSON.stringify(name)} was deleted and is excluded from the audience estimate`
+			: "A deleted target list (name unavailable) is excluded from the audience estimate",
+	}));
+	const audienceIncomplete = reviewAudienceIncompleteMessage(
+		deletedListNames.length > 0,
+		lists.some((list) => list.subscriber_count === null),
+	);
+	if (audienceIncomplete) {
+		reviewWarnings.push({
+			id: "review_audience_incomplete",
+			level: "warn",
+			message: audienceIncomplete,
+		});
 	}
+	// Append review-only warnings in one place so the summary stays in step.
+	preflight.checks.push(...reviewWarnings);
+	preflight.summary.warn += reviewWarnings.length;
 	const snapshot = campaignReviewSnapshotSchema.parse({
 	 version: 1,
 	 campaign_id: input.campaign_id,
@@ -250,6 +284,7 @@ export async function buildCampaignReview(client: CampaignPreflightClient, input
    "Missing or oversized metadata is null (unknown), not evidence of absence. No template registry revision is invented.",
    "Preview HTML is untrusted and may contain personalized data or tracking URLs. Store privately; never insert into an active HTML page without isolation.",
    "Preview uses Listmonk's preview subscriber, not every recipient. Link checks are disabled.",
+   "Rendering the preview lets Listmonk register each tracked link it has not cached yet in its links table (an idempotent upsert by URL) unless privacy.disable_tracking is on; ops preflight and campaigns preview do the same.",
   ],
  };
 }

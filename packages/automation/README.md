@@ -5,6 +5,9 @@ High-level operational workflows on top of `@listmonk-ops/openapi`.
 This package is designed for automation and orchestration use-cases:
 
 - campaign preflight checks
+- read-only campaign review packages: rendered preview, preflight, versioned
+  snapshots and snapshot comparison (`buildCampaignReview()`,
+  `compareCampaignReviewSnapshots()`, `campaignReviewSnapshotSchema`)
 - deliverability guard evaluation
 - template registry sync/promotion/rollback
 - segment drift snapshot and comparison

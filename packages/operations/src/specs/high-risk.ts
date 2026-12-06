@@ -348,7 +348,7 @@ export const campaignPreflightOperationSpec = defineOperationSpec({
 	retry: {
 		kind: "safe",
 		reason:
-			"Preflight reads campaign state and optionally probes policy-approved public links without mutating Listmonk.",
+			"Preflight reads campaign state and optionally probes policy-approved public links. While rendering the preview, Listmonk may upsert tracked links it has not cached into its links table; that upsert is idempotent and skipped when privacy.disable_tracking is on.",
 	},
 	agent: {
 		useWhen: ["A campaign must be checked immediately before scheduling or starting delivery."],

@@ -22,7 +22,10 @@ import {
 	toErrorMessage,
 } from "../lib/command-utils";
 import { getListmonkClient } from "../lib/listmonk";
-import { writeNewPrivateSnapshot } from "../lib/private-snapshot";
+import {
+	assertNewPrivateSnapshotDestination,
+	writeNewPrivateSnapshot,
+} from "../lib/private-snapshot";
 
 async function writeTextFile(path: string, content: string) {
 	await mkdir(dirname(path), { recursive: true });
@@ -43,6 +46,9 @@ export default defineGroup({
    "snapshot-output": option(z.string().min(1).optional(), { description: "Save snapshot JSON to a new private local file (never overwrite)" }),
   },
   handler: async ({ flags, ...args }) => {
+   // Reject an unusable destination before any remote read instead of
+   // after the review.
+   if (flags["snapshot-output"]) await assertNewPrivateSnapshotDestination(flags["snapshot-output"]);
    let previous: unknown;
    if (flags.compare) {
     if ((await stat(flags.compare)).size > 262_144) throw new Error("Review snapshot file exceeds 256 KiB");
@@ -54,11 +60,14 @@ export default defineGroup({
    const result = await invokeCampaignReviewOperation({ client }, {
     campaign_id: flags["campaign-id"], max_audience: flags["max-audience"], previous_snapshot: previous,
    });
+   // Print first so a failure that only publishing can detect, such as a
+   // destination created during the review, still keeps the review and
+   // exits nonzero.
+   getOutput().json(result);
    if (flags["snapshot-output"]) {
     // Publish complete bytes atomically; never replace existing files or symlinks.
     await writeNewPrivateSnapshot(flags["snapshot-output"], `${JSON.stringify(result.snapshot, null, 2)}\n`);
    }
-   getOutput().json(result);
   },
  }),
  defineCommand({

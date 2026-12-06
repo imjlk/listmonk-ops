@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ListmonkClient } from "@listmonk-ops/openapi";
+import { runCampaignPreflight } from "../src/campaign";
 import {
 	buildCampaignReview,
 	campaignReviewInputSchema,
@@ -210,6 +211,16 @@ describe("campaign review package", () => {
 		});
 		await expect(invokeCampaignReviewOperation({ client: fixture().client }, { campaign_id: 42, previous_snapshot: { version: 99 } })).rejects.toThrow();
 	});
+	test("states Listmonk's preview link registration and stays marked read-only", async () => {
+		const result = await buildCampaignReview(fixture().client, input);
+		expect(result.limitations.join(" ")).toContain(
+			"register each tracked link it has not cached yet in its links table",
+		);
+		expect(campaignReviewOperation.description).toContain(
+			"skipped when privacy.disable_tracking is on",
+		);
+		expect(campaignReviewOperation.safety.readOnlyHint).toBe(true);
+	});
 	test("raw HTML remains an explicitly untrusted JSON string, never an active HTML report", async () => {
 		const { client } = fixture();
 		const malicious = '<script>alert("x")</script><img src="https://tracker.test/pixel">';
@@ -243,4 +254,88 @@ describe("campaign review package", () => {
 		expect(result.snapshot.lists).toHaveLength(1);
 		expect(result.preflight.audienceEstimate).toBe(10);
 	});
+	test("deleted target lists are skipped, named in a warning and mark the audience incomplete", async () => {
+		// Listmonk 6.2 keeps a deleted target list's name with a null ID
+		// because campaign_lists.list_id is ON DELETE SET NULL.
+		const { client, calls } = fixture({
+			lists: [{ id: 7 }, { id: null, name: "Spring promo" }],
+		});
+		const result = await buildCampaignReview(client, input);
+		expect(calls).toEqual([
+			"campaign.get",
+			"list.get",
+			"campaign.preview",
+			"template.get",
+			"campaign.get",
+		]);
+		expect(result.snapshot.lists).toEqual([
+			{ id: 7, name: "Audience", subscriber_count: 10 },
+		]);
+		expect(result.preflight.audienceEstimate).toBe(10);
+		expect(result.preflight.checks.filter((check) => check.id.startsWith("review_"))).toEqual([
+			{
+				id: "review_deleted_list",
+				level: "warn",
+				message: 'Target list "Spring promo" was deleted and is excluded from the audience estimate',
+			},
+			{
+				id: "review_audience_incomplete",
+				level: "warn",
+				message: "Some target lists were deleted; audience estimate includes only lists that still exist",
+			},
+		]);
+		expect(result.preflight.summary).toEqual(summarize(result.preflight.checks));
+	});
+	test("review and ops preflight agree when every target list was deleted", async () => {
+		const lists = [{ id: null, name: "Gone" }];
+		const { client, calls } = fixture({ lists });
+		const review = await buildCampaignReview(client, input);
+		const preflight = await runCampaignPreflight(fixture({ lists }).client, 42);
+		expect(calls).not.toContain("list.get");
+		expect(review.snapshot.lists).toEqual([]);
+		expect(review.preflight.checks.filter((check) => !check.id.startsWith("review_"))).toEqual(
+			preflight.checks.map(({ id, level, message }) => ({ id, level, message })),
+		);
+		expect(review.preflight.checks.find((check) => check.id === "target_lists")?.level).toBe("fail");
+		expect(review.preflight.audienceEstimate).toBe(preflight.audienceEstimate);
+		expect(review.preflight.checks).toContainEqual({
+			id: "review_deleted_list",
+			level: "warn",
+			message: 'Target list "Gone" was deleted and is excluded from the audience estimate',
+		});
+		expect(review.preflight.summary).toEqual(summarize(review.preflight.checks));
+	});
+	test("unnamed deleted lists and unknown counts share one incomplete-audience warning", async () => {
+		const { client } = fixture({
+			lists: [{ id: 7 }, { id: null }, { id: 0, name: " " }],
+		});
+		client.list.getById = async () => ({ data: { id: 7, subscriber_count: undefined } }) as Awaited<ReturnType<typeof client.list.getById>>;
+		const result = await buildCampaignReview(client, input);
+		const unnamed = {
+			id: "review_deleted_list",
+			level: "warn",
+			message: "A deleted target list (name unavailable) is excluded from the audience estimate",
+		};
+		expect(result.snapshot.lists).toEqual([
+			{ id: 7, name: null, subscriber_count: null },
+		]);
+		expect(result.preflight.checks.filter((check) => check.id.startsWith("review_"))).toEqual([
+			unnamed,
+			unnamed,
+			{
+				id: "review_audience_incomplete",
+				level: "warn",
+				message: "Some target lists were deleted and some list counts are unknown; audience estimate includes only known counts of lists that still exist",
+			},
+		]);
+		expect(result.preflight.summary).toEqual(summarize(result.preflight.checks));
+	});
 });
+
+function summarize(checks: ReadonlyArray<{ level: "pass" | "warn" | "fail" }>) {
+	return {
+		pass: checks.filter((check) => check.level === "pass").length,
+		warn: checks.filter((check) => check.level === "warn").length,
+		fail: checks.filter((check) => check.level === "fail").length,
+	};
+}

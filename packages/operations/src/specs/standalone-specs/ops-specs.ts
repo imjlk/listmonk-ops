@@ -529,11 +529,11 @@ export function bindOpsTemplateRegistryRollbackOperationSpec(): typeof opsTempla
 export const opsCampaignReviewOperationSpec = defineOperationSpec({
  id: "ops.campaign.review", resource: "campaign", verb: "review",
  title: "Build campaign review package",
- description: "Collect bounded read-only campaign evidence, rendered preview and preflight; compare an earlier snapshot. Never approves, sends or schedules.",
+ description: "Collect bounded read-only campaign evidence, rendered preview and preflight; compare an earlier snapshot. Never approves, sends or schedules. Like ops.campaign.preflight and campaigns.preview, rendering the preview lets Listmonk upsert tracked links it has not cached into its links table (idempotent; skipped when privacy.disable_tracking is on).",
  contract: { input: campaignReviewInputContract, output: campaignReviewOutputContract },
  effects: [{ kind: "read", resource: "campaign" }, { kind: "read", resource: "list" }, { kind: "read", resource: "template" }],
  policy: { confirmation: "never", audit: "optional", dryRun: false },
- retry: { kind: "safe", reason: "Read-only evidence can be collected again; observations may change." },
+ retry: { kind: "safe", reason: "Evidence can be collected again; observations may change. While rendering the preview, Listmonk may upsert tracked links it has not cached into its links table; that upsert is idempotent and skipped when privacy.disable_tracking is on." },
  agent: {
   useWhen: ["A human needs campaign content, audience estimates, preflight and changes in one review package."],
   avoidWhen: ["Atomic approval or a recipient-exact send guarantee is required."],
@@ -546,7 +546,7 @@ export const opsCampaignReviewOperationSpec = defineOperationSpec({
   runtimeDefinitionNode: "packages/automation/src/ops-operations.ts#campaignReviewOperation:variable",
   invokerNode: "packages/automation/src/ops-operations.ts#invokeCampaignReviewOperation:function",
   executorNode: "packages/automation/src/ops-operations.ts#executeCampaignReviewOperation:function",
- } }, stability: "experimental", since: "0.10.0",
+ } }, stability: "experimental", since: "0.21.0",
 });
 export function bindOpsCampaignReviewOperationSpec(): typeof opsCampaignReviewOperationSpec {
 	return opsCampaignReviewOperationSpec;

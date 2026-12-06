@@ -2084,7 +2084,7 @@
       "resource": "campaign",
       "retry": {
         "kind": "safe",
-        "reason": "Preflight reads campaign state and optionally probes policy-approved public links without mutating Listmonk."
+        "reason": "Preflight reads campaign state and optionally probes policy-approved public links. While rendering the preview, Listmonk may upsert tracked links it has not cached into its links table; that upsert is idempotent and skipped when privacy.disable_tracking is on."
       },
       "verb": "preflight"
     },
@@ -28498,7 +28498,7 @@
       "resource": "campaign",
       "retry": {
         "kind": "safe",
-        "reason": "The operation only renders the stored campaign body."
+        "reason": "The operation only renders the stored campaign body. While rendering, Listmonk may upsert tracked links it has not cached into its links table; that upsert is idempotent and skipped when privacy.disable_tracking is on."
       },
       "verb": "preview"
     },
