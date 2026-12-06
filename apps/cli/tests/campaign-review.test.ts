@@ -10,6 +10,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+	isolatedCliEnvironment,
+	sourceCliCommand,
+} from "./support/cli-process";
 
 const cliDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const directory = mkdtempSync(join(tmpdir(), "campaign-review-cli-"));
@@ -39,9 +43,7 @@ afterAll(async () => {
 });
 async function run(args: string[], campaignId = "42") {
 	const child = Bun.spawn(
-		[
-			"bun",
-			"src/index.ts",
+		sourceCliCommand([
 			"ops",
 			"campaign-review",
 			"--campaign-id",
@@ -49,17 +51,16 @@ async function run(args: string[], campaignId = "42") {
 			"--format",
 			"json",
 			...args,
-		],
+		]),
 		{
 			cwd: cliDirectory,
-			env: {
-				...process.env,
+			env: isolatedCliEnvironment(join(directory, "home"), {
 				BUN_FORCE_COLOR: "0",
 				LISTMONK_API_URL: `http://127.0.0.1:${server.port}/api`,
 				LISTMONK_USERNAME: "review-test",
 				LISTMONK_API_TOKEN: "test-token",
 				LISTMONK_OPS_AUDIT_STORE: join(directory, "audit.json"),
-			},
+			}),
 			stdout: "pipe",
 			stderr: "pipe",
 		},

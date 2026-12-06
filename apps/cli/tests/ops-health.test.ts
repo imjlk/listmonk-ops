@@ -1,15 +1,27 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
+	existsSync,
 	mkdtempSync,
 	readFileSync,
 	readdirSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
+import {
+	isolatedCliEnvironment,
+	sourceCliCommand,
+} from "./support/cli-process";
 const dir = mkdtempSync(join(tmpdir(), "ops-health-cli-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+// HOME lives outside `dir` so the no-write checks can list `dir` exactly.
+const home = mkdtempSync(join(tmpdir(), "ops-health-cli-home-"));
+// Bun keeps its own caches under HOME, so check only the CLI's state directory.
+const homeState = join(home, ".listmonk-ops");
+afterAll(() => {
+	rmSync(dir, { recursive: true, force: true });
+	rmSync(home, { recursive: true, force: true });
+});
 const at = "2026-11-07T00:00:00Z";
 const source = join(dir, "sequences.json");
 writeFileSync(
@@ -24,12 +36,9 @@ writeFileSync(
 function cli(args: string[], environment: Record<string, string> = {}) {
 	const executable = process.env.CLI_TEST_EXECUTABLE?.trim();
 	return Bun.spawnSync(
-		executable
-			? [executable, ...args]
-			: ["bun", resolve(import.meta.dir, "../src/index.ts"), ...args],
+		executable ? [executable, ...args] : sourceCliCommand(args),
 		{
-			env: {
-				...process.env,
+			env: isolatedCliEnvironment(home, {
 				LISTMONK_API_TOKEN: "",
 				LISTMONK_OPS_SEQUENCE_STORE: source,
 				LISTMONK_OPS_SEQUENCE_DATABASE_URL: "",
@@ -37,7 +46,7 @@ function cli(args: string[], environment: Record<string, string> = {}) {
 				LISTMONK_OPS_WEBHOOK_DATABASE_URL: "",
 				LISTMONK_OPS_AUDIT_STORE: join(dir, "audit.json"),
 				...environment,
-			},
+			}),
 			stdout: "pipe",
 			stderr: "pipe",
 		},
@@ -64,6 +73,7 @@ describe("ops health CLI", () => {
 		});
 		expect(readFileSync(source)).toEqual(before);
 		expect(readdirSync(dir)).toEqual(["sequences.json"]);
+		expect(existsSync(homeState)).toBe(false);
 	});
 	test("unknown check exits one but ordinary inspection remains zero and always emits the report", () => {
 		const environment = {
@@ -91,6 +101,7 @@ describe("ops health CLI", () => {
 			});
 		}
 		expect(readdirSync(dir)).toEqual(["sequences.json"]);
+		expect(existsSync(homeState)).toBe(false);
 	});
 	test("unreachable Postgres and conflicting webhook configuration never resolve mutation-capable lifecycle repositories", () => {
 		const database = "postgres://private-user:private-password@127.0.0.1:1/private";
@@ -119,5 +130,6 @@ describe("ops health CLI", () => {
 			"private-password",
 		);
 		expect(readdirSync(dir)).toEqual(["sequences.json"]);
+		expect(existsSync(homeState)).toBe(false);
 	});
 });

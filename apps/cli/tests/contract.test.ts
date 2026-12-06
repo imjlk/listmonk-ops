@@ -4,9 +4,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import packageJson from "../package.json" with { type: "json" };
+import {
+	isolatedCliEnvironment,
+	sourceCliCommand,
+} from "./support/cli-process";
 
 const CLI_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SOURCE_ENTRY = resolve(CLI_DIR, "src/index.ts");
 const AUDIT_STORE_DIRECTORY = mkdtempSync(
 	join(tmpdir(), "listmonk-ops-cli-contract-"),
 );
@@ -28,19 +31,16 @@ type CliResult = {
 
 function runCli(args: string[]): CliResult {
 	const executable = process.env.CLI_TEST_EXECUTABLE?.trim();
-	const command = executable
-		? [executable, ...args]
-		: ["bun", SOURCE_ENTRY, ...args];
+	const command = executable ? [executable, ...args] : sourceCliCommand(args);
 	const result = Bun.spawnSync(command, {
 		cwd: CLI_DIR,
-		env: {
-			...process.env,
+		env: isolatedCliEnvironment(join(AUDIT_STORE_DIRECTORY, "home"), {
 			BUN_FORCE_COLOR: "0",
 			LISTMONK_API_TOKEN: "",
 			LISTMONK_OPS_AUDIT_STORE: AUDIT_STORE_PATH,
 			LISTMONK_OPS_WEBHOOK_STORE: WEBHOOK_STORE_PATH,
 			LISTMONK_OPS_SEQUENCE_STORE: SEQUENCE_STORE_PATH,
-		},
+		}),
 		stdout: "pipe",
 		stderr: "pipe",
 	});

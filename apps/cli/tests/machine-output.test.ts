@@ -3,6 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+	isolatedCliEnvironment,
+	sourceCliCommand,
+} from "./support/cli-process";
 
 const cliDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const temporaryDirectory = mkdtempSync(
@@ -31,16 +35,10 @@ const noisyDependencyPreload = resolve(
 function spawnCli(args: string[], options: { preload?: string } = {}) {
 	const command = executable
 		? [executable, ...args]
-		: [
-				"bun",
-				...(options.preload ? ["--preload", options.preload] : []),
-				"src/index.ts",
-				...args,
-			];
+		: sourceCliCommand(args, options);
 	return Bun.spawn(command, {
 		cwd: cliDirectory,
-		env: {
-			...process.env,
+		env: isolatedCliEnvironment(join(temporaryDirectory, "home"), {
 			BUN_FORCE_COLOR: "0",
 			LISTMONK_API_URL: `http://127.0.0.1:${server.port}/api`,
 			LISTMONK_USERNAME: "machine-test",
@@ -50,7 +48,12 @@ function spawnCli(args: string[], options: { preload?: string } = {}) {
 			LISTMONK_OPS_WEBHOOK_DATABASE_URL: "",
 			LISTMONK_OPS_SEQUENCE_DATABASE_URL: "",
 			LISTMONK_OPS_SEQUENCE_STORE: join(temporaryDirectory, "sequences.json"),
-		},
+			// The sequence worker opens the transactional idempotency store.
+			LISTMONK_OPS_TRANSACTIONAL_STORE: join(
+				temporaryDirectory,
+				"transactional.json",
+			),
+		}),
 		stdout: "pipe",
 		stderr: "pipe",
 	});

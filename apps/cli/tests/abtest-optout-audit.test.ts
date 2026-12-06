@@ -10,6 +10,10 @@ import {
 	listOutboundWebhookDeliveries,
 } from "@listmonk-ops/automation";
 import { makeTest } from "../../../packages/abtest/tests/support/listmonk-optout-fake";
+import {
+	isolatedCliEnvironment,
+	sourceCliCommand,
+} from "./support/cli-process";
 
 const cliDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -40,13 +44,10 @@ test("failed opt-out sync preserves JSON, fails audit, and never emits operation
 			"--format=json",
 		];
 		const child = Bun.spawn(
-			executable
-				? [executable, ...args]
-				: [process.execPath, "src/index.ts", ...args],
+			executable ? [executable, ...args] : sourceCliCommand(args),
 			{
 				cwd: cliDirectory,
-				env: {
-					...process.env,
+				env: isolatedCliEnvironment(join(directory, "home"), {
 					BUN_FORCE_COLOR: "0",
 					LISTMONK_API_URL: `http://127.0.0.1:${server.port}/api`,
 					LISTMONK_USERNAME: "audit-fixture",
@@ -57,7 +58,7 @@ test("failed opt-out sync preserves JSON, fails audit, and never emits operation
 					LISTMONK_OPS_SEQUENCE_STORE: join(directory, "sequences.json"),
 					LISTMONK_OPS_WEBHOOK_DATABASE_URL: "",
 					LISTMONK_OPS_SEQUENCE_DATABASE_URL: "",
-				},
+				}),
 				stdout: "pipe",
 				stderr: "pipe",
 			},
