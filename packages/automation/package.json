@@ -1,6 +1,6 @@
 {
 	"name": "@listmonk-ops/automation",
-	"version": "0.13.0",
+	"version": "0.13.1",
 	"type": "module",
 	"description": "High-level Listmonk operational automation workflows",
 	"license": "MIT",
@@ -37,9 +37,9 @@
 	"dependencies": {
 		"@aws-sdk/client-sesv2": "3.1185.0",
 		"@aws-sdk/credential-providers": "3.1185.0",
-		"@listmonk-ops/common": "workspace:^0.7.4",
+		"@listmonk-ops/common": "workspace:^0.8.0",
 		"@listmonk-ops/openapi": "workspace:^0.11.2",
-		"@listmonk-ops/operations": "workspace:^0.22.0",
+		"@listmonk-ops/operations": "workspace:^0.23.0",
 		"parse5": "8.1.1",
 		"postgres": "3.4.9",
 		"zod": "4.6.7"
