@@ -1,4 +1,7 @@
-import type { GraphDump } from "./check-graph-architecture";
+import {
+	type GraphDump,
+	graphContractFailureHint,
+} from "./check-graph-architecture";
 
 type GraphEdgeKind = "accesses" | "calls";
 
@@ -287,7 +290,7 @@ export function assertOperationCoverage(
 		throw new Error(
 			`Shared operation graph coverage failed:\n${failures
 				.map((failure) => `- ${failure}`)
-				.join("\n")}`,
+				.join("\n")}\n${graphContractFailureHint}`,
 		);
 	}
 }

@@ -4,7 +4,10 @@ import {
 	operationCoverageContracts,
 	operationCoverageEdges,
 } from "./check-operation-coverage";
-import type { GraphDump } from "./check-graph-architecture";
+import {
+	type GraphDump,
+	graphContractFailureHint,
+} from "./check-graph-architecture";
 
 function completeGraph(): GraphDump {
 	return {
@@ -37,6 +40,9 @@ describe("shared operation graph coverage", () => {
 
 		expect(() => assertOperationCoverage(graph)).toThrow(
 			"missing calls edge",
+		);
+		expect(() => assertOperationCoverage(graph)).toThrow(
+			graphContractFailureHint,
 		);
 	});
 

@@ -13,6 +13,13 @@ export type GraphDump = {
 	edges: GraphEdge[];
 };
 
+/**
+ * Ends every graph contract failure, so each entry point (`graph:check`,
+ * `graph:coverage`, `graph:architecture:check`) says how to fix it.
+ */
+export const graphContractFailureHint =
+	"Fix the code rather than the contract: connect these symbols with a direct call or reference, for example by calling the named operation invoker directly from the CLI or MCP adapter (callbacks and dynamic dispatch leave no graph edge), and cover new shared behavior with a direct-import test. Change the contracts in scripts/ only when the architecture itself changes.";
+
 export type CallPathContract = {
 	label: string;
 	path: readonly string[];
@@ -2511,7 +2518,7 @@ export function assertArchitectureCallPaths(
 		throw new Error(
 			`Main graph architecture contract failed:\n${failures
 				.map((failure) => `- ${failure}`)
-				.join("\n")}`,
+				.join("\n")}\n${graphContractFailureHint}`,
 		);
 	}
 }

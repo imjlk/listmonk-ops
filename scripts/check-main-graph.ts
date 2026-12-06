@@ -23,15 +23,7 @@ export function assertMainGraphContracts(graph: GraphDump): void {
 
 if (import.meta.main) {
 	const graph = (await Bun.stdin.json()) as GraphDump;
-	try {
-		assertMainGraphContracts(graph);
-	} catch (error) {
-		console.error(error instanceof Error ? error.message : String(error));
-		console.error(
-			"Fix the code, not the contract: call the named operation invoker directly from the CLI or MCP adapter (callbacks and dynamic dispatch leave no graph edge) and cover new shared behavior with a direct-import test. Change the contracts in scripts/ only when the architecture itself changes.",
-		);
-		process.exit(1);
-	}
+	assertMainGraphContracts(graph);
 
 	console.log(
 		`Shared operation graph coverage preserves ${operationCoverageContracts.length} families across ${operationCoverageEdges.length} direct graph edges.`,
