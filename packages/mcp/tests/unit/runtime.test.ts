@@ -68,9 +68,6 @@ async function waitForHealth(url: string, timeoutMs = 5000): Promise<void> {
 }
 
 afterEach(async () => {
-	for (const home of isolatedHomes.splice(0)) {
-		rmSync(home, { recursive: true, force: true });
-	}
 	while (runningProcesses.length > 0) {
 		const proc = runningProcesses.pop();
 		if (!proc) {
@@ -79,6 +76,11 @@ afterEach(async () => {
 
 		proc.kill();
 		await proc.exited;
+	}
+	// Remove the homes only after their servers exit: Windows refuses to
+	// delete a directory that a running process uses as its working directory.
+	for (const home of isolatedHomes.splice(0)) {
+		rmSync(home, { recursive: true, force: true });
 	}
 });
 
@@ -455,12 +457,12 @@ describe("mcp runtime entrypoint", () => {
 			proc.kill();
 			await proc.exited;
 			await listmonk.stop(true);
+			await rm(stateDirectory, { recursive: true, force: true });
 		}
 		for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
 			stdout += decoder.decode(chunk.value, { stream: true });
 		}
 		const stderr = await new Response(proc.stderr).text();
-		await rm(stateDirectory, { recursive: true, force: true });
 
 		const lines = stdout.split("\n").filter((line) => line.trim() !== "");
 		const nonProtocolLines = lines.filter((line) => {
