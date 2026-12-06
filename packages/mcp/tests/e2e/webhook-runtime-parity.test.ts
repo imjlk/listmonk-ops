@@ -4,7 +4,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION } from "@listmonk-ops/automation";
 import { createListmonkMCPServer } from "../../src/server";
+import {
+	bunCommand,
+	isolatedProcessOptions,
+} from "../support/isolated-process.js";
 
 const databaseUrl =
 	process.env.LISTMONK_OPS_TEST_WEBHOOK_DATABASE_URL?.trim();
@@ -31,9 +36,7 @@ describe("Postgres webhook runtime CLI and MCP parity", () => {
 			}
 			const name = `e2e-provider-${randomUUID()}`;
 			const cli = Bun.spawnSync(
-				[
-					"bun",
-					cliEntry,
+				bunCommand(cliEntry, [
 					"webhooks",
 					"create",
 					"--name",
@@ -45,16 +48,13 @@ describe("Postgres webhook runtime CLI and MCP parity", () => {
 					"--event-filters",
 					"delivery.*",
 					"--format=json",
-				],
+				]),
 				{
-					cwd: projectRoot,
-					env: {
-						...process.env,
+					...isolatedProcessOptions(join(directory, "home"), {
 						BUN_FORCE_COLOR: "0",
-						LISTMONK_OPS_WEBHOOK_STORE: "",
 						LISTMONK_OPS_WEBHOOK_DATABASE_URL: databaseUrl,
 						LISTMONK_OPS_AUDIT_STORE: join(directory, "audit.json"),
-					},
+					}),
 					stdout: "pipe",
 					stderr: "pipe",
 				},
@@ -67,8 +67,10 @@ describe("Postgres webhook runtime CLI and MCP parity", () => {
 				endpoint: { id: string };
 			};
 
+			// No tool called here reaches Listmonk; a closed loopback port keeps
+			// a Listmonk running on the developer's machine out of the test.
 			const server = createListmonkMCPServer({
-				baseUrl: "http://127.0.0.1:9000/api",
+				baseUrl: "http://127.0.0.1:1/api",
 				apiToken: "test-token",
 				webhookDatabaseUrl: databaseUrl,
 				auditStorePath: join(directory, "mcp-audit.json"),
@@ -100,7 +102,7 @@ describe("Postgres webhook runtime CLI and MCP parity", () => {
 				const health = await request("listmonk_webhooks_runtime_status");
 				expect(health.structuredContent).toMatchObject({
 					store: "postgres",
-					schema_version: 2,
+					schema_version: OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION,
 					deliveries: { pending: expect.any(Number) },
 				});
 			} finally {
