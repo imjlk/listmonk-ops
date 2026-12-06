@@ -172,6 +172,69 @@ describe("fixed-clock no-send sequence simulator", () => {
   expect((await simulateSequenceSnapshot({ steps: [send] }, options({ subscriber: undefined }))).outcome).toBe("unknown");
   expect((await simulateSequenceSnapshot({ steps: [send] }, options({ subscriber: { status: "enabled" } }))).outcome).toBe("unknown");
  });
+	test("status case never changes a scoped or unscoped fresh-send explanation", async () => {
+		const unscoped = { ...send, consentListIds: undefined };
+		const cases = [
+			{ status: "enabled", lists: ["confirmed"], scoped: "send_boundary", legacy: "send_boundary" },
+			{ status: "enabled", lists: ["unconfirmed"], optin: "single", scoped: "send_boundary", legacy: "send_boundary" },
+			{ status: "enabled", lists: ["unconfirmed"], optin: "double", scoped: "snapshot_cancelled", legacy: "send_boundary" },
+			{ status: "enabled", lists: ["unconfirmed"], scoped: "unknown", legacy: "send_boundary" },
+			{ status: "enabled", lists: ["confirmed", "unsubscribed"], scoped: "send_boundary", legacy: "send_boundary" },
+			{ status: "enabled", lists: ["unsubscribed", "confirmed"], scoped: "snapshot_cancelled", legacy: "send_boundary" },
+			{ status: "enabled", lists: ["unsubscribed"], scoped: "snapshot_cancelled", legacy: "snapshot_cancelled" },
+			{ status: "blocklisted", lists: ["confirmed"], scoped: "snapshot_cancelled", legacy: "snapshot_cancelled" },
+			{ status: "disabled", lists: ["confirmed"], scoped: "snapshot_cancelled", legacy: "snapshot_cancelled" },
+		] as const;
+		const spellings = (value: string) => [value, value.toUpperCase(), `${value[0]!.toUpperCase()}${value.slice(1)}`];
+		for (const item of cases) {
+			const policies = "optin" in item ? [{ id: 7, optin: item.optin }] : undefined;
+			for (const [step, expected] of [[send, item.scoped], [unscoped, item.legacy]] as const) {
+				const baseline = await simulateSequenceSnapshot({ steps: [step] }, options({
+					subscriber: { status: item.status, lists: item.lists.map((status, index) => ({ id: 7 + index, subscription_status: status })) },
+					list_policies: policies,
+				}));
+				expect(baseline.outcome).toBe(expected);
+				for (const [index, spelling] of spellings(item.status).entries()) {
+					const input = options({
+						subscriber: { status: spelling, lists: item.lists.map((status, position) => ({ id: 7 + position, subscription_status: spellings(status)[index] })) },
+						list_policies: policies,
+					});
+					const before = structuredClone(input);
+					expect(await simulateSequenceSnapshot({ steps: [step] }, input)).toEqual(baseline);
+					expect(input).toEqual(before);
+				}
+			}
+		}
+	});
+	test("unsupported spellings stay unknown in any case", async () => {
+		for (const snapshot of [
+			{ status: "ENABLED ", lists: [{ id: 7, subscription_status: "confirmed" }] },
+			{ status: "Future-Status", lists: [{ id: 7, subscription_status: "confirmed" }] },
+			{ status: "Enabled", lists: [{ id: 7, subscription_status: "CONFIRMED " }] },
+			{ status: "Enabled", lists: [{ id: 7, subscription_status: "Future-Status" }] },
+		]) {
+			for (const step of [send, { ...send, consentListIds: undefined }]) {
+				const result = await simulateSequenceSnapshot({ steps: [step] }, options({ subscriber: snapshot, list_policies: [{ id: 7, optin: "single" }] }));
+				expect(result.outcome).toBe("unknown");
+				expect(JSON.stringify(result)).not.toContain("Future-Status");
+			}
+		}
+	});
+	test("duplicate subscriber list IDs are rejected like duplicate list policies", async () => {
+		for (const lists of [
+			[{ id: 7, subscription_status: "confirmed" }, { id: 7, subscription_status: "confirmed" }],
+			[{ id: 7, subscription_status: "confirmed" }, { id: 8, subscription_status: "confirmed" }, { id: 7, subscription_status: "unsubscribed" }],
+		]) {
+			for (const step of [send, { ...send, consentListIds: undefined }, stop]) {
+				await expect(simulateSequenceSnapshot({ steps: [step] }, options({ subscriber: { status: "enabled", lists } }))).rejects.toThrow("Subscriber list snapshot IDs must be unique");
+			}
+			await expect(invokeSequenceSimulateOperation({}, { at, steps: [{ id: "send", type: "send", template_id: 3, consent_list_ids: [7] }], subscriber: { status: "enabled", lists } })).rejects.toThrow("Subscriber list snapshot IDs must be unique");
+		}
+		await expect(simulateSequenceSnapshot({ steps: [send] }, options({ list_policies: [{ id: 7, optin: "single" }, { id: 7, optin: "double" }] }))).rejects.toThrow("List policy snapshot IDs must be unique");
+		// Entries without IDs are incomplete evidence, not duplicates of one list.
+		const anonymous = await simulateSequenceSnapshot({ steps: [send] }, options({ subscriber: { status: "enabled", lists: [{ id: 7, subscription_status: "confirmed" }, { subscription_status: "confirmed" }, { subscription_status: "confirmed" }] } }));
+		expect(anonymous.outcome).toBe("unknown");
+	});
  test("legacy unscoped sends preserve legacy consent policy but never assume delivery", async () => {
   const result = await simulateSequenceSnapshot({ steps: [{ ...send, consentListIds: undefined }] }, options({ subscriber: { status: "enabled", lists: [] } }));
   expect(result.outcome).toBe("send_boundary");

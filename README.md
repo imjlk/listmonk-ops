@@ -455,7 +455,8 @@ are explained without claiming anything. Current versus pinned revision is repor
 only for actual file-backed references; offline revision metadata remains null.
 
 Subscriber input needs only `status` and `lists` (`id`, `subscription_status`), never
-email or personal attributes. Missing state remains unknown. Every scoped consent
+email or personal attributes. Statuses match case-insensitively, and a snapshot that
+lists the same list `id` twice is rejected. Missing state remains unknown. Every scoped consent
 list must permit receipt; unconfirmed memberships need explicit `list_policies`
 with `{ "id": 7, "optin": "single" }` or `"double"`. Missing policies remain unknown;
 legacy sends without consent-list scope retain the engine's legacy policy. Snapshots

@@ -78,6 +78,27 @@ export interface SequenceSimulationSnapshot {
 	enrollment?: SequenceEnrollment;
 }
 
+const SIMULATED_SUBSCRIBER_STATUSES = ["enabled", "blocklisted", "disabled"];
+const SIMULATED_LIST_STATUSES = ["confirmed", "unconfirmed", "unsubscribed"];
+
+/**
+ * Lowercased copy of the supplied status fields. The engine consent helpers
+ * compare Listmonk's lowercase values exactly, so the simulator's
+ * case-insensitive guards and those helpers must read the same normalized
+ * snapshot; case alone must never turn into a cancellation.
+ */
+function normalizeSimulationSubscriber(
+	subscriber: NonNullable<SequenceSimulationOptions["subscriber"]>,
+) {
+	return {
+		status: subscriber.status?.toLowerCase(),
+		lists: subscriber.lists?.map((list) => ({
+			id: list.id,
+			subscription_status: list.subscription_status?.toLowerCase(),
+		})),
+	};
+}
+
 /** Pure snapshot explanation, stopping at the first send. No repository/client/claim/send capability. */
 export async function simulateSequenceSnapshot(snapshot: SequenceSimulationSnapshot, options: SequenceSimulationOptions): Promise<SequenceSimulationResult> {
 	assertSequenceSimulationBounds({ snapshot, options });
@@ -130,6 +151,12 @@ export async function simulateSequenceSnapshot(snapshot: SequenceSimulationSnaps
 	let clock = Date.parse(at);
 	const policies = options.list_policies ?? [];
 	if (new Set(policies.map((policy) => policy.id)).size !== policies.length) throw new Error("List policy snapshot IDs must be unique");
+	// Listmonk never lists one membership twice; a duplicate would read as an
+	// ambiguous membership and cancel. Entries without IDs stay incomplete evidence.
+	const listIds = (options.subscriber?.lists ?? []).flatMap((list) =>
+		list.id === undefined ? [] : [list.id],
+	);
+	if (new Set(listIds).size !== listIds.length) throw new Error("Subscriber list snapshot IDs must be unique");
 	for (let visited = 0; visited < options.max_steps; visited += 1) {
 		const step = snapshot.steps[index];
 		if (!step) {
@@ -189,9 +216,9 @@ export async function simulateSequenceSnapshot(snapshot: SequenceSimulationSnaps
 					result.outcome = "unknown";
 					return result;
 				}
-				const subscriber = options.subscriber;
+				const subscriber = options.subscriber && normalizeSimulationSubscriber(options.subscriber);
 				if (!subscriber || subscriber.status === undefined ||
-					!["enabled", "blocklisted", "disabled"].includes(subscriber.status.toLowerCase())) {
+					!SIMULATED_SUBSCRIBER_STATUSES.includes(subscriber.status)) {
 					row.reason = "Subscriber status snapshot is missing or unsupported; fresh-send eligibility is unknown";
 					result.outcome = "unknown";
 					return result;
@@ -201,7 +228,7 @@ export async function simulateSequenceSnapshot(snapshot: SequenceSimulationSnaps
 				// Otherwise do not let engine defaults turn omitted evidence into consent.
 				if (!reason && (subscriber.lists === undefined || subscriber.lists.some((list) =>
 					list.id === undefined || list.subscription_status === undefined ||
-					!["confirmed", "unconfirmed", "unsubscribed"].includes(list.subscription_status.toLowerCase()),
+					!SIMULATED_LIST_STATUSES.includes(list.subscription_status),
 				))) {
 					row.reason = "List membership snapshot is missing or incomplete; fresh-send eligibility is unknown";
 					result.outcome = "unknown";
