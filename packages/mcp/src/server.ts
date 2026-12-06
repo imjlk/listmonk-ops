@@ -1,5 +1,6 @@
 import {
 	createOperationAuditExecutionId,
+	describeListmonkCredentialError,
 	getListmonkDataDirectory,
 	type ListmonkConfigurationSummary,
 	normalizeListmonkApiUrl,
@@ -20,6 +21,7 @@ import type { ListmonkClient } from "@listmonk-ops/openapi";
 import { createListmonkClient } from "@listmonk-ops/openapi";
 import {
 	assertOperationConfirmation,
+	describeListmonkCredentialSetup,
 	MAX_MEDIA_UPLOAD_BYTES,
 	type TransactionalIdempotencyStore,
 } from "@listmonk-ops/operations";
@@ -233,12 +235,34 @@ function parseLegacyCallToolRequest(
 const MCP_HTTP_MAX_REQUEST_BODY_BYTES =
 	Math.ceil((MAX_MEDIA_UPLOAD_BYTES * 4) / 3) + 2 * 1024 * 1024;
 
+/**
+ * Whether a tool reads the Listmonk credential. Local health, local
+ * transactional records, the operation catalog, and discovery tools other than
+ * `listmonk_status` work without one.
+ */
+function usesListmonkCredential(name: string): boolean {
+	return (
+		name !== "listmonk_ops_health" &&
+		name !== "listmonk_transactional_records" &&
+		name !== "listmonk_reconcile_transactional" &&
+		!toolNameSets.catalog.has(name) &&
+		(!toolNameSets.discovery.has(name) || name === "listmonk_status")
+	);
+}
+
+/** The credential for one call, or why none is usable; never a raw error. */
+type ListmonkCallCredential =
+	| { credential: string; error?: undefined }
+	| { credential?: undefined; error?: string };
+
 export class ListmonkMCPServer {
 	private app: Hono;
 	private tools: Map<string, MCPTool>;
 	private client: ListmonkClient;
 	private configuration: ListmonkConfigurationSummary;
 	private credentialProvider: (() => Promise<string | undefined>) | undefined;
+	/** Startup credential used when no provider is configured. */
+	private staticCredential: string | undefined;
 	private baseUrl: string;
 	private username: string;
 	private auditStoreOptions: OperationAuditStoreOptions;
@@ -339,6 +363,7 @@ export class ListmonkMCPServer {
 		// same identity used for idempotency namespacing.
 		this.credentialProvider = config.credentialProvider;
 		const credential = config.apiToken || config.password;
+		this.staticCredential = credential || undefined;
 		const authString = `${this.username}:${credential}`;
 
 		this.client = createListmonkClient({
@@ -525,6 +550,25 @@ export class ListmonkMCPServer {
 		};
 	}
 
+	/**
+	 * Read the credential for one call. A provider is asked on every call, so a
+	 * rotated or newly created token file needs no restart. A provider failure
+	 * becomes its path-free reason; the raw error is never returned.
+	 */
+	private async readListmonkCredential(): Promise<ListmonkCallCredential> {
+		if (!this.credentialProvider) {
+			return this.staticCredential === undefined
+				? {}
+				: { credential: this.staticCredential };
+		}
+		try {
+			const credential = await this.credentialProvider();
+			return credential ? { credential } : {};
+		} catch (error) {
+			return { error: describeListmonkCredentialError(error) };
+		}
+	}
+
 	private async recordMcpOperationAudit(
 		execution: McpOperationExecution,
 		executionId: string,
@@ -639,20 +683,24 @@ export class ListmonkMCPServer {
 
 		try {
 			let client = this.client;
-			const localTransactionalTool = name === "listmonk_transactional_records" || name === "listmonk_reconcile_transactional";
 			let discoveryAuth: "token" | "none" =
 				this.configuration.authentication.kind === "none" ? "none" : "token";
-			if (this.credentialProvider && name !== "listmonk_ops_health" && !localTransactionalTool && !toolNameSets.catalog.has(name) && (!toolNameSets.discovery.has(name) || name === "listmonk_status")) {
-				const credential = await this.credentialProvider();
-				if (!credential) {
-					if (name !== "listmonk_status") {
-						throw new Error("Missing Listmonk API credential");
+			let credentialError: string | undefined;
+			if (usesListmonkCredential(name)) {
+				const { credential, error } = await this.readListmonkCredential();
+				if (credential !== undefined) {
+					discoveryAuth = "token";
+					if (this.credentialProvider) {
+						client = createListmonkClient({ baseUrl: this.baseUrl, headers: { Authorization: `token ${this.username}:${credential}` } });
 					}
+				} else if (name === "listmonk_status") {
+					// Status still reports public health and setup guidance.
 					discoveryAuth = "none";
+					credentialError = error;
 					client = createListmonkClient({ baseUrl: this.baseUrl });
 				} else {
-					discoveryAuth = "token";
-					client = createListmonkClient({ baseUrl: this.baseUrl, headers: { Authorization: `token ${this.username}:${credential}` } });
+					// Refuse before any Listmonk request.
+					throw new Error(describeListmonkCredentialSetup("mcp", error));
 				}
 			}
 			// Route to appropriate handler based on tool name prefix
@@ -683,6 +731,7 @@ export class ListmonkMCPServer {
 				result = await handleDiscoveryTools(operationRequest, client, {
 					url: this.baseUrl,
 					auth: discoveryAuth,
+					...(credentialError === undefined ? {} : { credentialError }),
 					configuration: this.configuration,
 				});
 			} else if (toolNameSets.dashboard.has(name)) {

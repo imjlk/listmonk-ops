@@ -545,7 +545,8 @@ Replace a token file atomically to rotate it. The next CLI command or MCP tool
 call reads the new value; an in-flight command/tool call retains its credential
 snapshot. Restart long-running workers to change their credential snapshot.
 A missing or invalid replacement fails the next call instead of reusing a cached
-token. Profile-file changes require a new CLI command or MCP process restart.
+token; `status` and `listmonk_status` report it as `listmonk.credential_error`.
+Profile-file changes require a new CLI command or MCP process restart.
 
 Profiles use separate default state directories under
 `~/.listmonk-ops/profiles/<name>-<identity>/`; the identity includes the config
@@ -604,6 +605,16 @@ runtime exposes the standard Streamable HTTP endpoint at `/mcp` while retaining
 the legacy REST endpoints. Local HTTP keeps working without extra settings.
 Non-loopback binding requires a separate MCP Bearer token plus explicit allowed
 hosts and browser origins. Use TLS at the reverse proxy when exposing HTTP.
+
+`listmonk-mcp` also starts without a usable Listmonk API credential, for example
+on first run or when the configured token file is missing, and prints a warning
+on stderr. `listmonk_status` then returns setup `next_actions`, plus
+`listmonk.credential_error` when a configured token file cannot be read.
+`listmonk_config`, the catalog, and other local tools keep working. Tools
+that call Listmonk fail before sending any request, with an error that names the
+settings to configure. A token file is read again on every call, so creating or
+fixing it needs no restart; environment changes need a server restart. An
+invalid Listmonk URL, username, or profile still stops startup.
 
 `/mcp` reads at most about 16 MiB per request body, enough for the largest media
 upload (10 MiB decoded, sent as base64), and a JSON-RPC batch may hold at most
