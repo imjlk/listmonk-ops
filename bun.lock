@@ -16,7 +16,7 @@
     },
     "apps/cli": {
       "name": "@listmonk-ops/cli",
-      "version": "0.22.1",
+      "version": "0.23.0",
       "bin": {
         "listmonk-cli": "dist/js/index.js",
       },
@@ -24,11 +24,11 @@
         "@clack/prompts": "1.9.0",
         "@gunshi/plugin-completion": "0.37.3",
         "@gunshi/plugin-i18n": "0.37.3",
-        "@listmonk-ops/abtest": "workspace:^0.10.4",
-        "@listmonk-ops/automation": "workspace:^0.13.1",
+        "@listmonk-ops/abtest": "workspace:^0.10.5",
+        "@listmonk-ops/automation": "workspace:^0.14.0",
         "@listmonk-ops/common": "workspace:^0.8.0",
         "@listmonk-ops/openapi": "workspace:^0.11.2",
-        "@listmonk-ops/operations": "workspace:^0.23.0",
+        "@listmonk-ops/operations": "workspace:^0.23.1",
         "gunshi": "0.37.3",
         "postgres": "4.2.0",
         "zod": "4.6.7",
@@ -40,11 +40,11 @@
     },
     "packages/abtest": {
       "name": "@listmonk-ops/abtest",
-      "version": "0.10.4",
+      "version": "0.10.5",
       "dependencies": {
         "@listmonk-ops/common": "workspace:^0.8.0",
         "@listmonk-ops/openapi": "workspace:^0.11.2",
-        "@listmonk-ops/operations": "workspace:^0.23.0",
+        "@listmonk-ops/operations": "workspace:^0.23.1",
         "zod": "4.6.7",
       },
       "devDependencies": {
@@ -55,13 +55,13 @@
     },
     "packages/automation": {
       "name": "@listmonk-ops/automation",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "dependencies": {
         "@aws-sdk/client-sesv2": "3.1185.0",
         "@aws-sdk/credential-providers": "3.1185.0",
         "@listmonk-ops/common": "workspace:^0.8.0",
         "@listmonk-ops/openapi": "workspace:^0.11.2",
-        "@listmonk-ops/operations": "workspace:^0.23.0",
+        "@listmonk-ops/operations": "workspace:^0.23.1",
         "parse5": "8.1.1",
         "postgres": "4.2.0",
         "zod": "4.6.7",
@@ -83,16 +83,16 @@
     },
     "packages/mcp": {
       "name": "@listmonk-ops/mcp",
-      "version": "0.22.0",
+      "version": "0.23.0",
       "bin": {
         "listmonk-mcp": "bin/listmonk-mcp.js",
       },
       "dependencies": {
-        "@listmonk-ops/abtest": "workspace:^0.10.4",
-        "@listmonk-ops/automation": "workspace:^0.13.1",
+        "@listmonk-ops/abtest": "workspace:^0.10.5",
+        "@listmonk-ops/automation": "workspace:^0.14.0",
         "@listmonk-ops/common": "workspace:^0.8.0",
         "@listmonk-ops/openapi": "workspace:^0.11.2",
-        "@listmonk-ops/operations": "workspace:^0.23.0",
+        "@listmonk-ops/operations": "workspace:^0.23.1",
         "@modelcontextprotocol/sdk": "1.32.2",
         "hono": "4.13.23",
       },
@@ -114,7 +114,7 @@
     },
     "packages/operations": {
       "name": "@listmonk-ops/operations",
-      "version": "0.23.0",
+      "version": "0.23.1",
       "dependencies": {
         "@listmonk-ops/common": "workspace:^0.8.0",
         "@listmonk-ops/openapi": "workspace:^0.11.2",
