@@ -21,17 +21,24 @@ function gitFiles(...options: string[]): string[] {
 		encoding: "utf8",
 	})
 		.split("\0")
-		.filter((file) => file.length > 0 && existsSync(join(root, file)));
+		.filter((file) => file.length > 0);
 }
 
+const onDisk = (file: string) => existsSync(join(root, file));
+
 /** Committed files only, for rules that a personal untracked file must not fail. */
-const trackedFiles = gitFiles();
+const trackedFiles = gitFiles().filter(onDisk);
 
 /**
- * Tracked files plus new files Git does not ignore, which `git add .` would
- * commit, so checks also fail before staging.
+ * Indexed files plus new files Git does not ignore: what `git add .` and a
+ * plain `git commit` would commit, so checks also fail before staging. A
+ * staged file stays in the index after its working copy is deleted, so this
+ * list does not depend on the disk.
  */
-const workingFiles = gitFiles("--cached", "--others", "--exclude-standard");
+const commitCandidates = gitFiles("--cached", "--others", "--exclude-standard");
+
+/** {@link commitCandidates} that exist on disk, for checks that read them. */
+const workingFiles = commitCandidates.filter(onDisk);
 
 type Manifest = {
 	type?: string;
@@ -257,8 +264,8 @@ function importSpecifiers(scanned: ScannedSource): string[] {
 	const patterns = [
 		/\b(?:import|export)\s[^'"]*?\bfrom\s*["']([^"']*)["']/dg,
 		/\bimport\s*["']([^"']*)["']/dg,
-		/\bimport\(\s*["']([^"']*)["']\s*\)/dg,
-		/\brequire\(\s*["']([^"']*)["']\s*\)/dg,
+		/\bimport\s*\(\s*["']([^"']*)["']\s*\)/dg,
+		/\brequire\s*\(\s*["']([^"']*)["']\s*\)/dg,
 	];
 	return patterns.flatMap((pattern) =>
 		codeMatches(scanned, pattern).map((groups) => groups[1] ?? ""),
@@ -448,6 +455,19 @@ describe("runtime-neutral packages", () => {
 		expect(runtimeNeutralityViolations(source)).toEqual(["imports node:fs"]);
 	});
 
+	test("a space or comment before the parenthesis of import() or require() does not hide it", () => {
+		const source = [
+			'const fs = import/* defer */("node:fs");',
+			'const path = require ("node:path");',
+			'const os = import("node:os");',
+		].join("\n");
+		expect(runtimeNeutralityViolations(source).sort()).toEqual([
+			"imports node:fs",
+			"imports node:os",
+			"imports node:path",
+		]);
+	});
+
 	test("strings, template text, regular expressions, and comments are not code", () => {
 		const source = [
 			'export const help = "Set process.env.API_TOKEN on the server";',
@@ -572,13 +592,15 @@ describe("local stack", () => {
 
 describe("files that must not be committed", () => {
 	test("build output, logs, archives, and local environment files are neither tracked nor left for git add", () => {
-		const committable = workingFiles.filter(
+		const committable = commitCandidates.filter(
 			(file) =>
 				/(^|\/)dist\//.test(file) ||
 				/\.log$/.test(file) ||
 				/\.(tgz|tar\.gz|zip)$/.test(file) ||
 				(/(^|\/)\.env(\.|$)/.test(file) &&
-					!/\.env\.(example|sample|template|test)$/.test(file)),
+					!/\.env\.(example|sample|template)$/.test(file) &&
+					// The MCP E2E defaults, which .gitignore also lets through.
+					file !== "packages/mcp/tests/.env.test"),
 		);
 		expect(
 			committable,
