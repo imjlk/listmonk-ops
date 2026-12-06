@@ -1,6 +1,9 @@
 import { resolveCliConfiguration } from "./configuration";
 import * as clack from "@clack/prompts";
-import { normalizeListmonkApiUrl } from "@listmonk-ops/common";
+import {
+	describeListmonkCredentialError,
+	normalizeListmonkApiUrl,
+} from "@listmonk-ops/common";
 import {
 	createListmonkClient,
 	type ListmonkClient,
@@ -14,6 +17,8 @@ export interface ListmonkSession {
 	baseUrl: string;
 	username: string;
 	apiToken?: string;
+	/** Path-free reason the configured credential could not be read. */
+	credentialError?: string;
 	client: ListmonkClient | null;
 }
 
@@ -96,7 +101,12 @@ async function promptForCredentials(defaults: {
 
 export async function resolveListmonkSession(
 	args: ListmonkHandlerContext = {},
-	options: { requireAuth?: boolean; localOnly?: boolean } = {},
+	options: {
+		requireAuth?: boolean;
+		localOnly?: boolean;
+		/** Return an unreadable credential as `credentialError` instead of throwing. */
+		reportUnreadableCredential?: boolean;
+	} = {},
 ): Promise<ListmonkSession> {
 	const requireAuth = options.requireAuth ?? true;
 
@@ -104,10 +114,12 @@ export async function resolveListmonkSession(
 	let baseUrl = resolved.summary.baseUrl;
 	let username = resolved.summary.username;
 	let apiToken: string | undefined;
+	let credentialError: string | undefined;
 	try {
 		apiToken = await resolved.readCredential();
 	} catch (error) {
-		if (!options.localOnly) throw error;
+		if (!options.localOnly && !options.reportUnreadableCredential) throw error;
+		credentialError = describeListmonkCredentialError(error);
 	}
 
 	if (!apiToken && requireAuth && shouldUseInteractivePrompt(args)) {
@@ -144,6 +156,7 @@ export async function resolveListmonkSession(
 		return {
 			baseUrl,
 			username,
+			...(credentialError === undefined ? {} : { credentialError }),
 			client: null,
 		};
 	}

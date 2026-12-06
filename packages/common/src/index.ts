@@ -178,7 +178,9 @@ export {
 } from "./output-modes";
 
 export {
+	describeListmonkCredentialError,
 	getListmonkDataDirectory,
+	ListmonkCredentialError,
 	resolveConfiguredPath,
 	resolveListmonkConfiguration,
 } from "./configuration";

@@ -3663,8 +3663,12 @@
                         }
                       ]
                     },
+                    "credential_error": {
+                      "$ref": "#/components/schemas/NonEmptyString",
+                      "description": "Why a configured credential could not be read. Names its source, such as LISTMONK_API_TOKEN_FILE, and an errno code; never a path, credential value, or file contents."
+                    },
                     "credentials_configured": {
-                      "description": "True when target.auth is \"token\". Optional and additive; configured still means a target URL was resolved.",
+                      "description": "True when target.auth is \"token\" and the credential could be read. Optional and additive; configured still means a target URL was resolved.",
                       "type": "boolean"
                     },
                     "health": {
@@ -3937,8 +3941,12 @@
                     }
                   ]
                 },
+                "credential_error": {
+                  "$ref": "#/components/schemas/NonEmptyString",
+                  "description": "Why a configured credential could not be read. Names its source, such as LISTMONK_API_TOKEN_FILE, and an errno code; never a path, credential value, or file contents."
+                },
                 "credentials_configured": {
-                  "description": "True when target.auth is \"token\". Optional and additive; configured still means a target URL was resolved.",
+                  "description": "True when target.auth is \"token\" and the credential could be read. Optional and additive; configured still means a target URL was resolved.",
                   "type": "boolean"
                 },
                 "health": {

@@ -56,9 +56,11 @@ export LISTMONK_API_TOKEN="your-token"
 listmonk-cli status --check
 ```
 
-`status` always prints a JSON report. `--check` exits nonzero unless catalog, specs, and Listmonk readiness all pass, which requires a configured API token and a reachable, authenticated target. Without a token the default exit is still 0.
+`status` always prints a JSON report. `--check` exits nonzero unless catalog, specs, and Listmonk readiness all pass, which requires a readable API token and a reachable, authenticated target. Without a usable token the default exit is still 0.
 
 `listmonk.configured` stays true when a target URL is resolved, including the default `http://localhost:9000/api`. That field is not a "ready to use" flag. Missing credentials set `listmonk.credentials_configured` to false and add `next_actions` naming `LISTMONK_API_URL`, `LISTMONK_USERNAME`, and `LISTMONK_API_TOKEN` or `LISTMONK_API_TOKEN_FILE`.
+
+A configured credential that cannot be used, such as a missing or empty `LISTMONK_API_TOKEN_FILE`, is reported the same way, with `listmonk.credential_error` explaining why, for example `The token file set by LISTMONK_API_TOKEN_FILE could not be opened (ENOENT: file does not exist)`. The reason names the setting and error code, never the file path, token, or file contents. Status then checks only public health and sends no credential.
 
 The contributor Quick Start below is for the local Docker stack in this repository.
 

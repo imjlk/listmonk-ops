@@ -59,7 +59,9 @@ unknown family exits with an error that lists the known families.
 requirements, retry semantics, and agent guidance. `playbooks` returns typed
 multi-step workflows. `capabilities` and `prime` require no credentials;
 `status` separates public health, authentication, and optional scoped collection
-reads. `status --check` exits nonzero unless the requested checks pass.
+reads. `status --check` exits nonzero unless the requested checks pass. A missing
+or unreadable token still produces the report, with setup `next_actions` and,
+for an unreadable token file, a path-free `listmonk.credential_error`.
 
 Use `--profile NAME` and optional `--config PATH` to select the same connection
 profile as MCP. `config show --format json` reports profile names, configuration

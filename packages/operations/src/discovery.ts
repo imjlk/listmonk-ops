@@ -259,6 +259,7 @@ const controlStatusOutputSchema = z.object({
 	listmonk: z.object({
 		configured: z.boolean(),
 		credentials_configured: z.boolean().optional(),
+		credential_error: z.string().min(1).optional(),
 		reachable: z.boolean(),
 		health_error: z.string().optional(),
 		connectivity: z.enum(["reachable", "unreachable", "unknown"]),
@@ -304,6 +305,13 @@ export interface ControlStatusOperationContext
 		| {
 				url: string;
 				auth: "token" | "none";
+				/**
+				 * Why the configured credential could not be read, already
+				 * sanitized by `describeListmonkCredentialError` from
+				 * `@listmonk-ops/common`. Pass it with auth "none": the probes
+				 * then run without a credential.
+				 */
+				credentialError?: string | undefined;
 		  }
 		| undefined;
 	/** @deprecated A public health result alone cannot verify readiness. */
@@ -738,29 +746,46 @@ function sanitizeTargetUrl(url: string): string {
 	}
 }
 
+const LISTMONK_CREDENTIAL_SETTINGS =
+	"LISTMONK_API_URL, LISTMONK_USERNAME, and LISTMONK_API_TOKEN or LISTMONK_API_TOKEN_FILE (or a connection profile)";
+
+/**
+ * Setup guidance for a surface without a usable Listmonk API credential.
+ * Status `next_actions` and MCP tools that refuse to call Listmonk share it.
+ * `credentialError` must already be sanitized by
+ * `describeListmonkCredentialError` from `@listmonk-ops/common`.
+ */
+export function describeListmonkCredentialSetup(
+	surface: "cli" | "mcp",
+	credentialError?: string,
+): string {
+	const reason = credentialError?.trim().replace(/\.+$/u, "") || undefined;
+	const problem =
+		reason === undefined
+			? `No Listmonk API credential is configured. Set ${LISTMONK_CREDENTIAL_SETTINGS}`
+			: `The configured Listmonk API credential cannot be used. ${reason}. Fix it, or set LISTMONK_API_TOKEN or LISTMONK_API_TOKEN_FILE (or a connection profile)`;
+	if (surface === "cli") {
+		return `${problem}, then rerun listmonk-cli status --check. Without --check, status still prints a report and exits 0.`;
+	}
+	return reason === undefined
+		? `${problem} in the MCP server environment, restart the server, then run listmonk_status.`
+		: `${problem}, then run listmonk_status. A token file is read again on every call; environment changes need an MCP server restart.`;
+}
+
 function missingCredentialNextActions(
 	surface: "cli" | "mcp",
+	credentialError: string | undefined,
 ): {
 	command: string;
 	mode: "read";
 	reason: string;
 }[] {
-	if (surface === "mcp") {
-		return [
-			{
-				command: "listmonk_status",
-				mode: "read",
-				reason:
-					"No API token is configured. Set LISTMONK_API_URL, LISTMONK_USERNAME, and LISTMONK_API_TOKEN or LISTMONK_API_TOKEN_FILE (or a connection profile), then rerun listmonk_status.",
-			},
-		];
-	}
 	return [
 		{
-			command: "listmonk-cli status --check",
+			command:
+				surface === "mcp" ? "listmonk_status" : "listmonk-cli status --check",
 			mode: "read",
-			reason:
-				"No API token is configured. Set LISTMONK_API_URL, LISTMONK_USERNAME, and LISTMONK_API_TOKEN or LISTMONK_API_TOKEN_FILE (or a connection profile), then rerun listmonk-cli status --check. Without --check, status still prints a report and exits 0.",
+			reason: describeListmonkCredentialSetup(surface, credentialError),
 		},
 	];
 }
@@ -771,7 +796,9 @@ export async function getControlStatus(
 ): Promise<z.output<typeof controlStatusOutputSchema>> {
 	const capabilities = await getControlCapabilities(context);
 	const configured = context.target !== undefined;
-	const credentialsConfigured = context.target?.auth === "token";
+	const credentialError = context.target?.credentialError?.trim() || undefined;
+	const credentialsConfigured =
+		context.target?.auth === "token" && credentialError === undefined;
 	let diagnostics: ListmonkReadiness = {
 		connectivity: "unknown",
 		health: { state: "not_checked" },
@@ -813,6 +840,9 @@ export async function getControlStatus(
 		listmonk: {
 			configured,
 			credentials_configured: credentialsConfigured,
+			...(credentialError === undefined
+				? {}
+				: { credential_error: credentialError }),
 			reachable,
 			...diagnostics,
 			...(healthError === undefined ? {} : { health_error: healthError }),
@@ -832,7 +862,10 @@ export async function getControlStatus(
 		...(credentialsConfigured
 			? {}
 			: {
-					next_actions: missingCredentialNextActions(context.surface),
+					next_actions: missingCredentialNextActions(
+						context.surface,
+						credentialError,
+					),
 				}),
 	};
 }
