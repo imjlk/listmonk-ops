@@ -101,7 +101,9 @@ CLI release binaries:
 
 - `.github/workflows/cli-github-release.yml` builds the scoped
   `@listmonk-ops/cli-v*` tag on tag pushes or explicit dispatches and attaches
-  the platform archives with a SHA-256 `checksums.txt`.
+  the platform archives with a SHA-256 `checksums.txt`. It rejects a tag that
+  is not `@listmonk-ops/cli-v<semver>` before building, and a dispatch builds
+  `refs/tags/<tag>`, never a branch with the same name.
 - The release workflow dispatches it after Sampo publishes a new CLI tag;
   tags created with `GITHUB_TOKEN` do not start another workflow by themselves.
 

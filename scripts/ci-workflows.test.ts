@@ -4,6 +4,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -21,10 +22,17 @@ type WorkflowStep = {
 	env?: Record<string, unknown>;
 };
 type Workflow = {
-	jobs: Record<string, { if?: unknown; steps?: WorkflowStep[] }>;
+	jobs: Record<
+		string,
+		{ if?: unknown; needs?: unknown; steps?: WorkflowStep[] }
+	>;
 };
 const readWorkflow = (name: string) =>
 	Bun.YAML.parse(read(`.github/workflows/${name}`)) as Workflow;
+const workflowFiles = () =>
+	readdirSync(new URL(".github/workflows/", root))
+		.filter((name) => /\.ya?ml$/.test(name))
+		.sort();
 
 /** Runs a step's script the way `shell: bash` does on a GitHub runner. */
 function runStepScript(step: WorkflowStep, env: Record<string, string>) {
@@ -528,6 +536,88 @@ test("Renovate never automerges GitHub Actions updates", () => {
 	);
 });
 
+test("workflow scripts take event data from env, never from ${{ }} expressions", () => {
+	// An expression inside run: is pasted into the script before the shell
+	// parses it, so a crafted ref, tag, or input could run commands.
+	for (const name of workflowFiles()) {
+		for (const [jobName, job] of Object.entries(readWorkflow(name).jobs)) {
+			for (const step of job.steps ?? []) {
+				expect(step.run ?? "", `${name} ${jobName}: ${step.name}`).not.toContain(
+					"${{",
+				);
+			}
+		}
+	}
+});
+
+test("the CLI release accepts only scoped CLI semver tags", () => {
+	const workflow = readWorkflow("cli-github-release.yml");
+	const source = read(".github/workflows/cli-github-release.yml");
+	const step =
+		workflow.jobs["release-tag"]?.steps?.find(
+			(candidate) => candidate.name === "Resolve and validate release tag",
+		) ?? {};
+	// The dispatch input enters once, through the validating step's env, and
+	// every later job uses that step's output.
+	expect(step.env?.DISPATCH_TAG).toBe("${{ inputs.tag }}");
+	expect(source.match(/inputs\.tag/g)).toHaveLength(1);
+	expect(workflow.jobs.build?.needs).toBe("release-tag");
+	expect(workflow.jobs.release?.needs).toEqual(["release-tag", "build"]);
+	expect(source).toContain(
+		"format('refs/tags/{0}', needs.release-tag.outputs.tag)",
+	);
+	expect(source).toContain("tag_name: ${{ needs.release-tag.outputs.tag }}");
+
+	const directory = mkdtempSync(join(tmpdir(), "cli-release-tag-"));
+	try {
+		let runs = 0;
+		const resolveTag = (event: "push" | "workflow_dispatch", tag: string) => {
+			runs += 1;
+			const output = join(directory, `output-${runs}`);
+			writeFileSync(output, "");
+			const result = runStepScript(step, {
+				PATH: process.env.PATH ?? "",
+				GITHUB_EVENT_NAME: event,
+				GITHUB_REF_NAME: event === "push" ? tag : "main",
+				DISPATCH_TAG: event === "workflow_dispatch" ? tag : "",
+				GITHUB_OUTPUT: output,
+			});
+			return { ...result, output: readFileSync(output, "utf8") };
+		};
+		for (const tag of [
+			"@listmonk-ops/cli-v0.21.0",
+			"@listmonk-ops/cli-v1.0.0-rc.1",
+			"@listmonk-ops/cli-v2.3.4-beta.2+build.7",
+		]) {
+			for (const event of ["push", "workflow_dispatch"] as const) {
+				const resolved = resolveTag(event, tag);
+				expect(resolved.exitCode, `${event} ${tag}: ${resolved.stderr}`).toBe(0);
+				expect(resolved.output).toBe(`tag=${tag}\n`);
+			}
+		}
+
+		const marker = join(directory, "injected");
+		for (const tag of [
+			"",
+			"main",
+			"@listmonk-ops/mcp-v0.21.0",
+			"@listmonk-ops/cli-v0.21",
+			"@listmonk-ops/cli-v01.2.3",
+			"@listmonk-ops/cli-v0.21.0.",
+			"@listmonk-ops/cli-v0.21.0\nversion=9.9.9",
+			`@listmonk-ops/cli-v0.21.0$(touch ${marker})`,
+			`@listmonk-ops/cli-v0.21.0"; touch ${marker}; echo "`,
+		]) {
+			const resolved = resolveTag("workflow_dispatch", tag);
+			expect(resolved.exitCode, JSON.stringify(tag)).not.toBe(0);
+			expect(resolved.output, JSON.stringify(tag)).toBe("");
+		}
+		expect(existsSync(marker)).toBe(false);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
 test("the job-condition evaluator follows GitHub expression semantics", () => {
 	const context = { github: { ref: "refs/heads/Main", event_name: "push" } };
 	expect(evaluateCondition("github.ref == 'refs/heads/main'", context)).toBe(
@@ -647,14 +737,18 @@ test("third-party GitHub Actions are pinned to full commit SHAs", () => {
 		/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*@[0-9a-f]{40}$/;
 	const commentedUse =
 		/uses:\s+(\S+@[0-9a-f]{40})\s+#\s+\S+/;
-	for (const name of [
-		"ci.yml",
-		"cli-github-release.yml",
-		"dependency-audit.yml",
-		"renovate-changeset.yml",
-		"sampo-changeset-check.yml",
-		"sampo-release-publish.yml",
-	]) {
+	const files = workflowFiles();
+	expect(files).toEqual(
+		expect.arrayContaining([
+			"ci.yml",
+			"cli-github-release.yml",
+			"dependency-audit.yml",
+			"renovate-changeset.yml",
+			"sampo-changeset-check.yml",
+			"sampo-release-publish.yml",
+		]),
+	);
+	for (const name of files) {
 		const source = read(`.github/workflows/${name}`);
 		expect(() => Bun.YAML.parse(source), name).not.toThrow();
 		for (const line of source.split("\n")) {

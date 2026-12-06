@@ -99,7 +99,9 @@ CLI 바이너리 릴리즈:
 
 - `.github/workflows/cli-github-release.yml`는 태그 push 또는 명시적 dispatch로
   scoped `@listmonk-ops/cli-v*` 태그를 빌드하고, 플랫폼별 아카이브와 SHA-256
-  `checksums.txt`를 첨부합니다.
+  `checksums.txt`를 첨부합니다. `@listmonk-ops/cli-v<semver>` 형식이 아닌 태그는
+  빌드 전에 거부하며, dispatch는 같은 이름의 브랜치가 아니라
+  `refs/tags/<tag>`를 빌드합니다.
 - 릴리즈 워크플로는 Sampo가 새 CLI 태그를 배포한 뒤 이 워크플로를 dispatch합니다.
   `GITHUB_TOKEN`으로 만든 태그만으로는 다른 워크플로가 시작되지 않습니다.
 

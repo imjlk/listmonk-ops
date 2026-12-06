@@ -37,22 +37,31 @@ jobs:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
 
+      # Pull request fields reach the scripts through env, never as
+      # interpolated shell text, because this job runs with contents: write.
       - name: Fetch base branch
-        run: git fetch origin "${{ github.event.pull_request.base.ref }}" --depth=1
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: git fetch origin "${BASE_REF}" --depth=1
 
       - name: Materialize trusted generator script from base branch
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
-          git show "origin/${{ github.event.pull_request.base.ref }}:scripts/generate-renovate-changeset.sh" > /tmp/generate-renovate-changeset.sh
+          git show "origin/${BASE_REF}:scripts/generate-renovate-changeset.sh" > /tmp/generate-renovate-changeset.sh
           chmod +x /tmp/generate-renovate-changeset.sh
 
       - name: Generate dependency changeset
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          bash /tmp/generate-renovate-changeset.sh \
-            "${{ github.event.pull_request.base.sha }}" \
-            "${{ github.event.pull_request.head.sha }}" \
-            "${{ github.event.pull_request.number }}"
+          bash /tmp/generate-renovate-changeset.sh "${BASE_SHA}" "${HEAD_SHA}" "${PR_NUMBER}"
 
       - name: Commit generated changeset
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           if [[ -z "$(git status --short -- .sampo/changesets)" ]]; then
             echo "No changeset changes to commit."
@@ -63,4 +72,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .sampo/changesets
           git commit -m "chore(renovate): add dependency changeset"
-          git push origin HEAD:${{ github.event.pull_request.head.ref }}
+          git push origin "HEAD:${HEAD_REF}"

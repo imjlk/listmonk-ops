@@ -18,7 +18,38 @@ permissions:
   contents: write
 
 jobs:
+  # Resolve the tag once and reject anything but @listmonk-ops/cli-v<semver>
+  # before a build checks it out. The dispatch input reaches the script
+  # only through env, never as interpolated shell text.
+  release-tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Resolve and validate release tag
+        id: meta
+        shell: bash
+        env:
+          DISPATCH_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            tag="${DISPATCH_TAG}"
+          else
+            tag="${GITHUB_REF_NAME}"
+          fi
+          identifier='[0-9A-Za-z-]+'
+          semver="(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-${identifier}(\.${identifier})*)?(\+${identifier}(\.${identifier})*)?"
+          if [[ ! "${tag}" =~ ^@listmonk-ops/cli-v${semver}$ ]]; then
+            echo "Release tag must match @listmonk-ops/cli-v<semver>." >&2
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: release-tag
     strategy:
       fail-fast: false
       matrix:
@@ -38,10 +69,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
+      # A dispatch names the tag explicitly so a branch with the same name
+      # cannot shadow it; a tag push builds the pushed commit.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', needs.release-tag.outputs.tag) || github.sha }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -66,11 +99,12 @@ jobs:
         run: bun run --cwd apps/cli test:binary
 
       - name: Package release asset
+        env:
+          ASSET_NAME: listmonk-cli-${{ matrix.platform }}-${{ matrix.arch }}
         run: |
           mkdir -p release-assets
-          cp apps/cli/dist/bin/listmonk-cli "release-assets/listmonk-cli-${{ matrix.platform }}-${{ matrix.arch }}"
-          tar -czf "release-assets/listmonk-cli-${{ matrix.platform }}-${{ matrix.arch }}.tar.gz" \
-            -C release-assets "listmonk-cli-${{ matrix.platform }}-${{ matrix.arch }}"
+          cp apps/cli/dist/bin/listmonk-cli "release-assets/${ASSET_NAME}"
+          tar -czf "release-assets/${ASSET_NAME}.tar.gz" -C release-assets "${ASSET_NAME}"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -80,7 +114,9 @@ jobs:
           retention-days: 1
 
   release:
-    needs: build
+    needs:
+      - release-tag
+      - build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -96,19 +132,10 @@ jobs:
           cd release-assets
           sha256sum *.tar.gz > checksums.txt
 
-      - name: Resolve release tag
-        id: meta
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Create GitHub release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ needs.release-tag.outputs.tag }}
           generate_release_notes: true
           files: |
             release-assets/*.tar.gz
