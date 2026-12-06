@@ -26,6 +26,15 @@ import {
 } from "./postgres-readonly";
 
 export const MAX_OPS_HEALTH_FILE_BYTES = 4 * 1024 * 1024;
+/**
+ * Workers stamp heartbeats with their own clocks, so a live worker on a host
+ * slightly ahead of the observer writes heartbeats that look a little in the
+ * future. A heartbeat at most this far ahead of the observation clock counts
+ * as fresh. One further ahead is a future heartbeat: it cannot prove liveness,
+ * and while one is present a missing worker is reported as unknown, never as
+ * critical, because the future heartbeat may belong to a live worker.
+ */
+export const OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS = 5_000;
 export const opsHealthInputSchema = z.object({
 	scope: z.enum(["all", "sequences", "webhooks"]).default("all").describe(
 		"Components to inspect (file- or Postgres-backed sequences and webhooks)",
@@ -319,16 +328,25 @@ function base(component: "sequences" | "webhooks", coverage: OpsHealthComponent[
 		findings: [],
 	};
 }
-function workers(component: OpsHealthComponent, records: z.output<typeof workerSchema>[], now: Date, running: number, stale: number, failed: number, stopped: number) {
-	const future = records.filter(
-		(worker) => Date.parse(worker.heartbeatAt) > now.getTime(),
-	).length;
+/** True when a heartbeat is further ahead of the observation clock than the skew tolerance. */
+function isFutureHeartbeat(heartbeatAt: string, nowMs: number): boolean {
+	return Date.parse(heartbeatAt) > nowMs + OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS;
+}
+/** Heartbeats within the skew tolerance; the shared reducers count one slightly ahead of the clock as fresh. */
+function nonFutureWorkers<Worker extends { heartbeatAt: string }>(records: readonly Worker[], nowMs: number): Worker[] {
+	return records.filter(
+		(worker) => !isFutureHeartbeat(worker.heartbeatAt, nowMs),
+	);
+}
+/** Classify worker evidence and return how many heartbeats are beyond the skew tolerance. */
+function workers(component: OpsHealthComponent, records: z.output<typeof workerSchema>[], now: Date, running: number, stale: number, failed: number, stopped: number): number {
+	const future = records.length - nonFutureWorkers(records, now.getTime()).length;
 	add(
 	 component,
 	 "future_heartbeat",
 	 "unknown",
 	 future,
-	 "Future heartbeat timestamps cannot establish worker liveness; check clocks",
+	 `Heartbeats more than ${OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS / 1000} s ahead of the observation clock cannot establish worker liveness; check worker and observer clocks`,
  );
 	add(
 	 component,
@@ -352,6 +370,24 @@ function workers(component: OpsHealthComponent, records: z.output<typeof workerS
 	component.metrics.workers_failed = failed;
 	component.metrics.workers_stopped = stopped;
 	component.metrics.workers_future = future;
+	return future;
+}
+
+/**
+ * Due candidates without a fresh worker are critical only when no heartbeat
+ * is beyond the skew tolerance. A future heartbeat may belong to a live
+ * worker on a skewed clock, so liveness, and therefore the alarm, is unknown.
+ */
+function dueWithoutWorker(component: OpsHealthComponent, count: number, future: number, criticalReason: string) {
+	add(
+		component,
+		"due_without_worker",
+		future > 0 ? "unknown" : "critical",
+		count,
+		future > 0
+			? "Due candidates have no fresh worker heartbeat, but a heartbeat beyond the clock-skew tolerance may belong to a live worker; liveness is unknown until clocks agree"
+			: criticalReason,
+	);
 }
 
 /** Classify only a bounded, privacy-minimal projection; shared status reducers remain authoritative for status counts. */
@@ -380,7 +416,7 @@ export function summarizeOpsHealthSequenceProjection(selected: Record<string, un
 		backend,
 		data.definitions,
 		data.enrollments,
-		data.workers.filter((worker) => Date.parse(worker.heartbeatAt) <= nowMs),
+		nonFutureWorkers(data.workers, nowMs),
 		{ now, workerStaleMs: input.worker_stale_ms },
 	);
 	const definitions = new Map(
@@ -408,7 +444,7 @@ export function summarizeOpsHealthSequenceProjection(selected: Record<string, un
 	 (entry) => entry.status === "failed" && entry.retryCount >= SEQUENCE_RETRY_MAX_ATTEMPTS,
  ).length;
 	component.metrics = { due: health.enrollments.due, due_active_definition: claimable, paused_due: due.filter((entry) => definitions.get(entry.sequenceId) === "paused").length, ambiguous: health.enrollments.ambiguous, failed: health.enrollments.failed, retries_exhausted: exhausted, expired_leases: expired, unleased_running: unfenced };
-	workers(
+	const future = workers(
 		component,
 		data.workers,
 		now,
@@ -461,7 +497,7 @@ export function summarizeOpsHealthSequenceProjection(selected: Record<string, un
 			? "Due enrollment definitions are outside the bounded definition sample"
 			: "Due enrollments reference absent definitions and cannot be claimed",
 	);
-	if (claimable > 0 && health.workers.running === 0 && !coverage.find((entry) => entry.collection === "workers")!.truncated) add(component, "due_without_worker", "critical", claimable, "Due candidates reference active definitions but no fresh non-future heartbeat; execution eligibility is not established");
+	if (claimable > 0 && health.workers.running === 0 && !coverage.find((entry) => entry.collection === "workers")!.truncated) dueWithoutWorker(component, claimable, future, "Due candidates reference active definitions but no fresh non-future heartbeat; execution eligibility is not established");
 	return finish(component);
 }
 
@@ -492,7 +528,7 @@ export function summarizeOpsHealthWebhookProjection(selected: Record<string, unk
 		data.endpoints,
 		data.deliveries,
 		data.endpointRuntime,
-		data.workers.filter((worker) => Date.parse(worker.heartbeatAt) <= nowMs),
+		nonFutureWorkers(data.workers, nowMs),
 		now,
 		input.worker_stale_ms,
 	);
@@ -522,7 +558,7 @@ export function summarizeOpsHealthWebhookProjection(selected: Record<string, unk
 	 (delivery) => delivery.status === "delivering" && delivery.leaseExpiresAt === undefined,
  ).length;
 	component.metrics = { due: health.deliveries.due, due_enabled_without_observed_open_circuit: claimable, exhausted: health.deliveries.exhausted, dead_letter: health.deliveries.deadLetter, circuit_open: health.endpoints.circuitOpen, expired_leases: expired, unleased_delivering: unfenced };
-	workers(
+	const future = workers(
 		component,
 		data.workers,
 		now,
@@ -582,7 +618,7 @@ export function summarizeOpsHealthWebhookProjection(selected: Record<string, unk
 	const runtimeTruncated = coverage.find(
 		(entry) => entry.collection === "endpointRuntime",
 	)!.truncated;
-	if (claimable > 0 && health.workers.running === 0 && !runtimeTruncated && !coverage.find((entry) => entry.collection === "workers")!.truncated) add(component, "due_without_worker", "critical", claimable, "Due candidates reference enabled endpoints without an observed open circuit, but no fresh worker heartbeat exists");
+	if (claimable > 0 && health.workers.running === 0 && !runtimeTruncated && !coverage.find((entry) => entry.collection === "workers")!.truncated) dueWithoutWorker(component, claimable, future, "Due candidates reference enabled endpoints without an observed open circuit, but no fresh worker heartbeat exists");
 	return finish(component);
 }
 function finish(component: OpsHealthComponent): OpsHealthComponent {

@@ -8,6 +8,7 @@ import {
 } from "../src/outbound-webhooks";
 import {
 	collectOpsHealth,
+	OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS,
 	type OpsHealthContext,
 	opsHealthInputSchema,
 } from "../src/ops-health";
@@ -274,6 +275,53 @@ describe("ops health over read-only Postgres projections", () => {
 		expect(component?.metrics).toMatchObject({ due: 1, workers_running: 1, workers_future: 0 });
 		expect(component?.findings.map((finding) => finding.code)).not.toContain("due_without_worker");
 		expect(component?.severity).toBe("healthy");
+	});
+
+	/** One active definition or enabled endpoint, one due record, and a single running worker heartbeat. */
+	function dueWorkRows(heartbeatAt: Date): Rows {
+		const sequences = sequenceRows();
+		sequences.sequence_enrollments = [sequences.sequence_enrollments[0]!];
+		sequences.sequence_workers = [{ status: "running", heartbeat_at: heartbeatAt }];
+		return {
+			...sequences,
+			webhook_endpoints: [{ id: endpointId, enabled: true, circuit_state: "closed", circuit_open_until: null }],
+			webhook_deliveries: [
+				{
+					endpoint_id: endpointId,
+					status: "pending",
+					next_attempt_at: new Date("2026-11-06T00:00:00Z"),
+					last_attempt_at: null,
+					lease_expires_at: null,
+				},
+			],
+			webhook_workers: [{ status: "running", heartbeat_at: heartbeatAt }],
+		};
+	}
+
+	test("a worker heartbeat slightly ahead of the observation clock is live, not a missing worker", async () => {
+		// Workers stamp heartbeats with their own clocks; 200 ms of skew must not raise a critical alarm.
+		const fake = fakeContext({ rows: dueWorkRows(new Date(Date.parse(at) + 200)) });
+		const report = await collectOpsHealth(fake.context, input);
+		expect(report).toMatchObject({ severity: "healthy", check_passed: true, complete: true });
+		for (const component of report.components) {
+			expect(component.metrics).toMatchObject({ workers_running: 1, workers_future: 0 });
+			expect(component.findings).toEqual([]);
+		}
+		expect(report.components[0]?.metrics).toMatchObject({ due: 1, due_active_definition: 1 });
+		expect(report.components[1]?.metrics).toMatchObject({ due: 1, due_enabled_without_observed_open_circuit: 1 });
+	});
+
+	test("a heartbeat beyond the skew tolerance makes due work unknown, never a critical missing worker", async () => {
+		const beyond = new Date(Date.parse(at) + OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS + 1);
+		const report = await collectOpsHealth(fakeContext({ rows: dueWorkRows(beyond) }).context, input);
+		expect(report).toMatchObject({ severity: "unknown", check_passed: false });
+		for (const component of report.components) {
+			expect(component.severity).toBe("unknown");
+			expect(component.metrics).toMatchObject({ workers_running: 0, workers_future: 1 });
+			expect(component.findings.find((finding) => finding.code === "due_without_worker")).toMatchObject({ severity: "unknown", count: 1 });
+			expect(component.findings.map((finding) => finding.code)).toEqual(expect.arrayContaining(["future_heartbeat", "liveness_unknown"]));
+			expect(component.findings.some((finding) => finding.severity === "critical")).toBe(false);
+		}
 	});
 
 	test("a failing client close never hides the inspected result", async () => {
