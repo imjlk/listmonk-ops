@@ -175,6 +175,8 @@ The `sequences` group manages revisioned headless subscriber journeys:
 ```bash
 listmonk-cli sequences create --name welcome \
   --steps '[{"id":"send","type":"send","template_id":12},{"id":"stop","type":"stop"}]'
+listmonk-cli sequences simulate --id <sequence-uuid> --at 2026-01-01T00:00:00Z \
+  --subscriber '{"status":"enabled","lists":[]}'
 listmonk-cli sequences enroll --id <sequence-uuid> --subscriber-id 42
 listmonk-cli sequences enrollments list --status ambiguous
 listmonk-cli sequences enrollments get --id <enrollment-uuid>
@@ -183,6 +185,10 @@ listmonk-cli sequences tick --confirm
 listmonk-cli sequences reconcile --dry-run --confirm
 listmonk-cli sequences worker --confirm
 ```
+
+`sequences simulate` explains a fixed-clock path for `--steps` or a stored
+`--id` (optionally `--enrollment-id`) up to the first send boundary; it never
+sends, claims, enrolls, or writes sequence state.
 
 Set `LISTMONK_OPS_SEQUENCE_STORE` for a custom single-host file or
 `LISTMONK_OPS_SEQUENCE_DATABASE_URL` for concurrent Postgres workers. These

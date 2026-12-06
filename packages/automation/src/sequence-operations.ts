@@ -1074,10 +1074,13 @@ export const sequenceListOperation = defineOperation({
 	execute: executeSequenceListOperation,
 });
 export async function executeSequenceSimulateOperation(context: SequenceOperationContext, input: z.output<typeof sequenceSimulateInputSchema>) {
-	const snapshot = input.steps
-		? { steps: validateSequenceSteps(input.steps.map(toInternalStep)) }
-		: await readSimulationSnapshot(context, input.id!, input.enrollment_id);
-	return simulateSequenceSnapshot(snapshot, input);
+	// Only simulator options travel beside the snapshot. Passing `steps` too
+	// would count them twice against the simulator's JSON bounds.
+	const { id, enrollment_id: enrollmentId, steps, ...options } = input;
+	const snapshot = steps
+		? { steps: validateSequenceSteps(steps.map(toInternalStep)) }
+		: await readSimulationSnapshot(context, id!, enrollmentId);
+	return simulateSequenceSnapshot(snapshot, options);
 }
 
 function simulationSource(context: SequenceOperationContext): SequenceSimulationSource {

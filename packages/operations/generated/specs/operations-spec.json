@@ -12538,7 +12538,7 @@
         "kind": "safe",
         "reason": "The simulator reads explicit snapshots, file-backed state or read-only Postgres state without claiming or mutating work."
       },
-      "since": "0.10.0",
+      "since": "0.21.0",
       "stability": "experimental",
       "title": "Simulate a sequence without sending",
       "verb": "simulate"
