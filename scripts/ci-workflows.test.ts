@@ -862,6 +862,24 @@ test("every CI job has a bounded timeout", () => {
 	}
 });
 
+test("every job in every workflow has a bounded timeout", () => {
+	// GitHub's default is six hours. A job that calls a reusable workflow
+	// cannot set timeout-minutes; the called workflow's jobs are checked here
+	// in their own file.
+	for (const name of workflowFiles()) {
+		const workflow = Bun.YAML.parse(read(`.github/workflows/${name}`)) as {
+			jobs: Record<string, { uses?: unknown; "timeout-minutes"?: unknown }>;
+		};
+		for (const [jobName, job] of Object.entries(workflow.jobs)) {
+			if (typeof job.uses === "string") continue;
+			const timeout = job["timeout-minutes"];
+			expect(Number.isInteger(timeout), `${name}: ${jobName}`).toBe(true);
+			expect(timeout as number, `${name}: ${jobName}`).toBeGreaterThanOrEqual(5);
+			expect(timeout as number, `${name}: ${jobName}`).toBeLessThanOrEqual(30);
+		}
+	}
+});
+
 test("every CI job restores and prepares ttsc plugins before its first ttsc run", () => {
 	// Cold source-plugin builds (@ttsc/lint, typia) take minutes per job, so
 	// each job restores the plugin cache ttsc reports and prepares it before
@@ -946,6 +964,33 @@ test("the rust-toolchain pin passes an explicit toolchain input", () => {
 	expect(rust).toHaveLength(1);
 	expect(rust[0]?.uses).toMatch(/^dtolnay\/rust-toolchain@[0-9a-f]{40}$/);
 	expect(rust[0]?.with).toEqual({ toolchain: "stable" });
+});
+
+test("no workflow uses pull_request_target, which GitHub blocks in public repositories", () => {
+	// Every run of a pull_request_target workflow is a startup failure under
+	// GitHub's default event policy for public repositories.
+	for (const name of workflowFiles()) {
+		const source = read(`.github/workflows/${name}`);
+		const workflow = Bun.YAML.parse(source) as { on?: unknown };
+		expect(JSON.stringify(workflow.on ?? {}), name).not.toContain(
+			"pull_request_target",
+		);
+	}
+	// The Renovate changeset job pushes with contents: write, so it must stay
+	// limited to Renovate branches of this repository; fork pull requests get a
+	// read-only token and are skipped.
+	const renovate = Bun.YAML.parse(
+		read(".github/workflows/renovate-changeset.yml"),
+	) as Workflow & { on?: Record<string, unknown> };
+	expect(Object.keys(renovate.on ?? {})).toEqual(["pull_request"]);
+	const condition = String(renovate.jobs["add-changeset"]?.if ?? "");
+	expect(condition).toContain(
+		"github.event.pull_request.head.repo.full_name == github.repository",
+	);
+	expect(condition).toContain(
+		"startsWith(github.event.pull_request.head.ref, 'renovate/')",
+	);
+	expect(condition).toContain("renovate[bot]");
 });
 
 test("the weekly dependency audit is scheduled, dispatch-only, and non-blocking", () => {
