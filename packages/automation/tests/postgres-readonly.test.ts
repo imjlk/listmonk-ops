@@ -5,6 +5,7 @@ import { createPostgresOutboundWebhookRepository } from "../src/outbound-webhook
 import {
 	assertPostgresReadOnlyStatement,
 	classifyPostgresReadOnlyError,
+	createPostgresJsReadOnlyTransactionRunner,
 	createPostgresReadOnlyClient,
 	createPostgresReadOnlyClientFromRunner,
 	inspectPostgresReadOnlySchema,
@@ -76,8 +77,52 @@ describe("read-only Postgres statement guard", () => {
 			"SELECT 'it''s -- not a comment; nor /* this */' AS v -- trailing comment",
 			"SELECT 1 /* nested /* comment */ still */ AS one",
 			"SELECT CASE WHEN $1 = 'a' THEN 1 ELSE 0 END",
+			"SELECT $1::int + $2 AS total",
+			"SELECT 1 -- a comment ends at a carriage return\r",
+			"SELECT 'é$x' AS v, \"é\" FROM t",
+			'SELECT "status", "into_column" FROM t',
+			"SELECT txid_current_if_assigned()::text AS xid, (SELECT count(*)::int FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory') AS advisory",
 		]) {
 			expect(() => assertPostgresReadOnlyStatement(text)).not.toThrow();
+		}
+	});
+
+	test("follows Postgres lexer rules and refuses quoted function names, SELECT INTO and side-effect functions", () => {
+		for (const text of [
+			// Postgres ends a `--` comment at \r too, so the rest is a second statement.
+			"SELECT 1 --\r; COMMIT; DELETE FROM listmonk_ops.webhook_deliveries",
+			"SELECT 1 --\r, pg_advisory_lock(1)",
+			// A dollar-quote tag may start with a non-ASCII letter; the quote hides the `'`.
+			"SELECT $é$'$é$ AS a, pg_advisory_lock(1) AS b, $é$'$é$ AS c",
+			"SELECT $é$1$é$ AS v",
+			// Quoted function names still call the function.
+			'SELECT "pg_advisory_lock"(1)',
+			"SELECT \"set_config\"('search_path', 'public', false)",
+			"SELECT pg_catalog.\"pg_notify\"('channel', 'payload')",
+			"SELECT \"NEXTVAL\"('s')",
+			// Unicode-escaped identifiers can spell any name.
+			"SELECT U&\"pg\\005fnotify\"('channel', 'payload')",
+			"SELECT u&\"nextval\"('s')",
+			// SELECT … INTO creates a table.
+			"SELECT * INTO stolen FROM listmonk_ops.webhook_endpoints",
+			// Side effects READ ONLY does not stop, or SQL text the guard cannot see.
+			"SELECT pg_notify('channel', 'payload')",
+			"SELECT pg_terminate_backend(1)",
+			"SELECT pg_cancel_backend(1)",
+			"SELECT dblink_exec('dbname=listmonk', 'DELETE FROM listmonk_ops.webhook_deliveries')",
+			"SELECT * FROM dblink('dbname=listmonk', 'SELECT 1') AS t(a int)",
+			"SELECT lo_unlink(1)",
+			"SELECT lo_import('/etc/hosts')",
+			"SELECT query_to_xml('SELECT pg_advisory_lock(1)', true, true, '')",
+			"SELECT * FROM ts_stat('SELECT 1')",
+			"SELECT pg_reload_conf()",
+			"SELECT pg_stat_reset()",
+			"SELECT pg_drop_replication_slot('slot')",
+			"SELECT pg_file_write('file', 'data', false)",
+		]) {
+			expect(() => assertPostgresReadOnlyStatement(text), JSON.stringify(text)).toThrow(
+				PostgresReadOnlyError,
+			);
 		}
 	});
 
@@ -262,6 +307,61 @@ describe("read-only Postgres client over an injected runner", () => {
 		expect(fake.calls.map((call) => call.text)).toEqual([
 			expect.stringContaining("set_config"),
 		]);
+	});
+
+	test("the postgres.js runner sends every statement over the extended protocol", async () => {
+		const calls: { text: string; parameters: unknown[]; options: unknown }[] = [];
+		const modes: string[] = [];
+		const endOptions: unknown[] = [];
+		const sql = {
+			async begin(mode: string, callback: (transaction: unknown) => Promise<unknown>) {
+				modes.push(mode);
+				return callback({
+					async unsafe(text: string, parameters: unknown[], options: unknown) {
+						calls.push({ text, parameters, options });
+						return [{ one: 1 }];
+					},
+				});
+			},
+			async end(options: unknown) {
+				endOptions.push(options);
+			},
+		};
+		const client = createPostgresReadOnlyClientFromRunner(
+			createPostgresJsReadOnlyTransactionRunner(sql as unknown as Sql),
+		);
+		const rows = await client.readOnly(
+			(transaction) => transaction.query("SELECT 1 AS one"),
+			{ consistentSnapshot: true },
+		);
+		expect(rows).toEqual([{ one: 1 }]);
+		expect(modes).toEqual(["isolation level repeatable read read only"]);
+		// A parameterless query would otherwise use the simple protocol, which runs several commands.
+		expect(calls.map((call) => [call.text, call.parameters.length, call.options])).toEqual([
+			[expect.stringContaining("set_config"), 2, expect.objectContaining({ simple: false })],
+			["SELECT 1 AS one", 0, expect.objectContaining({ simple: false })],
+		]);
+		await client.close();
+		expect(endOptions).toEqual([{ timeout: 5 }]);
+	});
+
+	test("postgres.js 3.4 chooses the simple protocol for a parameterless unsafe() unless simple is false", async () => {
+		// Pins the library behavior the runner relies on. Building queries without awaiting them performs no I/O.
+		const sql = postgres("postgres://user:not-a-password@127.0.0.1:1/none", {
+			max: 1,
+			prepare: false,
+			onnotice: () => {},
+		});
+		const options = (query: unknown) => (query as { options: { simple?: boolean } }).options;
+		try {
+			expect(options(sql.unsafe("SELECT 1")).simple).toBe(true);
+			expect(options(sql.unsafe("SELECT $1::int", [1])).simple).toBe(false);
+			expect(
+				options(sql.unsafe("SELECT 1", [], { prepare: false, simple: false } as never)).simple,
+			).toBe(false);
+		} finally {
+			await sql.end({ timeout: 0 });
+		}
 	});
 
 	test("rejects invalid timeouts and connection strings without echoing them", () => {

@@ -8,9 +8,14 @@ import { SEQUENCE_POSTGRES_SCHEMA_VERSION } from "./sequence-postgres";
  * simulation). Unlike the runtime repositories, nothing here ever runs the
  * schema bootstrap: no DDL, no row writes, no advisory locks. Every read runs
  * inside `BEGIN READ ONLY` with transaction-local statement and lock
- * timeouts, so Postgres itself rejects a write even if a query is wrong.
- * Errors are reduced to fixed codes and messages: neither the connection
- * string nor server error text escapes.
+ * timeouts, so Postgres itself rejects a table write even if a query is
+ * wrong. READ ONLY does not stop every side effect (session advisory locks,
+ * session settings, notifications, other connections), so each statement is
+ * also checked by a guard that follows the Postgres lexer and refuses
+ * anything but one SELECT/WITH statement before it is sent, and statements
+ * use the extended query protocol, where Postgres refuses a string holding
+ * more than one command. Errors are reduced to fixed codes and messages:
+ * neither the connection string nor server error text escapes.
  */
 
 export type PostgresReadOnlySchemaComponent = "sequences" | "webhooks";
@@ -181,47 +186,138 @@ function resolveTimeout(value: number | undefined, fallback: number, label: stri
 	return resolved;
 }
 
-const FORBIDDEN_STATEMENT =
-	/\b(insert|update|delete|merge|upsert|create|alter|drop|truncate|grant|revoke|comment|copy|lock|vacuum|analyze|reindex|cluster|refresh|listen|notify|call|do|execute|prepare|set|reset|commit|rollback|savepoint|abort|nextval|setval|set_config|pg_advisory\w*|pg_try_advisory\w*|for\s+(no\s+key\s+)?update|for\s+(key\s+)?share)\b/i;
+/**
+ * Keywords of statements and clauses that write, lock rows, control the
+ * transaction or change settings. They are matched only outside quotes: a
+ * quoted identifier such as `"update"` is never a keyword.
+ */
+const FORBIDDEN_KEYWORD =
+	/\b(insert|update|delete|merge|upsert|create|alter|drop|truncate|grant|revoke|comment|copy|lock|vacuum|analyze|reindex|cluster|refresh|listen|notify|call|do|execute|prepare|set|reset|commit|rollback|savepoint|abort|into|for\s+(no\s+key\s+)?update|for\s+(key\s+)?share)\b/i;
+
+/**
+ * Functions whose effects READ ONLY does not stop or that outlive the
+ * transaction, plus functions that run SQL text the guard cannot inspect.
+ * Matched in bare words and in quoted identifiers, because a quoted function
+ * name such as `"pg_advisory_lock"(1)` still calls the function.
+ */
+const FORBIDDEN_FUNCTION_NAMES = [
+	// Sequences and session settings.
+	"nextval",
+	"setval",
+	"set_config",
+	// Advisory locks, which a session holds beyond the transaction.
+	"pg_advisory\\w*",
+	"pg_try_advisory\\w*",
+	// Notifications and signals to other sessions.
+	"pg_notify",
+	"pg_cancel_backend",
+	"pg_terminate_backend",
+	// Server administration, WAL, replication and statistics.
+	"pg_reload_conf",
+	"pg_rotate_logfile\\w*",
+	"pg_promote",
+	"pg_switch_wal",
+	"pg_create_restore_point",
+	"pg_backup_\\w+",
+	"pg_start_backup",
+	"pg_stop_backup",
+	"pg_wal_replay_\\w+",
+	"pg_log_backend_memory_contexts",
+	"pg_logical_emit_message",
+	"pg_\\w*replication_\\w+",
+	"pg_logical_slot_\\w+",
+	"pg_stat_reset\\w*",
+	"pg_stat_statements_reset",
+	"pg_(?:clear|restore)_\\w+_stats",
+	"pg_import_system_collations",
+	// Server files and large objects.
+	"pg_file_\\w+",
+	"lo_\\w+",
+	"lowrite",
+	// Other connections, or SQL text run outside the guard.
+	"dblink\\w*",
+	"query_to_xml\\w*",
+	"ts_stat",
+];
+const FORBIDDEN_FUNCTION = new RegExp(
+	`\\b(?:${FORBIDDEN_FUNCTION_NAMES.join("|")})\\b`,
+	"i",
+);
+
+/**
+ * Characters that start a dollar-quote tag after `$` in the Postgres lexer
+ * (`dolq_start`, which includes every non-ASCII character), plus `$` for
+ * `$$`. A digit is not one of them, so positional `$1` parameters stay valid.
+ */
+const DOLLAR_QUOTE_TAG_START = /[A-Za-z_$\u0080-￿]/;
 
 function readOnlyViolation(): never {
 	throw new PostgresReadOnlyError("postgres_read_only_violation");
 }
 
+interface MaskedPostgresStatement {
+	/** Statement text with literals, quoted identifiers and comments neutralized. */
+	text: string;
+	/** Each quoted identifier's contents, with doubled quotes collapsed. */
+	quotedIdentifiers: string[];
+}
+
 /**
- * Mask SQL in one left-to-right pass: string literals become `''`, quoted
- * identifiers `""` and comments a space, so a `--` or `;` inside a literal
- * cannot hide the rest of the statement (and vice versa). Constructs whose
- * boundaries need more context are refused: backslash escapes (E'' strings),
- * dollar-quoted strings and unterminated literals or comments.
+ * Mask SQL in one left-to-right pass that follows the Postgres lexer: string
+ * literals become `''`, quoted identifiers `""` and comments a space, so a
+ * `--` or `;` inside a literal cannot hide the rest of the statement (and vice
+ * versa). As in Postgres, a `--` comment ends at `\n` or `\r`. Quoted
+ * identifier contents are returned for the function denylist. Constructs
+ * whose boundaries or contents need more context are refused: backslash
+ * escapes (E'' strings), dollar-quoted strings (`$$` or `$tag$`, whose tag may
+ * contain non-ASCII letters), Unicode-escaped identifiers (`U&"…"`, which can
+ * spell any name) and unterminated literals, identifiers or comments.
  */
-function maskPostgresStatement(text: string): string {
+function maskPostgresStatement(text: string): MaskedPostgresStatement {
 	let masked = "";
+	const quotedIdentifiers: string[] = [];
 	let index = 0;
 	while (index < text.length) {
 		const char = text[index]!;
 		const next = text[index + 1];
 		if (char === "'" || char === '"') {
+			if (
+				char === '"' &&
+				/^[uU]&$/.test(text.slice(Math.max(0, index - 2), index))
+			) {
+				readOnlyViolation();
+			}
 			let cursor = index + 1;
+			let contents = "";
 			for (;;) {
 				if (cursor >= text.length) readOnlyViolation();
 				const current = text[cursor]!;
 				if (current === "\\" && char === "'") readOnlyViolation();
 				if (current === char) {
 					if (text[cursor + 1] === char) {
+						contents += char;
 						cursor += 2;
 						continue;
 					}
 					break;
 				}
+				contents += current;
 				cursor += 1;
 			}
+			if (char === '"') quotedIdentifiers.push(contents);
 			masked += char === "'" ? "''" : '""';
 			index = cursor + 1;
 		} else if (char === "-" && next === "-") {
-			const newline = text.indexOf("\n", index);
+			let cursor = index + 2;
+			while (
+				cursor < text.length &&
+				text[cursor] !== "\n" &&
+				text[cursor] !== "\r"
+			) {
+				cursor += 1;
+			}
 			masked += " ";
-			index = newline === -1 ? text.length : newline;
+			index = cursor;
 		} else if (char === "/" && next === "*") {
 			// Postgres block comments nest.
 			let depth = 1;
@@ -240,7 +336,11 @@ function maskPostgresStatement(text: string): string {
 			}
 			masked += " ";
 			index = cursor;
-		} else if (char === "$" && next !== undefined && /[A-Za-z_$]/.test(next)) {
+		} else if (
+			char === "$" &&
+			next !== undefined &&
+			DOLLAR_QUOTE_TAG_START.test(next)
+		) {
 			// `$tag$...$tag$` or `$$...$$`; positional `$1` parameters are allowed.
 			readOnlyViolation();
 		} else {
@@ -248,20 +348,33 @@ function maskPostgresStatement(text: string): string {
 			index += 1;
 		}
 	}
-	return masked;
+	return { text: masked, quotedIdentifiers };
 }
 
 /**
  * Defense in depth on top of `BEGIN READ ONLY`: accept one SELECT/WITH
- * statement without write keywords, transaction control, row locks, advisory
- * locks or session settings. Statements are code-owned constants with bound
- * parameters, so a refusal is a programming error, not user input.
+ * statement without write keywords, `SELECT … INTO`, transaction control, row
+ * locks, session settings or side-effect functions (advisory locks,
+ * notifications, signals, other connections, large objects, server files),
+ * whether a function name is bare or quoted. Statements are code-owned
+ * constants with bound parameters, so a refusal is a programming error, not
+ * user input.
  */
 export function assertPostgresReadOnlyStatement(text: string): void {
-	const masked = maskPostgresStatement(text).trim();
-	if (!/^(select|with)\b/i.test(masked)) readOnlyViolation();
-	if (masked.replace(/;\s*$/, "").includes(";")) readOnlyViolation();
-	if (FORBIDDEN_STATEMENT.test(masked)) readOnlyViolation();
+	const masked = maskPostgresStatement(text);
+	const statement = masked.text.trim();
+	if (!/^(select|with)\b/i.test(statement)) readOnlyViolation();
+	if (statement.replace(/;\s*$/, "").includes(";")) readOnlyViolation();
+	if (FORBIDDEN_KEYWORD.test(statement) || FORBIDDEN_FUNCTION.test(statement)) {
+		readOnlyViolation();
+	}
+	if (
+		masked.quotedIdentifiers.some((identifier) =>
+			FORBIDDEN_FUNCTION.test(identifier),
+		)
+	) {
+		readOnlyViolation();
+	}
 }
 
 /**
@@ -351,6 +464,37 @@ function assertReadOnlyConnectionString(value: string): string {
 }
 
 /**
+ * Options for every statement the read-only runner sends. postgres.js sends
+ * an `unsafe()` call without parameters over the simple query protocol, which
+ * runs several `;`-separated commands, so a statement the guard misjudged
+ * could end the READ ONLY transaction and write. `simple: false` forces the
+ * extended protocol, where Postgres itself refuses a string holding more than
+ * one command. postgres.js reads `simple` at runtime; its typings only
+ * declare `prepare`, which stays off as in the runtime client options.
+ */
+const EXTENDED_PROTOCOL_QUERY_OPTIONS = { prepare: false, simple: false };
+
+/** Run read-only transactions on a postgres.js client, one statement per extended-protocol query. */
+export function createPostgresJsReadOnlyTransactionRunner(
+	sql: Sql,
+): PostgresReadOnlyTransactionRunner {
+	return {
+		begin: (mode, callback) =>
+			sql.begin(mode, (transaction) =>
+				callback(
+					async (text, parameters) =>
+						(await transaction.unsafe(
+							text,
+							[...parameters] as never[],
+							EXTENDED_PROTOCOL_QUERY_OPTIONS,
+						)) as unknown as Record<string, unknown>[],
+				),
+			) as Promise<never>,
+		end: () => sql.end({ timeout: 5 }),
+	};
+}
+
+/**
  * Create a postgres.js-backed read-only client. Connecting is lazy; creating
  * the client performs no I/O. It shares the runtime client options (notices
  * discarded, no named prepared statements) and adds no startup parameters.
@@ -380,19 +524,7 @@ export function createPostgresReadOnlyClient(
 		}),
 	);
 	return createPostgresReadOnlyClientFromRunner(
-		{
-			begin: (mode, callback) =>
-				sql.begin(mode, (transaction) =>
-					callback(
-						async (text, parameters) =>
-							(await transaction.unsafe(text, [...parameters] as never[])) as unknown as Record<
-								string,
-								unknown
-							>[],
-					),
-				) as Promise<never>,
-			end: () => sql.end({ timeout: 5 }),
-		},
+		createPostgresJsReadOnlyTransactionRunner(sql),
 		options,
 	);
 }

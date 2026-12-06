@@ -1,0 +1,5 @@
+---
+npm/@listmonk-ops/automation: patch (Fixed)
+---
+
+The read-only Postgres reader behind `ops health` and Postgres-backed `sequences simulate` now sends every statement over the extended query protocol, so Postgres itself refuses a string that holds more than one command. Before, a statement without parameters went over the simple protocol, where a statement the guard misjudged could end the READ ONLY transaction and run a write. The statement guard also follows the Postgres lexer more closely: a `--` comment ends at `\r` as well as `\n`, and a dollar quote whose tag starts with a non-ASCII letter is refused, while positional `$1` parameters stay allowed. It now also refuses quoted function names (for example `"pg_advisory_lock"(1)`), Unicode-escaped identifiers (`U&"…"`), `SELECT … INTO`, and functions whose effects READ ONLY does not stop or that run SQL text the guard cannot inspect, such as `pg_notify`, `pg_terminate_backend`, `dblink` and `dblink_exec`, large-object functions such as `lo_unlink`, and `query_to_xml`. The reader only runs code-owned statements, none of which is affected.
