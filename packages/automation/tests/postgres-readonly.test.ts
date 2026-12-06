@@ -99,6 +99,13 @@ function answerLoginThenStall(stream: Socket, received: string[]): void {
 }
 
 /**
+ * Deadline for a child read against a fake that stalls after login. It leaves
+ * room for the login and BEGIN, TLS handshake included, on a busy CI runner,
+ * so the fake has seen them by the time the read times out.
+ */
+const STALLED_READ_DEADLINE_MS = 1_000;
+
+/**
  * Run one read with the postgres.js-backed client in a child process, which
  * prints the outcome and must then exit by itself. A child still running
  * after 10 s is killed and reported as lingering.
@@ -544,7 +551,7 @@ describe("read-only Postgres client over an injected runner", () => {
 			// error names the host and port.
 			const child = await readInChild(
 				`postgres://reader:not-a-password@127.0.0.1:${port}/none?sslmode=disable`,
-				200,
+				STALLED_READ_DEADLINE_MS,
 			);
 			expect({ exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
 				exited: 0,
@@ -560,10 +567,18 @@ describe("read-only Postgres client over an injected runner", () => {
 	}, 20_000);
 
 	// openssl makes a throwaway self-signed certificate, so no key is committed.
+	// CI's Postgres step requires every reader test, so there a missing openssl
+	// fails this test instead of skipping it.
 	const openssl = Bun.which("openssl");
-	test.skipIf(openssl === null)(
+	const requireReaderTests = process.env.LISTMONK_OPS_REQUIRE_POSTGRES_TESTS === "1";
+	test.skipIf(openssl === null && !requireReaderTests)(
 		"over TLS, negotiated either way, a client stalled after login also times out and its process exits on its own",
 		async () => {
+			if (openssl === null) {
+				throw new Error(
+					"LISTMONK_OPS_REQUIRE_POSTGRES_TESTS=1 but openssl is not on PATH, so the TLS reader test cannot run",
+				);
+			}
 			// postgres.js wraps the reader's socket in TLS itself and removes the
 			// socket's listeners; destroying that socket must still end the TLS
 			// connection. Direct negotiation wraps it before it has connected.
@@ -605,7 +620,7 @@ describe("read-only Postgres client over an injected runner", () => {
 						const query = negotiation === "direct" ? "sslmode=require&sslnegotiation=direct" : "sslmode=require";
 						const child = await readInChild(
 							`postgres://reader:not-a-password@127.0.0.1:${port}/none?${query}`,
-							200,
+							STALLED_READ_DEADLINE_MS,
 						);
 						expect({ negotiation, exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
 							negotiation,
