@@ -32,8 +32,6 @@ import {
 } from "./outbound-webhooks";
 
 export { OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION };
-const POSTGRES_UUID_TYPE_OID = 2950;
-const POSTGRES_INT4_TYPE_OID = 23;
 
 export interface PostgresOutboundWebhookRepositoryOptions {
 	connectionString: string;
@@ -522,10 +520,7 @@ export function createPostgresOutboundWebhookRepository(
 					? sql``
 					: listOptions.deliveryIds.length === 0
 						? sql`AND false`
-						: sql`AND id = ANY(${sql.array(
-								[...listOptions.deliveryIds],
-								POSTGRES_UUID_TYPE_OID,
-							)})`;
+						: sql`AND id = ANY(${[...listOptions.deliveryIds]}::uuid[])`;
 			const limit = listOptions.limit ?? 100;
 			const rows = await sql<DeliveryRow[]>`
 				SELECT
@@ -834,10 +829,7 @@ export function createPostgresOutboundWebhookRepository(
 				const idFilter =
 					replayOptions.deliveryIds === undefined
 						? transaction``
-						: transaction`AND id = ANY(${transaction.array(
-								[...replayOptions.deliveryIds],
-								POSTGRES_UUID_TYPE_OID,
-							)})`;
+						: transaction`AND id = ANY(${[...replayOptions.deliveryIds]}::uuid[])`;
 				const generations = replayOptions.expectedManualRetryCounts;
 				const generationFilter =
 					generations === undefined
@@ -847,14 +839,8 @@ export function createPostgresOutboundWebhookRepository(
 							: transaction`AND (id, manual_retry_count) IN (
 									SELECT *
 									FROM unnest(
-										${transaction.array(
-											[...generations.keys()],
-											POSTGRES_UUID_TYPE_OID,
-										)},
-										${transaction.array(
-											[...generations.values()],
-											POSTGRES_INT4_TYPE_OID,
-										)}
+										${[...generations.keys()]}::uuid[],
+										${[...generations.values()]}::int4[]
 									) AS t(id, manual_retry_count)
 								)`;
 				const endpointFilter =
@@ -1074,11 +1060,11 @@ export function createPostgresOutboundWebhookRepository(
 				const selectedFilter =
 					claimOptions.deliveryIds === undefined
 						? transaction``
-						: transaction`AND id = ANY(${transaction.array([...claimOptions.deliveryIds], POSTGRES_UUID_TYPE_OID)})`;
+						: transaction`AND id = ANY(${[...claimOptions.deliveryIds]}::uuid[])`;
 				const excludedFilter =
 					(claimOptions.excludeDeliveryIds?.length ?? 0) === 0
 						? transaction``
-						: transaction`AND NOT (id = ANY(${transaction.array([...(claimOptions.excludeDeliveryIds ?? [])], POSTGRES_UUID_TYPE_OID)}))`;
+						: transaction`AND NOT (id = ANY(${[...(claimOptions.excludeDeliveryIds ?? [])]}::uuid[]))`;
 				const circuitFilter =
 					claimOptions.bypassCircuitBreaker === true
 						? transaction``
@@ -1113,14 +1099,8 @@ export function createPostgresOutboundWebhookRepository(
 							: transaction`(id, attempt_count) IN (
 								SELECT *
 								FROM unnest(
-									${transaction.array(
-										[...claimOptions.expectedAttemptCounts.keys()],
-										POSTGRES_UUID_TYPE_OID,
-									)},
-									${transaction.array(
-										[...claimOptions.expectedAttemptCounts.values()],
-										POSTGRES_INT4_TYPE_OID,
-									)}
+									${[...claimOptions.expectedAttemptCounts.keys()]}::uuid[],
+									${[...claimOptions.expectedAttemptCounts.values()]}::int4[]
 								) AS t(id, attempt_count)
 							)`}
 					)
@@ -1168,7 +1148,7 @@ export function createPostgresOutboundWebhookRepository(
 						timeout_ms, max_attempts, circuit_failure_threshold,
 						circuit_cooldown_ms, created_at, updated_at
 					FROM listmonk_ops.webhook_endpoints
-					WHERE id = ANY(${transaction.array(claimed.map((entry) => entry.endpointId), POSTGRES_UUID_TYPE_OID)})
+					WHERE id = ANY(${claimed.map((entry) => entry.endpointId)}::uuid[])
 				`;
 				const endpointById = new Map(
 					endpointRows.map((row) => [row.id, toEndpoint(row)] as const),
@@ -1262,12 +1242,12 @@ export function createPostgresOutboundWebhookRepository(
 								END,
 								circuit_opened_at = CASE
 									WHEN consecutive_failures + 1 >= circuit_failure_threshold
-									THEN ${completeOptions.now}
+									THEN ${completeOptions.now}::timestamptz
 									ELSE NULL
 								END,
 								circuit_open_until = CASE
 									WHEN consecutive_failures + 1 >= circuit_failure_threshold
-									THEN ${completeOptions.now} + circuit_cooldown_ms * interval '1 millisecond'
+									THEN ${completeOptions.now}::timestamptz + circuit_cooldown_ms * interval '1 millisecond'
 									ELSE NULL
 								END,
 								last_failure_at = ${completeOptions.now}
@@ -1287,10 +1267,7 @@ export function createPostgresOutboundWebhookRepository(
 						? transaction``
 						: reconcileOptions.deliveryIds.length === 0
 							? transaction`AND false`
-							: transaction`AND id = ANY(${transaction.array(
-									[...reconcileOptions.deliveryIds],
-									POSTGRES_UUID_TYPE_OID,
-								)})`;
+							: transaction`AND id = ANY(${[...reconcileOptions.deliveryIds]}::uuid[])`;
 				const rows = await transaction<DeliveryRow[]>`
 					SELECT
 						id, event_id, endpoint_id, event, status, attempt_count,
@@ -1327,7 +1304,7 @@ export function createPostgresOutboundWebhookRepository(
 				}[]>`
 					SELECT id, enabled, max_attempts
 					FROM listmonk_ops.webhook_endpoints
-					WHERE id = ANY(${transaction.array(endpointIds, POSTGRES_UUID_TYPE_OID)})
+					WHERE id = ANY(${endpointIds}::uuid[])
 				`;
 				const endpointsById = new Map(
 					endpointRows.map((row) => [
@@ -1407,7 +1384,7 @@ export function createPostgresOutboundWebhookRepository(
 								lockClause: transaction`FOR UPDATE SKIP LOCKED`,
 							}
 						: {
-								idFilter: transaction`AND id = ANY(${transaction.array([...pruneOptions.ids], POSTGRES_UUID_TYPE_OID)})`,
+								idFilter: transaction`AND id = ANY(${[...pruneOptions.ids]}::uuid[])`,
 								orderedBatch: transaction``,
 								// The exact-set contract promises a retry is a no-op, so wait
 								// for concurrent locks instead of silently dropping rows.
@@ -1425,7 +1402,7 @@ export function createPostgresOutboundWebhookRepository(
 				if (!pruneOptions.dryRun && rows.length > 0) {
 					await transaction`
 						DELETE FROM listmonk_ops.webhook_deliveries
-						WHERE id = ANY(${transaction.array(rows.map((row) => row.id), POSTGRES_UUID_TYPE_OID)})
+						WHERE id = ANY(${rows.map((row) => row.id)}::uuid[])
 					`;
 				}
 				return {

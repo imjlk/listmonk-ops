@@ -46,7 +46,7 @@
 		"@listmonk-ops/openapi": "workspace:^0.11.2",
 		"@listmonk-ops/operations": "workspace:^0.23.0",
 		"gunshi": "0.37.3",
-		"postgres": "3.4.9",
+		"postgres": "4.2.0",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {

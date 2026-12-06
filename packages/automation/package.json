@@ -41,7 +41,7 @@
 		"@listmonk-ops/openapi": "workspace:^0.11.2",
 		"@listmonk-ops/operations": "workspace:^0.23.0",
 		"parse5": "8.1.1",
-		"postgres": "3.4.9",
+		"postgres": "4.2.0",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {

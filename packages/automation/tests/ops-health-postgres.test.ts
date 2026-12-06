@@ -260,7 +260,8 @@ describe("ops health over read-only Postgres projections", () => {
 	});
 
 	test("a raw % in the password is configuration_invalid, not a failed read, and nothing leaks", async () => {
-		// postgres.js would throw a URIError while decoding the password; no connection is attempted.
+		// The password does not percent-decode, so the reader rejects it before
+		// creating a client; no connection is attempted.
 		const databaseUrl = "postgres://private-user:private-50%off@db.invalid/private";
 		const report = await collectOpsHealth(
 			{ sequenceSource: { kind: "postgres", databaseUrl }, webhookSource: { kind: "postgres", databaseUrl } },
