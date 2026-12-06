@@ -1,10 +1,16 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { createPostgresOutboundWebhookClientOptions } from "../src/outbound-webhook-postgres";
+import {
+	createPostgresOutboundWebhookClientOptions,
+	createPostgresOutboundWebhookRepository,
+} from "../src/outbound-webhook-postgres";
 import {
 	createRuntimePostgresClientOptions,
 	discardPostgresNotice,
 } from "../src/postgres-client-options";
-import { createPostgresSequenceClientOptions } from "../src/sequence-postgres";
+import {
+	createPostgresSequenceClientOptions,
+	createPostgresSequenceRepository,
+} from "../src/sequence-postgres";
 
 describe("runtime Postgres client options", () => {
 	test("disable named prepared statements and print no notices", () => {
@@ -70,5 +76,49 @@ describe("runtime Postgres client options", () => {
 		expect(() =>
 			createPostgresOutboundWebhookClientOptions({ maxConnections: 21 }),
 		).toThrow("Webhook Postgres max connections must be between 1 and 20");
+	});
+
+	test("runtime repositories reject a connection string postgres.js cannot parse with a %25 hint, without echoing it", async () => {
+		const repositories = [
+			[
+				"Sequence",
+				(connectionString: string) =>
+					createPostgresSequenceRepository({ connectionString }),
+			],
+			[
+				"Webhook",
+				(connectionString: string) =>
+					createPostgresOutboundWebhookRepository({ connectionString }),
+			],
+		] as const;
+		for (const [label, create] of repositories) {
+			for (const connectionString of [
+				// postgres.js percent-decodes the user name, password and host; a raw % throws a URIError.
+				"postgres://u:hunter2-50%off@db.invalid/private",
+				"postgres://u:hunter2-50%@db.invalid/private",
+				"postgres://hunter2%zz:pw@db.invalid/private",
+				"postgres://u:pw@hunter2%zz.invalid/private",
+				// Any other synchronous postgres.js option failure gets the same hint.
+				"postgres://u:hunter2@db.invalid/private?target_session_attrs=hunter2",
+			]) {
+				let caught: unknown;
+				try {
+					create(connectionString);
+				} catch (error) {
+					caught = error;
+				}
+				expect(caught, connectionString).toBeInstanceOf(TypeError);
+				const message = (caught as Error).message;
+				expect(message).toStartWith(
+					`${label} Postgres connection string was rejected: `,
+				);
+				expect(message).toContain("as %25");
+				const serialized = `${message} ${JSON.stringify(caught)} ${String((caught as Error).stack)}`;
+				expect(serialized).not.toContain("hunter2");
+				expect(serialized).not.toContain("db.invalid");
+			}
+			// A percent-encoded % is valid, and creating the repository performs no I/O.
+			await create("postgres://user:50%25off@127.0.0.1:1/private").close?.();
+		}
 	});
 });

@@ -1,7 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import postgres, { type Sql } from "postgres";
 import { createRuntimePostgresClientOptions } from "./postgres-client-options";
-import { inspectPostgresRuntimeSchemaForReads } from "./postgres-readonly";
+import {
+	inspectPostgresRuntimeSchemaForReads,
+	POSTGRES_CONNECTION_STRING_HINT,
+} from "./postgres-readonly";
 import { OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION } from "./postgres-schema-versions";
 import {
 	OutboundWebhookConflictError,
@@ -410,10 +413,18 @@ export function createPostgresOutboundWebhookRepository(
 	options: PostgresOutboundWebhookRepositoryOptions,
 ): OutboundWebhookRepository {
 	const connectionString = assertConnectionString(options.connectionString);
-	const sql = postgres(
-		connectionString,
-		createPostgresOutboundWebhookClientOptions(options),
-	);
+	const clientOptions = createPostgresOutboundWebhookClientOptions(options);
+	const sql = (() => {
+		try {
+			return postgres(connectionString, clientOptions);
+		} catch {
+			// postgres.js parses the URL and its query options here, without
+			// I/O. Its message can repeat a rejected value, so it is not kept.
+			throw new TypeError(
+				`Webhook Postgres connection string was rejected: ${POSTGRES_CONNECTION_STRING_HINT}`,
+			);
+		}
+	})();
 	let initialization: Promise<void> | undefined;
 	const ensureInitialized = async (): Promise<void> => {
 		initialization ??= initializeSchema(sql).catch((error) => {
