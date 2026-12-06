@@ -172,6 +172,11 @@ Legacy tools that bypassed confirmation and audit were removed:
 ### Ops Automation
 
 - `listmonk_ops_preflight` - Run campaign preflight gate checks
+- `listmonk_ops_campaign_review` - Collect read-only campaign review evidence
+  (rendered preview, preflight checks, versioned snapshot, and a comparison
+  with a `previous_snapshot`); never approves, sends, or schedules
+- `listmonk_ops_health` - Inspect bounded, read-only sequence and webhook
+  health (file or Postgres stores); never recovers, claims, or sends
 - `listmonk_ops_deliverability_guard` - Evaluate deliverability guard and optional pause
 - `listmonk_ops_subscriber_hygiene` - Run winback/sunset hygiene for deliverable subscribers whose profile `updated_at` is stale (not engagement-based; sunset blocklisting is irreversible for list subscriptions)
 - `listmonk_ops_segment_drift` - Snapshot list sizes and detect drift

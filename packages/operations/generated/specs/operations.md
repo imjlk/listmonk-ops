@@ -1200,7 +1200,7 @@ Upload a media file to Listmonk from base64-encoded contents. Validates an allow
 
 ## `ops.campaign.review`
 
-Collect bounded read-only campaign evidence, rendered preview and preflight; compare an earlier snapshot. Never approves, sends or schedules.
+Collect bounded read-only campaign evidence, rendered preview and preflight; compare an earlier snapshot. Never approves, sends or schedules. Like ops.campaign.preflight and campaigns.preview, rendering the preview lets Listmonk upsert tracked links it has not cached into its links table (idempotent; skipped when privacy.disable_tracking is on).
 
 - Resource / verb: `campaign.review`
 - MCP tool: `listmonk_ops_campaign_review`
@@ -1208,7 +1208,7 @@ Collect bounded read-only campaign evidence, rendered preview and preflight; com
 - Effects: `read:campaign, read:list, read:template`
 - Policy: confirmation `never`, audit `optional`, dry-run `false`
 - Retry: `safe`
-- Stability: `experimental` since `0.10.0`
+- Stability: `experimental` since `0.21.0`
 
 ## `ops.segments.drift`
 

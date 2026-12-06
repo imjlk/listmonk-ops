@@ -211,6 +211,16 @@ describe("campaign review package", () => {
 		});
 		await expect(invokeCampaignReviewOperation({ client: fixture().client }, { campaign_id: 42, previous_snapshot: { version: 99 } })).rejects.toThrow();
 	});
+	test("states Listmonk's preview link registration and stays marked read-only", async () => {
+		const result = await buildCampaignReview(fixture().client, input);
+		expect(result.limitations.join(" ")).toContain(
+			"register each tracked link it has not cached yet in its links table",
+		);
+		expect(campaignReviewOperation.description).toContain(
+			"skipped when privacy.disable_tracking is on",
+		);
+		expect(campaignReviewOperation.safety.readOnlyHint).toBe(true);
+	});
 	test("raw HTML remains an explicitly untrusted JSON string, never an active HTML report", async () => {
 		const { client } = fixture();
 		const malicious = '<script>alert("x")</script><img src="https://tracker.test/pixel">';

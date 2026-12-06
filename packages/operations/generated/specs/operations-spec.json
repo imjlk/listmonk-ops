@@ -34340,7 +34340,7 @@
           "stage": "normalized"
         }
       },
-      "description": "Collect bounded read-only campaign evidence, rendered preview and preflight; compare an earlier snapshot. Never approves, sends or schedules.",
+      "description": "Collect bounded read-only campaign evidence, rendered preview and preflight; compare an earlier snapshot. Never approves, sends or schedules. Like ops.campaign.preflight and campaigns.preview, rendering the preview lets Listmonk upsert tracked links it has not cached into its links table (idempotent; skipped when privacy.disable_tracking is on).",
       "effects": [
         {
           "kind": "read",
@@ -34377,7 +34377,7 @@
         "kind": "safe",
         "reason": "Read-only evidence can be collected again; observations may change."
       },
-      "since": "0.10.0",
+      "since": "0.21.0",
       "stability": "experimental",
       "title": "Build campaign review package",
       "verb": "review"

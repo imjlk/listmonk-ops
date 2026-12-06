@@ -376,11 +376,20 @@ MCP never reads or writes local snapshot paths: retain and pass the object yours
 
 This is read-only evidence, **not approval** and not an atomic send guarantee.
 No messages, test sends, link checks, schedule/status changes, registry writes or
-subscriber exports occur. Each review reads at most 100 target lists, a single
-preview (at most 2,000,000 characters), and the referenced template. It checks the
-campaign revision again at the end and rejects detected edits. Preview failure
-produces failed preflight findings and a null preview; missing `updated_at`,
-failed campaign/list reads, and excessive bounds fail the operation. A successful
+subscriber exports occur. One kind of write happens inside Listmonk: it renders
+the preview through its link tracking, which upserts each tracked link it has not
+cached yet into its `links` table (`INSERT … ON CONFLICT (url) DO UPDATE`) unless
+`privacy.disable_tracking` is on. The write is idempotent and `ops preflight` and
+`campaigns preview` render the same way, so the review stays marked read-only.
+
+Each review reads at most 100 target lists, a single preview (at most 2,000,000
+characters), and the referenced template. It checks the campaign revision again
+at the end and rejects detected edits. Preview failure produces failed preflight
+findings and a null preview; missing `updated_at`, failed campaign/list reads, and
+excessive bounds fail the operation. A target list deleted in Listmonk stays in
+the campaign by name with a null ID: the review skips it like `ops preflight`,
+names it in a `review_deleted_list` warning and adds `review_audience_incomplete`,
+because the audience estimate covers only lists that still exist. A successful
 review command does not mean preflight passed: inspect `preflight.summary`.
 
 Snapshots contain sender, subject, schedule, campaign revision, list counts and

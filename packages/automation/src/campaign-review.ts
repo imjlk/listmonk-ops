@@ -122,7 +122,11 @@ function reviewData<T>(response: Parameters<typeof unwrapResponseData<T>>[0], la
 	}
 }
 
-/** Read-only capture. No subscriber enumeration, link requests, local registry writes or sends. */
+/**
+ * Read-only capture. No subscriber enumeration, link requests, local registry
+ * writes or sends. Listmonk itself may register tracked links while rendering
+ * the preview, as it does for preflight (see the limitations below).
+ */
 export async function buildCampaignReview(client: CampaignPreflightClient, input: z.output<typeof campaignReviewInputSchema>) {
 	const campaignResponse = await readReview(
 		() => client.campaign.getById({ path: { id: input.campaign_id } }),
@@ -280,6 +284,7 @@ export async function buildCampaignReview(client: CampaignPreflightClient, input
    "Missing or oversized metadata is null (unknown), not evidence of absence. No template registry revision is invented.",
    "Preview HTML is untrusted and may contain personalized data or tracking URLs. Store privately; never insert into an active HTML page without isolation.",
    "Preview uses Listmonk's preview subscriber, not every recipient. Link checks are disabled.",
+   "Rendering the preview lets Listmonk register each tracked link it has not cached yet in its links table (an idempotent upsert by URL) unless privacy.disable_tracking is on; ops preflight and campaigns preview do the same.",
   ],
  };
 }

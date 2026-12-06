@@ -29929,7 +29929,7 @@
         "kind": "safe",
         "reason": "Read-only evidence can be collected again; observations may change."
       },
-      "since": "0.10.0",
+      "since": "0.21.0",
       "stability": "experimental"
     },
     {
