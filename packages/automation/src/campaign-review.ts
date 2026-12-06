@@ -137,8 +137,9 @@ export async function buildCampaignReview(client: CampaignPreflightClient, input
 	const entries = campaign.lists ?? [];
 	if (entries.length > MAX_REVIEW_LISTS) throw new Error("Campaign review supports at most 100 target lists");
 	// Listmonk keeps a deleted target list's name with a null ID
-	// (campaign_lists.list_id is ON DELETE SET NULL). Like preflight, skip
-	// entries without a positive ID; they are reported as warnings below.
+	// (campaign_lists.list_id is ON DELETE SET NULL). Preflight skips those
+	// entries too. The review accepts only positive integer IDs, without
+	// preflight's numeric coercion, and reports every other entry below.
 	const deletedListNames: Array<string | null> = [];
 	const targetListIds = new Set<number>();
 	for (const entry of entries) {
@@ -218,28 +219,27 @@ export async function buildCampaignReview(client: CampaignPreflightClient, input
 	const template = templateResponse && "data" in templateResponse
 		? templateResponse.data
 		: undefined;
-	for (const name of deletedListNames) {
-		preflight.checks.push({
-			id: "review_deleted_list",
-			level: "warn",
-			message: name?.trim()
-				? `Target list ${JSON.stringify(name)} was deleted and is excluded from the audience estimate`
-				: "A deleted target list (name unavailable) is excluded from the audience estimate",
-		});
-		preflight.summary.warn += 1;
-	}
+	const reviewWarnings: typeof preflight.checks = deletedListNames.map((name) => ({
+		id: "review_deleted_list",
+		level: "warn",
+		message: name?.trim()
+			? `Target list ${JSON.stringify(name)} was deleted and is excluded from the audience estimate`
+			: "A deleted target list (name unavailable) is excluded from the audience estimate",
+	}));
 	const audienceIncomplete = reviewAudienceIncompleteMessage(
 		deletedListNames.length > 0,
 		lists.some((list) => list.subscriber_count === null),
 	);
 	if (audienceIncomplete) {
-		preflight.checks.push({
+		reviewWarnings.push({
 			id: "review_audience_incomplete",
 			level: "warn",
 			message: audienceIncomplete,
 		});
-		preflight.summary.warn += 1;
 	}
+	// Append review-only warnings in one place so the summary stays in step.
+	preflight.checks.push(...reviewWarnings);
+	preflight.summary.warn += reviewWarnings.length;
 	const snapshot = campaignReviewSnapshotSchema.parse({
 	 version: 1,
 	 campaign_id: input.campaign_id,
