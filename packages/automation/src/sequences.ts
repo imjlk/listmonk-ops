@@ -335,12 +335,23 @@ export interface SequenceRepository {
 		/** Recovery binding: restrict the expired-lease scan to exactly these enrollments. */
 		enrollmentIds?: readonly string[];
 	}>): Promise<SequenceReconcileResult>;
+	/**
+	 * Report runtime health. It only reads: a store that keeps a schema never
+	 * creates or migrates it here.
+	 */
 	getRuntimeHealth(options: Readonly<{
 		now: Date;
 		workerStaleMs: number;
 	}>): Promise<SequenceRuntimeHealth>;
 	upsertWorker(worker: SequenceWorker): Promise<void>;
 	close?(): Promise<void>;
+	/**
+	 * This repository for read-only operations. Its `listDefinitions`,
+	 * `getDefinition`, `listEnrollments` and `getEnrollment` never create or
+	 * migrate a schema; the other methods behave as usual. A store whose reads
+	 * never write, such as the file store, leaves this out.
+	 */
+	forReads?(): SequenceRepository;
 }
 
 type SequenceStore = Readonly<{

@@ -23,6 +23,12 @@ export * from "./ops-operations";
 
 export * from "./sequence-simulator";
 export {
+	type PostgresReadOnlySchemaComponent,
+	PostgresRuntimeSchemaError,
+	type PostgresRuntimeSchemaErrorCode,
+	type PostgresRuntimeSchemaProblem,
+} from "./postgres-readonly";
+export {
 	MAX_SEQUENCE_SIMULATION_RECORD_BYTES,
 	type PostgresSequenceSimulationSource,
 	SequenceSimulationSourceError,

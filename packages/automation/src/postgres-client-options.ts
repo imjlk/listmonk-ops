@@ -1,4 +1,8 @@
-import type { Notice } from "postgres";
+import postgres, { type Notice, type Sql } from "postgres";
+
+/** How to fix a connection string the driver rejected. Each surface that reports one puts its own prefix in front, so the wording lives here once. */
+export const POSTGRES_CONNECTION_STRING_HINT =
+	"use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name, password or host as %25";
 
 /** Pool limits that each runtime Postgres repository resolves and validates. */
 export interface RuntimePostgresPoolOptions {
@@ -29,4 +33,24 @@ export function createRuntimePostgresClientOptions(
 		prepare: false,
 		onnotice: discardPostgresNotice,
 	};
+}
+
+/**
+ * Create a runtime repository's postgres.js client. postgres.js parses the
+ * URL and its query options here, without I/O. A string or option it rejects
+ * fails with the hint instead of the driver's message, which can repeat the
+ * rejected value.
+ */
+export function createRuntimePostgresClient(
+	store: "Sequence" | "Webhook",
+	connectionString: string,
+	clientOptions: ReturnType<typeof createRuntimePostgresClientOptions>,
+): Sql {
+	try {
+		return postgres(connectionString, clientOptions);
+	} catch {
+		throw new TypeError(
+			`${store} Postgres connection string was rejected: ${POSTGRES_CONNECTION_STRING_HINT}`,
+		);
+	}
 }

@@ -552,12 +552,16 @@ describe("Postgres outbound webhook repository", () => {
 				maxConnections: 1,
 			});
 			repositories.push(migrated);
-			expect(
-				await migrated.getRuntimeHealth({
-					now: new Date(),
-					workerStaleMs: 90_000,
-				}),
-			).toMatchObject({
+			const healthOptions = { now: new Date(), workerStaleMs: 90_000 };
+			// Health only reads: it reports the outdated schema and leaves it as is.
+			await expect(migrated.getRuntimeHealth(healthOptions)).rejects.toMatchObject({
+				name: "PostgresRuntimeSchemaError",
+				code: "schema_outdated",
+				observedVersion: 1,
+			});
+			// The repository's other methods migrate before they touch the store.
+			expect(await migrated.listEndpoints()).toEqual([]);
+			expect(await migrated.getRuntimeHealth(healthOptions)).toMatchObject({
 				store: "postgres",
 				schemaVersion: 3,
 			});

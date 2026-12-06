@@ -224,6 +224,7 @@ test("CI reuses the full build without removing binary or integration coverage",
 	expect(workflow).toContain("outbound-webhook-postgres.test.ts");
 	expect(workflow).toContain("sequence-postgres.test.ts");
 	expect(workflow).toContain("postgres-readonly.test.ts");
+	expect(workflow).toContain("postgres-runtime-reads.test.ts");
 	expect(workflow).toContain("ops-health-postgres.test.ts");
 	expect(workflow).toContain("sequence-simulation-postgres.test.ts");
 	expect(workflow).toContain("postgres-readonly-role.test.ts");

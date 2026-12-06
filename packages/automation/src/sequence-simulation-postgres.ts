@@ -1,8 +1,8 @@
+import { POSTGRES_CONNECTION_STRING_HINT } from "./postgres-client-options";
 import {
 	classifyPostgresReadOnlyError,
 	createPostgresReadOnlyClient,
 	inspectPostgresReadOnlySchemaInTransaction,
-	POSTGRES_CONNECTION_STRING_HINT,
 	type PostgresReadOnlyClient,
 	type PostgresReadOnlyClientOptions,
 	type PostgresReadOnlyErrorCode,

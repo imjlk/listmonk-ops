@@ -11,8 +11,13 @@ import {
 	type TransactionalSendRecord,
 	type TransactionalSendStatus,
 } from "@listmonk-ops/operations";
-import postgres, { type Sql, type TransactionSql } from "postgres";
-import { createRuntimePostgresClientOptions } from "./postgres-client-options";
+import type { Sql, TransactionSql } from "postgres";
+import {
+	createRuntimePostgresClient,
+	createRuntimePostgresClientOptions,
+} from "./postgres-client-options";
+import { inspectPostgresRuntimeSchemaForReads } from "./postgres-readonly";
+import { SEQUENCE_POSTGRES_SCHEMA_VERSION } from "./postgres-schema-versions";
 import {
 	DEFAULT_SEQUENCE_WORKER_RETENTION_MS,
 	parsePersistedSequenceDefinition,
@@ -33,7 +38,7 @@ import {
 
 const POSTGRES_UUID_TYPE_OID = 2950;
 
-export const SEQUENCE_POSTGRES_SCHEMA_VERSION = 3;
+export { SEQUENCE_POSTGRES_SCHEMA_VERSION };
 
 export interface PostgresSequenceRepositoryOptions {
 	connectionString: string;
@@ -782,9 +787,11 @@ export function createPostgresSequenceRepository(
 	options: PostgresSequenceRepositoryOptions,
 ): SequenceRepository {
 	const connectionString = assertConnectionString(options.connectionString);
-	const sql = postgres(
+	const clientOptions = createPostgresSequenceClientOptions(options);
+	const sql = createRuntimePostgresClient(
+		"Sequence",
 		connectionString,
-		createPostgresSequenceClientOptions(options),
+		clientOptions,
 	);
 	let initialization: Promise<void> | undefined;
 	const ready = (): Promise<void> => {
@@ -794,47 +801,130 @@ export function createPostgresSequenceRepository(
 		});
 		return initialization;
 	};
-
-	const getDefinition = async (id: string): Promise<SequenceDefinition> => {
+	/** Schema gate for every method except the read-only views: create or migrate first. */
+	const initialized = async (): Promise<boolean> => {
 		await ready();
-		const rows = await sql<DefinitionRow[]>`
-			SELECT id, definition
-			FROM listmonk_ops.sequence_definitions
-			WHERE id = ${id}::uuid
-		`;
-		const row = rows[0];
-		if (!row) {
-			throw new SequenceNotFoundError("definition", id);
+		return true;
+	};
+	let readsVerified = false;
+	/**
+	 * Schema gate for read-only operations and runtime health. It never creates
+	 * or migrates the schema: it resolves false while nothing has been stored,
+	 * and throws a PostgresRuntimeSchemaError for a schema this release cannot
+	 * read as it is.
+	 */
+	const readable = async (): Promise<boolean> => {
+		if (readsVerified) return true;
+		const setup = initialization;
+		if (setup) {
+			try {
+				await setup;
+				readsVerified = true;
+				return true;
+			} catch {
+				// Setup failed in this process; inspect what the database holds.
+			}
 		}
-		return toDefinition(row);
+		readsVerified = await inspectPostgresRuntimeSchemaForReads(
+			sql,
+			"sequences",
+		);
+		return readsVerified;
 	};
 
-	const getEnrollment = async (id: string): Promise<SequenceEnrollment> => {
-		await ready();
-		const rows = await sql<EnrollmentRow[]>`
-			SELECT id, enrollment, lease_token
-			FROM listmonk_ops.sequence_enrollments
-			WHERE id = ${id}::uuid
-		`;
-		const row = rows[0];
-		if (!row) {
-			throw new SequenceNotFoundError("enrollment", id);
-		}
-		return toEnrollment(row);
-	};
+	const getDefinitionWith =
+		(gate: () => Promise<boolean>) =>
+		async (id: string): Promise<SequenceDefinition> => {
+			const rows = (await gate())
+				? await sql<DefinitionRow[]>`
+						SELECT id, definition
+						FROM listmonk_ops.sequence_definitions
+						WHERE id = ${id}::uuid
+					`
+				: [];
+			const row = rows[0];
+			if (!row) {
+				throw new SequenceNotFoundError("definition", id);
+			}
+			return toDefinition(row);
+		};
+	const getDefinition = getDefinitionWith(initialized);
 
-	return {
-		kind: "postgres",
-		idempotencyStore: createPostgresTransactionalIdempotencyStore(sql, ready),
-		async listDefinitions() {
-			await ready();
+	const getEnrollmentWith =
+		(gate: () => Promise<boolean>) =>
+		async (id: string): Promise<SequenceEnrollment> => {
+			const rows = (await gate())
+				? await sql<EnrollmentRow[]>`
+						SELECT id, enrollment, lease_token
+						FROM listmonk_ops.sequence_enrollments
+						WHERE id = ${id}::uuid
+					`
+				: [];
+			const row = rows[0];
+			if (!row) {
+				throw new SequenceNotFoundError("enrollment", id);
+			}
+			return toEnrollment(row);
+		};
+	const getEnrollment = getEnrollmentWith(initialized);
+
+	const listDefinitionsWith =
+		(gate: () => Promise<boolean>) =>
+		async (): Promise<SequenceDefinition[]> => {
+			if (!(await gate())) return [];
 			const rows = await sql<DefinitionRow[]>`
 				SELECT id, definition
 				FROM listmonk_ops.sequence_definitions
 				ORDER BY created_at ASC, id ASC
 			`;
 			return rows.map(toDefinition);
-		},
+		};
+
+	const listEnrollmentsWith =
+		(gate: () => Promise<boolean>) =>
+		async (
+			options: SequenceEnrollmentListOptions = {},
+		): Promise<SequenceEnrollment[]> => {
+			if (!(await gate())) return [];
+			const limit = Math.min(1_000, Math.max(1, options.limit ?? 100));
+			const statuses = options.status
+				? [options.status]
+				: [
+						"pending",
+						"running",
+						"waiting",
+						"paused",
+						"completed",
+						"failed",
+						"ambiguous",
+						"cancelled",
+					];
+			const sequenceIds = options.sequenceId ? [options.sequenceId] : undefined;
+			const subscriberIds = options.subscriberId
+				? [options.subscriberId]
+				: undefined;
+			const rows = await sql<EnrollmentRow[]>`
+				SELECT id, enrollment, lease_token
+				FROM listmonk_ops.sequence_enrollments
+				WHERE status IN ${sql(statuses)}
+					AND (
+						${sequenceIds === undefined}
+						OR sequence_id IN ${sql(sequenceIds ?? [randomUUID()])}
+					)
+					AND (
+						${subscriberIds === undefined}
+						OR subscriber_id IN ${sql(subscriberIds ?? [-1])}
+					)
+				ORDER BY created_at ASC, id ASC
+				LIMIT ${limit}
+			`;
+			return rows.map(toEnrollment);
+		};
+
+	const repository: SequenceRepository = {
+		kind: "postgres",
+		idempotencyStore: createPostgresTransactionalIdempotencyStore(sql, ready),
+		listDefinitions: listDefinitionsWith(initialized),
 		getDefinition,
 		async createDefinition(definition) {
 			const validatedDefinition = parseSequenceDefinition(definition);
@@ -1005,44 +1095,7 @@ export function createPostgresSequenceRepository(
 				return updated;
 			});
 		},
-		async listEnrollments(options: SequenceEnrollmentListOptions = {}) {
-			await ready();
-			const limit = Math.min(1_000, Math.max(1, options.limit ?? 100));
-			const statuses = options.status
-				? [options.status]
-				: [
-						"pending",
-						"running",
-						"waiting",
-						"paused",
-						"completed",
-						"failed",
-						"ambiguous",
-						"cancelled",
-					];
-			const sequenceIds = options.sequenceId
-				? [options.sequenceId]
-				: undefined;
-			const subscriberIds = options.subscriberId
-				? [options.subscriberId]
-				: undefined;
-			const rows = await sql<EnrollmentRow[]>`
-				SELECT id, enrollment, lease_token
-				FROM listmonk_ops.sequence_enrollments
-				WHERE status IN ${sql(statuses)}
-					AND (
-						${sequenceIds === undefined}
-						OR sequence_id IN ${sql(sequenceIds ?? [randomUUID()])}
-					)
-					AND (
-						${subscriberIds === undefined}
-						OR subscriber_id IN ${sql(subscriberIds ?? [-1])}
-					)
-				ORDER BY created_at ASC, id ASC
-				LIMIT ${limit}
-			`;
-			return rows.map(toEnrollment);
-		},
+		listEnrollments: listEnrollmentsWith(initialized),
 		getEnrollment,
 		async readEnrollmentGeneration(listOptions) {
 			await ready();
@@ -1375,7 +1428,9 @@ export function createPostgresSequenceRepository(
 			});
 		},
 		async getRuntimeHealth(options): Promise<SequenceRuntimeHealth> {
-			await ready();
+			// Health only reads: it never creates or migrates the schema, and it
+			// reports an empty store while nothing has been stored.
+			const schemaReadable = await readable();
 			const nowIso = options.now.toISOString();
 			// One cutoff keeps the running and stale buckets disjoint.
 			const staleCutoff = sql`${nowIso}::timestamptz - ${options.workerStaleMs} * interval '1 millisecond'`;
@@ -1387,45 +1442,51 @@ export function createPostgresSequenceRepository(
 					OR lease_expires_at <= ${nowIso}::timestamptz
 				)
 			`;
-			const [definitionRows, enrollmentRows, workerRows] = await Promise.all([
-				sql<DefinitionHealthRow[]>`
-					SELECT
-						count(*)::int AS total,
-						count(*) FILTER (WHERE status = 'active')::int AS active,
-						count(*) FILTER (WHERE status = 'paused')::int AS paused
-					FROM listmonk_ops.sequence_definitions
-				`,
-				sql<EnrollmentHealthRow[]>`
-					SELECT
-						count(*) FILTER (WHERE status = 'pending')::int AS pending,
-						count(*) FILTER (WHERE status = 'running')::int AS running,
-						count(*) FILTER (WHERE status = 'waiting')::int AS waiting,
-						count(*) FILTER (WHERE status = 'paused')::int AS paused,
-						count(*) FILTER (WHERE status = 'completed')::int AS completed,
-						count(*) FILTER (WHERE status = 'failed')::int AS failed,
-						count(*) FILTER (WHERE status = 'ambiguous')::int AS ambiguous,
-						count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
-						count(*) FILTER (WHERE ${dueCondition})::int AS due,
-						count(*) FILTER (
-							WHERE lease_expires_at > ${nowIso}::timestamptz
-						)::int AS leased,
-						min(next_run_at) FILTER (WHERE ${dueCondition}) AS oldest_due_at
-					FROM listmonk_ops.sequence_enrollments
-				`,
-				sql<WorkerHealthRow[]>`
-					SELECT
-						count(*) FILTER (
-							WHERE status = 'running' AND heartbeat_at >= ${staleCutoff}
-						)::int AS running,
-						count(*) FILTER (
-							WHERE status = 'running' AND heartbeat_at < ${staleCutoff}
-						)::int AS stale,
-						count(*) FILTER (WHERE status = 'stopped')::int AS stopped,
-						count(*) FILTER (WHERE status = 'failed')::int AS failed,
-						max(heartbeat_at) AS last_heartbeat_at
-					FROM listmonk_ops.sequence_workers
-				`,
-			]);
+			const [definitionRows, enrollmentRows, workerRows] = schemaReadable
+				? await Promise.all([
+					sql<DefinitionHealthRow[]>`
+						SELECT
+							count(*)::int AS total,
+							count(*) FILTER (WHERE status = 'active')::int AS active,
+							count(*) FILTER (WHERE status = 'paused')::int AS paused
+						FROM listmonk_ops.sequence_definitions
+					`,
+					sql<EnrollmentHealthRow[]>`
+						SELECT
+							count(*) FILTER (WHERE status = 'pending')::int AS pending,
+							count(*) FILTER (WHERE status = 'running')::int AS running,
+							count(*) FILTER (WHERE status = 'waiting')::int AS waiting,
+							count(*) FILTER (WHERE status = 'paused')::int AS paused,
+							count(*) FILTER (WHERE status = 'completed')::int AS completed,
+							count(*) FILTER (WHERE status = 'failed')::int AS failed,
+							count(*) FILTER (WHERE status = 'ambiguous')::int AS ambiguous,
+							count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
+							count(*) FILTER (WHERE ${dueCondition})::int AS due,
+							count(*) FILTER (
+								WHERE lease_expires_at > ${nowIso}::timestamptz
+							)::int AS leased,
+							min(next_run_at) FILTER (WHERE ${dueCondition}) AS oldest_due_at
+						FROM listmonk_ops.sequence_enrollments
+					`,
+					sql<WorkerHealthRow[]>`
+						SELECT
+							count(*) FILTER (
+								WHERE status = 'running' AND heartbeat_at >= ${staleCutoff}
+							)::int AS running,
+							count(*) FILTER (
+								WHERE status = 'running' AND heartbeat_at < ${staleCutoff}
+							)::int AS stale,
+							count(*) FILTER (WHERE status = 'stopped')::int AS stopped,
+							count(*) FILTER (WHERE status = 'failed')::int AS failed,
+							max(heartbeat_at) AS last_heartbeat_at
+						FROM listmonk_ops.sequence_workers
+					`,
+				])
+				: ([[], [], []] as [
+						DefinitionHealthRow[],
+						EnrollmentHealthRow[],
+						WorkerHealthRow[],
+					]);
 			const definitions = definitionRows[0] ?? {
 				total: 0,
 				active: 0,
@@ -1509,5 +1570,15 @@ export function createPostgresSequenceRepository(
 		async close() {
 			await sql.end({ timeout: 5 });
 		},
+		forReads: () => reads,
 	};
+	/** This repository with read methods that never create or migrate the schema. */
+	const reads: SequenceRepository = {
+		...repository,
+		listDefinitions: listDefinitionsWith(readable),
+		getDefinition: getDefinitionWith(readable),
+		listEnrollments: listEnrollmentsWith(readable),
+		getEnrollment: getEnrollmentWith(readable),
+	};
+	return repository;
 }

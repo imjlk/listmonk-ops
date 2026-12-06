@@ -16,10 +16,12 @@ import {
 	createPostgresReadOnlyClientFromRunner,
 	inspectPostgresReadOnlySchema,
 	inspectPostgresReadOnlySchemaInTransaction,
+	inspectPostgresRuntimeSchemaForReads,
 	POSTGRES_READ_ONLY_SCHEMAS,
 	PostgresReadOnlyError,
 	type PostgresReadOnlySchemaComponent,
 	type PostgresReadOnlyTransactionRunner,
+	PostgresRuntimeSchemaError,
 } from "../src/postgres-readonly";
 import { createPostgresSequenceRepository } from "../src/sequence-postgres";
 
@@ -730,6 +732,177 @@ describe("read-only Postgres client over an injected runner", () => {
 			connectionString: "postgres://user:50%25off@127.0.0.1:1/private",
 		});
 		await client.close();
+	});
+});
+
+/** A runtime store's own client, answering schema queries through {@link fakeRunner}. */
+function fakeStoreSql(catalog: {
+	relations: ReadonlySet<string>;
+	versions: Partial<Record<string, string | null>>;
+}) {
+	const fake = fakeRunner(catalog);
+	const sql = {
+		unsafe: (text: string, parameters: Parameters = []) =>
+			fake.runner.begin("read only", (execute) => execute(text, parameters)),
+	} as unknown as Sql;
+	return { sql, calls: fake.calls };
+}
+
+describe("runtime store read gate over the store's own connection", () => {
+	test("reads run against a current schema, find nothing without one, and fail on any other with a fixed message", async () => {
+		const withoutRelation = (
+			component: PostgresReadOnlySchemaComponent,
+			...names: string[]
+		) => new Set([...allRelations(component)].filter((name) => !names.includes(name)));
+		const cases: Array<{
+			component: PostgresReadOnlySchemaComponent;
+			relations: Set<string>;
+			version?: string | null;
+			expected: boolean | Record<string, unknown>;
+		}> = [
+			{ component: "sequences", relations: allRelations("sequences"), version: "3", expected: true },
+			{ component: "webhooks", relations: new Set(), expected: false },
+			{
+				component: "webhooks",
+				relations: allRelations("webhooks"),
+				version: "2",
+				expected: {
+					code: "schema_outdated",
+					observedVersion: 2,
+					expectedVersion: 3,
+					message:
+						"The listmonk-ops outbound webhook schema in this database is at version 2, but this release expects version 3. Reads never migrate the schema; the outbound webhook runtime migrates it the next time it writes, for example when a worker starts.",
+				},
+			},
+			{
+				component: "sequences",
+				relations: allRelations("sequences"),
+				version: "4",
+				expected: {
+					code: "schema_unsupported",
+					observedVersion: 4,
+					message:
+						"The listmonk-ops sequence schema in this database is at version 4, newer than the version 3 this release supports. Use a listmonk-ops release that supports it.",
+				},
+			},
+			{
+				component: "sequences",
+				relations: allRelations("sequences"),
+				version: "three",
+				expected: {
+					code: "schema_unsupported",
+					observedVersion: null,
+					message:
+						"The listmonk-ops sequence schema in this database records a schema version that is not a whole number. Use a listmonk-ops release that supports it.",
+				},
+			},
+			{
+				component: "sequences",
+				relations: allRelations("sequences"),
+				version: null,
+				expected: {
+					code: "schema_missing",
+					missingRelations: [],
+					message:
+						"The listmonk-ops sequence schema in this database records no schema version. Reads never create or migrate the schema.",
+				},
+			},
+			{
+				component: "webhooks",
+				relations: withoutRelation("webhooks", "listmonk_ops.webhook_workers"),
+				version: "3",
+				expected: {
+					code: "schema_missing",
+					missingRelations: ["listmonk_ops.webhook_workers"],
+					message:
+						"The listmonk-ops outbound webhook schema in this database is incomplete: listmonk_ops.webhook_workers is missing. Reads never create or migrate the schema.",
+				},
+			},
+			{
+				// Tables without the meta table are a partial schema, not an empty one.
+				component: "sequences",
+				relations: withoutRelation(
+					"sequences",
+					"listmonk_ops.sequence_runtime_meta",
+					"listmonk_ops.sequence_workers",
+				),
+				expected: {
+					code: "schema_missing",
+					missingRelations: [
+						"listmonk_ops.sequence_runtime_meta",
+						"listmonk_ops.sequence_workers",
+					],
+					message:
+						"The listmonk-ops sequence schema in this database is incomplete: listmonk_ops.sequence_runtime_meta, listmonk_ops.sequence_workers are missing. Reads never create or migrate the schema.",
+				},
+			},
+		];
+		for (const entry of cases) {
+			const meta = POSTGRES_READ_ONLY_SCHEMAS[entry.component].metaTable;
+			const { sql, calls } = fakeStoreSql({
+				relations: entry.relations,
+				versions: entry.version === undefined ? {} : { [meta]: entry.version },
+			});
+			const label = `${entry.component} ${entry.version ?? "no version"} with ${entry.relations.size} relations`;
+			if (typeof entry.expected === "boolean") {
+				expect(await inspectPostgresRuntimeSchemaForReads(sql, entry.component), label).toBe(
+					entry.expected,
+				);
+			} else {
+				const caught = await inspectPostgresRuntimeSchemaForReads(sql, entry.component).catch(
+					(error: unknown) => error,
+				);
+				expect(caught, label).toBeInstanceOf(PostgresRuntimeSchemaError);
+				expect(caught, label).toMatchObject({
+					name: "PostgresRuntimeSchemaError",
+					component: entry.component,
+					...entry.expected,
+				});
+			}
+			expect(calls.length, label).toBeGreaterThan(0);
+			expect(calls.filter((call) => WRITE_OR_DDL.test(call.text)), label).toEqual([]);
+		}
+	});
+
+	test("looks again when a migration commits between the relation check and the version read", async () => {
+		const added = "listmonk_ops.webhook_workers";
+		let relations: ReadonlySet<string> = new Set(
+			[...allRelations("webhooks")].filter((name) => name !== added),
+		);
+		const statements: string[] = [];
+		const sql = {
+			unsafe: async (text: string, parameters: readonly unknown[] = []) => {
+				statements.push(text);
+				if (text.includes("to_regclass")) {
+					return [
+						Object.fromEntries(
+							parameters.map((name, index) => [`r${index}`, relations.has(String(name))]),
+						),
+					];
+				}
+				// The migration that adds the table and stores the new version
+				// commits after the relation check, before this read.
+				relations = allRelations("webhooks");
+				return [{ value: String(POSTGRES_READ_ONLY_SCHEMAS.webhooks.expectedVersion) }];
+			},
+		} as unknown as Sql;
+
+		expect(await inspectPostgresRuntimeSchemaForReads(sql, "webhooks")).toBe(true);
+		expect(statements.filter((text) => text.includes("to_regclass"))).toHaveLength(2);
+
+		// A table that is still missing on the second look is reported.
+		const stillMissing = fakeStoreSql({
+			relations: new Set([...allRelations("webhooks")].filter((name) => name !== added)),
+			versions: {
+				[POSTGRES_READ_ONLY_SCHEMAS.webhooks.metaTable]: String(
+					POSTGRES_READ_ONLY_SCHEMAS.webhooks.expectedVersion,
+				),
+			},
+		});
+		await expect(
+			inspectPostgresRuntimeSchemaForReads(stillMissing.sql, "webhooks"),
+		).rejects.toMatchObject({ code: "schema_missing", missingRelations: [added] });
+		expect(stillMissing.calls.filter((call) => call.text.includes("to_regclass"))).toHaveLength(2);
 	});
 });
 

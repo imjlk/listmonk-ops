@@ -16,7 +16,18 @@ import {
 	classifyPostgresReadOnlyError,
 	createPostgresReadOnlyClient,
 } from "../src/postgres-readonly";
-import { invokeSequenceSimulateOperation } from "../src/sequence-operations";
+import {
+	OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION,
+	SEQUENCE_POSTGRES_SCHEMA_VERSION,
+} from "../src/postgres-schema-versions";
+import {
+	invokeSequenceEnrollmentGetOperation,
+	invokeSequenceEnrollmentListOperation,
+	invokeSequenceGetOperation,
+	invokeSequenceListOperation,
+	invokeSequenceSimulateOperation,
+	invokeSequenceStatusOperation,
+} from "../src/sequence-operations";
 import { createPostgresSequenceRepository } from "../src/sequence-postgres";
 import type { SequenceSimulationSource } from "../src/sequence-runtime";
 import {
@@ -24,6 +35,12 @@ import {
 	createSequenceEnrollment,
 	type SequenceStep,
 } from "../src/sequences";
+import {
+	invokeWebhookDeliveryListOperation,
+	invokeWebhookDlqListOperation,
+	invokeWebhookListOperation,
+	invokeWebhookRuntimeStatusOperation,
+} from "../src/webhook-operations";
 
 const createdAt = new Date("2026-01-01T00:00:00.000Z");
 const at = "2026-01-02T00:00:00.000Z";
@@ -340,6 +357,83 @@ describe("documented read-only Postgres role against a real database", () => {
 			expect(await snapshot(direct!)).toEqual(before);
 			expectSanitized(report, leakSecrets());
 			expectSanitized(simulated, leakSecrets());
+		},
+	);
+
+	postgresTest(
+		"a role with exactly the documented grants runs the runtime status, list and get operations without changing anything",
+		async () => {
+			const before = await snapshot(direct!);
+			const sequences = createPostgresSequenceRepository({
+				connectionString: documentedUrl,
+				maxConnections: 1,
+			});
+			const webhooks = createPostgresOutboundWebhookRepository({
+				connectionString: documentedUrl,
+				maxConnections: 1,
+			});
+			try {
+				// The runtime's own methods set the schema up before they touch the
+				// store, which this role may not do. Reads do not depend on that,
+				// even after a failed attempt in the same process.
+				await expect(sequences.listDefinitions()).rejects.toThrow();
+
+				const sequenceContext = { repository: sequences };
+				expect(
+					await invokeSequenceStatusOperation(sequenceContext, {}),
+				).toMatchObject({
+					store: "postgres",
+					schema_version: SEQUENCE_POSTGRES_SCHEMA_VERSION,
+					definitions: { total: 1 },
+					enrollments: { pending: 1 },
+				});
+				const listed = await invokeSequenceListOperation(sequenceContext, {});
+				expect(listed.sequences.map((sequence) => sequence.id)).toEqual([
+					definitionId,
+				]);
+				expect(
+					(await invokeSequenceGetOperation(sequenceContext, { id: definitionId }))
+						.sequence.id,
+				).toBe(definitionId);
+				const enrollments = await invokeSequenceEnrollmentListOperation(
+					sequenceContext,
+					{},
+				);
+				expect(enrollments.enrollments.map((enrollment) => enrollment.id)).toEqual([
+					enrollmentId,
+				]);
+				expect(
+					(
+						await invokeSequenceEnrollmentGetOperation(sequenceContext, {
+							id: enrollmentId,
+						})
+					).enrollment.id,
+				).toBe(enrollmentId);
+
+				const webhookContext = { store: { repository: webhooks } };
+				expect(
+					await invokeWebhookRuntimeStatusOperation(webhookContext, {}),
+				).toMatchObject({
+					store: "postgres",
+					schema_version: OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION,
+					endpoints: { total: 1 },
+					deliveries: { pending: 1 },
+				});
+				expect(
+					(await invokeWebhookListOperation(webhookContext, {})).endpoints,
+				).toHaveLength(1);
+				expect(
+					(await invokeWebhookDeliveryListOperation(webhookContext, {}))
+						.deliveries,
+				).toHaveLength(1);
+				expect(
+					(await invokeWebhookDlqListOperation(webhookContext, {})).deliveries,
+				).toEqual([]);
+			} finally {
+				await sequences.close?.();
+				await webhooks.close?.();
+			}
+			expect(await snapshot(direct!)).toEqual(before);
 		},
 	);
 
