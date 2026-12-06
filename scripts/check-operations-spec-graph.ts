@@ -4,7 +4,7 @@ import {
 } from "../packages/operations/src/specs";
 import {
 	type GraphDump,
-	graphContractFailureHint,
+	throwGraphContractFailure,
 } from "./check-graph-architecture";
 
 export type OperationsSpecGraphEdge = {
@@ -93,10 +93,9 @@ export function assertOperationsSpecGraph(
 	}
 
 	if (failures.length > 0) {
-		throw new Error(
-			`Operations spec graph projection failed:\n${failures
-				.map((failure) => `- ${failure}`)
-				.join("\n")}\n${graphContractFailureHint}`,
+		throwGraphContractFailure(
+			"Operations spec graph projection failed",
+			failures,
 		);
 	}
 }

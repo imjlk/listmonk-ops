@@ -20,6 +20,16 @@ export type GraphDump = {
 export const graphContractFailureHint =
 	"Fix the code rather than the contract: connect these symbols with a direct call or reference, for example by calling the named operation invoker directly from the CLI or MCP adapter (callbacks and dynamic dispatch leave no graph edge), and cover new shared behavior with a direct-import test. Change the contracts in scripts/ only when the architecture itself changes.";
 
+/** Throws a contract failure that lists each failure and ends with the hint. */
+export function throwGraphContractFailure(
+	title: string,
+	failures: readonly string[],
+): never {
+	throw new Error(
+		`${title}:\n${failures.map((failure) => `- ${failure}`).join("\n")}\n${graphContractFailureHint}`,
+	);
+}
+
 export type CallPathContract = {
 	label: string;
 	path: readonly string[];
@@ -2515,10 +2525,9 @@ export function assertArchitectureCallPaths(
 	}
 
 	if (failures.length > 0) {
-		throw new Error(
-			`Main graph architecture contract failed:\n${failures
-				.map((failure) => `- ${failure}`)
-				.join("\n")}\n${graphContractFailureHint}`,
+		throwGraphContractFailure(
+			"Main graph architecture contract failed",
+			failures,
 		);
 	}
 }
