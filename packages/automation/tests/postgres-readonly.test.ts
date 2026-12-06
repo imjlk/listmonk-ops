@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { type AddressInfo, createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer as createTlsServer, TLSSocket } from "node:tls";
 import postgres, { type Sql } from "postgres";
 import { createPostgresOutboundWebhookRepository } from "../src/outbound-webhook-postgres";
 import {
@@ -66,6 +70,32 @@ function fakeRunner(catalog: {
 function allRelations(component: PostgresReadOnlySchemaComponent): Set<string> {
 	const schema = POSTGRES_READ_ONLY_SCHEMAS[component];
 	return new Set([schema.metaTable, ...schema.requiredRelations]);
+}
+
+/**
+ * Loopback fake, not a database: answer any startup message with a trust
+ * login, then never answer another message or close, like a hung backend or
+ * pooler. Records "startup" for a protocol 3.0 startup message, then the type
+ * of each later message.
+ */
+function answerLoginThenStall(stream: Socket, received: string[]): void {
+	let started = false;
+	stream.on("error", () => {});
+	stream.on("data", (chunk: Buffer) => {
+		if (started) {
+			received.push(String.fromCharCode(chunk[0] ?? 0));
+			return;
+		}
+		started = true;
+		received.push(chunk.length >= 8 && chunk.readInt32BE(4) === 196_608 ? "startup" : "other");
+		stream.write(
+			Buffer.from([
+				...[0x52, 0, 0, 0, 8, 0, 0, 0, 0], // AuthenticationOk
+				...[0x4b, 0, 0, 0, 12, 0, 0, 0, 1, 0, 0, 0, 2], // BackendKeyData
+				...[0x5a, 0, 0, 0, 5, 0x49], // ReadyForQuery, idle
+			]),
+		);
+	});
 }
 
 /**
@@ -430,10 +460,15 @@ describe("read-only Postgres client over an injected runner", () => {
 		expect(events).toEqual(["end 5 started", "end 5 finished", "destroy a", "destroy b"]);
 	});
 
-	test("only a single TCP host gets reader-owned sockets", () => {
+	test("only a single TCP host gets reader-owned sockets, and postgres.js resolves the same target", async () => {
 		for (const [connectionString, single] of [
 			["postgres://u:pw@db.example/private", true],
 			["postgresql://u:pw@127.0.0.1:6543/private?sslmode=require", true],
+			// Query parameters never move the target: postgres.js sends them as startup parameters.
+			["postgres://u:pw@db.example/private?host=/var/run/postgresql&port=6000", true],
+			// postgres.js 3.4 turns a bracketed IPv6 literal into the host "[" with or
+			// without reader-owned sockets; the factory connects wherever it resolves.
+			["postgres://u:pw@[::1]:5432/private", true],
 			// postgres.js chooses among several hosts, and connects to a Unix socket, itself.
 			["postgres://u:pw@db1.example,db2.example:5432/private", false],
 			["postgres://u:pw@db1.example%2Cdb2.example/private", false],
@@ -442,6 +477,18 @@ describe("read-only Postgres client over an injected runner", () => {
 			["postgres:///private", false],
 		] as const) {
 			expect(connectsToSingleTcpHost(connectionString), connectionString).toBe(single);
+			// Creating a client performs no I/O.
+			const sql = postgres(connectionString, { max: 1, onnotice: () => {} });
+			try {
+				if (single) {
+					expect(
+						{ hosts: sql.options.host.length, path: sql.options.path },
+						connectionString,
+					).toEqual({ hosts: 1, path: false });
+				}
+			} finally {
+				await sql.end({ timeout: 0 });
+			}
 		}
 	});
 
@@ -482,29 +529,11 @@ describe("read-only Postgres client over an injected runner", () => {
 	});
 
 	test("a postgres.js client stalled right after login times out, and its process exits on its own without an unhandled rejection", async () => {
-		// Loopback fake, not a database: it accepts any startup message with a
-		// trust login, then never answers another message and never closes its
-		// side, like a hung backend or pooler.
 		const held: Socket[] = [];
 		const received: string[] = [];
 		const server = createServer({ allowHalfOpen: true }, (socket) => {
 			held.push(socket);
-			socket.on("error", () => {});
-			socket.on("data", (chunk) => {
-				if (received.length > 0) {
-					received.push(String.fromCharCode(chunk[0] ?? 0));
-					return;
-				}
-				// A startup message carries protocol 3.0 after its length.
-				received.push(chunk.length >= 8 && chunk.readInt32BE(4) === 196_608 ? "startup" : "other");
-				socket.write(
-					Buffer.from([
-						...[0x52, 0, 0, 0, 8, 0, 0, 0, 0], // AuthenticationOk
-						...[0x4b, 0, 0, 0, 12, 0, 0, 0, 1, 0, 0, 0, 2], // BackendKeyData
-						...[0x5a, 0, 0, 0, 5, 0x49], // ReadyForQuery, idle
-					]),
-				);
-			});
+			answerLoginThenStall(socket, received);
 		});
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const { port } = server.address() as AddressInfo;
@@ -529,6 +558,75 @@ describe("read-only Postgres client over an injected runner", () => {
 			await new Promise((resolve) => server.close(resolve));
 		}
 	}, 20_000);
+
+	// openssl makes a throwaway self-signed certificate, so no key is committed.
+	const openssl = Bun.which("openssl");
+	test.skipIf(openssl === null)(
+		"over TLS, negotiated either way, a client stalled after login also times out and its process exits on its own",
+		async () => {
+			// postgres.js wraps the reader's socket in TLS itself and removes the
+			// socket's listeners; destroying that socket must still end the TLS
+			// connection. Direct negotiation wraps it before it has connected.
+			const directory = await mkdtemp(join(tmpdir(), "listmonk-ops-readonly-tls-"));
+			try {
+				const keyPath = join(directory, "key.pem");
+				const certPath = join(directory, "cert.pem");
+				const generated = Bun.spawnSync(
+					[`${openssl}`, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-days", "1", "-keyout", keyPath, "-out", certPath],
+					{ stdout: "ignore", stderr: "pipe" },
+				);
+				if (generated.exitCode !== 0) {
+					throw new Error(`openssl failed: ${generated.stderr.toString()}`);
+				}
+				const tls = { key: await readFile(keyPath), cert: await readFile(certPath) };
+				for (const negotiation of ["sslrequest", "direct"] as const) {
+					const held: Socket[] = [];
+					const received: string[] = [];
+					const server =
+						negotiation === "direct"
+							? createTlsServer({ ...tls, ALPNProtocols: ["postgresql"], allowHalfOpen: true }, (secure) => {
+									held.push(secure);
+									answerLoginThenStall(secure, received);
+								})
+							: createServer({ allowHalfOpen: true }, (socket) => {
+									held.push(socket);
+									socket.on("error", () => {});
+									socket.once("data", (chunk) => {
+										received.push(chunk.length >= 8 && chunk.readInt32BE(4) === 80_877_103 ? "sslrequest" : "other");
+										socket.write("S");
+										const secure = new TLSSocket(socket, { ...tls, isServer: true });
+										held.push(secure);
+										answerLoginThenStall(secure, received);
+									});
+								});
+					await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+					const { port } = server.address() as AddressInfo;
+					try {
+						const query = negotiation === "direct" ? "sslmode=require&sslnegotiation=direct" : "sslmode=require";
+						const child = await readInChild(
+							`postgres://reader:not-a-password@127.0.0.1:${port}/none?${query}`,
+							200,
+						);
+						expect({ negotiation, exited: child.exited, outcome: child.outcome }, child.stderr).toEqual({
+							negotiation,
+							exited: 0,
+							outcome: "postgres_timeout",
+						});
+						// The fake answers only over TLS, so a login proves the handshake.
+						expect(received.slice(0, negotiation === "direct" ? 2 : 3)).toEqual(
+							negotiation === "direct" ? ["startup", "Q"] : ["sslrequest", "startup", "Q"],
+						);
+					} finally {
+						for (const socket of held) socket.destroy();
+						await new Promise((resolve) => server.close(resolve));
+					}
+				}
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		},
+		30_000,
+	);
 
 	test("a single host that fails before postgres.js listens fails the read at once without an unhandled error", async () => {
 		// Port 0 is never served: the connect fails locally, and Bun reports it

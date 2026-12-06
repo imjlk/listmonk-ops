@@ -623,9 +623,11 @@ function createTrackedSocketFactory(
 
 /**
  * Whether postgres.js would connect a valid connection string to exactly one
- * TCP host. Several hosts, a Unix socket directory (a host containing `/`)
- * and an empty host (which falls back to `PGHOST`) are left to postgres.js's
- * own sockets, which a forced end only half-closes.
+ * TCP host. postgres.js takes the target only from the URL's host and port;
+ * query parameters such as `host` become startup parameters. Several hosts, a
+ * Unix socket directory (a host containing `/`) and an empty host (which
+ * falls back to `PGHOST`) are left to postgres.js's own sockets, which a
+ * forced end only half-closes.
  */
 export function connectsToSingleTcpHost(connectionString: string): boolean {
 	const host = decodeURIComponent(new URL(connectionString).hostname);
