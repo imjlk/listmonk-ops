@@ -863,6 +863,33 @@ describe("runtime store read gate over the store's own connection", () => {
 			expect(calls.filter((call) => WRITE_OR_DDL.test(call.text)), label).toEqual([]);
 		}
 	});
+
+	test("looks again when a migration commits between the relation check and the version read", async () => {
+		const added = "listmonk_ops.webhook_workers";
+		let relations: ReadonlySet<string> = new Set(
+			[...allRelations("webhooks")].filter((name) => name !== added),
+		);
+		const statements: string[] = [];
+		const sql = {
+			unsafe: async (text: string, parameters: readonly unknown[] = []) => {
+				statements.push(text);
+				if (text.includes("to_regclass")) {
+					return [
+						Object.fromEntries(
+							parameters.map((name, index) => [`r${index}`, relations.has(String(name))]),
+						),
+					];
+				}
+				// The migration that adds the table and stores the new version
+				// commits after the relation check, before this read.
+				relations = allRelations("webhooks");
+				return [{ value: String(POSTGRES_READ_ONLY_SCHEMAS.webhooks.expectedVersion) }];
+			},
+		} as unknown as Sql;
+
+		expect(await inspectPostgresRuntimeSchemaForReads(sql, "webhooks")).toBe(true);
+		expect(statements.filter((text) => text.includes("to_regclass"))).toHaveLength(2);
+	});
 });
 
 const databaseUrl =

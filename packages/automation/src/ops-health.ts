@@ -219,7 +219,7 @@ function higher(severities: readonly OpsHealthComponent["severity"][]): OpsHealt
 	);
 }
 function readAction(component: "sequences" | "webhooks") {
- // A generic legacy status command could resolve a different CLI backend than the MCP server and initialize Postgres.
+ // From MCP, a generic runtime status command could resolve a different CLI backend than the server that ran the check.
 	return {
 		operation_id: "ops.health",
 		command: `listmonk-cli ops health --scope ${component} --scan-limit 10000`,
@@ -763,7 +763,7 @@ export async function collectOpsHealth(context: OpsHealthContext, input: OpsHeal
 		 "Metadata-only projections omit subscriber identity/context, message/event bodies, endpoint URLs/secrets, worker IDs and raw error strings. Read-only adapters do not enqueue lifecycle events or audit writes.",
 		 "Counts from truncated prefixes are lower bounds. Source byte caps and per-collection scan limits are explicit; normal empty queues do not prove worker liveness.",
 		 "Webhook statuses do not expose a distinct ambiguous-send state; expired in-flight leases are uncertainty signals, not proof of remote delivery. Historical failed/stale records are flagged for inspection, not automatically repaired.",
-		 "Suggested actions only recheck bounded health or inspect the offline operation catalog. Legacy status commands are not suggested because they open the runtime repositories, which bootstrap Postgres schema. No retry, replay, reset, reconcile, worker start or test-send action is executed or suggested.",
+		 "Suggested actions only recheck bounded health or inspect the offline operation catalog. Runtime status commands are not suggested, because from MCP a CLI command can resolve a different backend than the server that ran the check. No retry, replay, reset, reconcile, worker start or test-send action is executed or suggested.",
 	 ],
  };
 }

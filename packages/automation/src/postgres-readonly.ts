@@ -905,18 +905,32 @@ export async function inspectPostgresRuntimeSchemaForReads(
 	sql: Sql,
 	component: PostgresReadOnlySchemaComponent,
 ): Promise<boolean> {
-	const inspection = await inspectPostgresReadOnlySchemaInTransaction(
-		{
-			query: <Row extends Record<string, unknown>>(
-				text: string,
-				parameters: readonly (string | number | boolean | null)[] = [],
-			) => sql.unsafe<Row[]>(text, [...parameters]),
-		},
+	const schema = POSTGRES_READ_ONLY_SCHEMAS[component];
+	const statements: PostgresReadOnlyTransaction = {
+		query: <Row extends Record<string, unknown>>(
+			text: string,
+			parameters: readonly (string | number | boolean | null)[] = [],
+		) => sql.unsafe<Row[]>(text, [...parameters]),
+	};
+	let inspection = await inspectPostgresReadOnlySchemaInTransaction(
+		statements,
 		component,
 	);
+	// Unlike ops health, the relation check and the version read do not share
+	// a snapshot here. A migration that commits between them shows its new
+	// version with its new tables still missing, so look once more before
+	// reporting them missing.
+	if (
+		inspection.state === "schema_missing" &&
+		inspection.observed_version === schema.expectedVersion
+	) {
+		inspection = await inspectPostgresReadOnlySchemaInTransaction(
+			statements,
+			component,
+		);
+	}
 	if (inspection.state === "ok") return true;
-	const relationCount =
-		POSTGRES_READ_ONLY_SCHEMAS[component].requiredRelations.length + 1;
+	const relationCount = schema.requiredRelations.length + 1;
 	if (
 		inspection.state === "schema_missing" &&
 		inspection.missing_relations.length === relationCount

@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import postgres, { type Sql } from "postgres";
 import { createPostgresOutboundWebhookRepository } from "../src/outbound-webhook-postgres";
 import {
+	createOutboundWebhookEndpoint,
 	OutboundWebhookNotFoundError,
 	type OutboundWebhookRepository,
 } from "../src/outbound-webhooks";
@@ -21,6 +22,7 @@ import {
 } from "../src/postgres-schema-versions";
 import { createPostgresSequenceRepository } from "../src/sequence-postgres";
 import {
+	createSequenceDefinition,
 	SequenceNotFoundError,
 	type SequenceRepository,
 } from "../src/sequences";
@@ -169,6 +171,55 @@ describe("runtime store reads never create or migrate the Postgres schema", () =
 			});
 
 			expect(await schemaExists()).toBe(false);
+		},
+	);
+
+	postgresTest(
+		"an empty-store answer is not kept: reads see what another process stores later",
+		async () => {
+			const sequenceReader = sequences();
+			const sequenceReads = sequenceReader.forReads!();
+			const webhookReader = webhooks();
+			const webhookReads = webhookReader.forReads!();
+			expect(await sequenceReads.listDefinitions()).toEqual([]);
+			expect(await webhookReads.listEndpoints()).toEqual([]);
+			expect(await schemaExists()).toBe(false);
+
+			// Another process sets the schema up as it stores its first records.
+			const definition = await sequences().createDefinition(
+				createSequenceDefinition(
+					{ name: "Stored later", steps: [{ id: "stop", type: "stop" }] },
+					new Date(),
+				),
+			);
+			const endpoint = await createOutboundWebhookEndpoint(
+				{
+					name: "stored-later",
+					url: "https://8.8.8.8/hooks",
+					secretRef: "LISTMONK_OPS_WEBHOOK_SECRET_STORED_LATER",
+					eventFilters: ["operation.*"],
+				},
+				{ repository: webhooks() },
+			);
+
+			expect(
+				(await sequenceReads.listDefinitions()).map((stored) => stored.id),
+			).toEqual([definition.id]);
+			expect((await sequenceReads.getDefinition(definition.id)).id).toBe(
+				definition.id,
+			);
+			expect(
+				await sequenceReader.getRuntimeHealth(healthOptions),
+			).toMatchObject({ definitions: { total: 1 } });
+			expect(
+				(await webhookReads.listEndpoints()).map((stored) => stored.id),
+			).toEqual([endpoint.id]);
+			expect((await webhookReads.getEndpoint(endpoint.id)).id).toBe(
+				endpoint.id,
+			);
+			expect(
+				await webhookReader.getRuntimeHealth(healthOptions),
+			).toMatchObject({ endpoints: { total: 1 } });
 		},
 	);
 
