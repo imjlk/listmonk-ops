@@ -615,6 +615,12 @@ test("the CLI release accepts only scoped CLI semver tags", () => {
 			"@listmonk-ops/cli-v0.21.0",
 			"@listmonk-ops/cli-v1.0.0-rc.1",
 			"@listmonk-ops/cli-v2.3.4-beta.2+build.7",
+			// Numeric prerelease zero, alphanumeric identifiers with a leading
+			// zero, and build metadata with a leading zero are all valid.
+			"@listmonk-ops/cli-v1.2.3-0",
+			"@listmonk-ops/cli-v1.2.3-0a.1",
+			"@listmonk-ops/cli-v1.2.3-x-01",
+			"@listmonk-ops/cli-v1.2.3+01",
 		]) {
 			for (const event of ["push", "workflow_dispatch"] as const) {
 				const resolved = resolveTag(event, tag);
@@ -630,6 +636,11 @@ test("the CLI release accepts only scoped CLI semver tags", () => {
 			"@listmonk-ops/mcp-v0.21.0",
 			"@listmonk-ops/cli-v0.21",
 			"@listmonk-ops/cli-v01.2.3",
+			// SemVer forbids leading zeros in numeric prerelease identifiers.
+			"@listmonk-ops/cli-v1.2.3-01",
+			"@listmonk-ops/cli-v1.2.3-rc.01",
+			"@listmonk-ops/cli-v1.2.3-",
+			"@listmonk-ops/cli-v1.2.3+",
 			"@listmonk-ops/cli-v0.21.0.",
 			"@listmonk-ops/cli-v0.21.0\nversion=9.9.9",
 			`@listmonk-ops/cli-v0.21.0$(touch ${marker})`,

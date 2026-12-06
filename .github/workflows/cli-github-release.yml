@@ -43,8 +43,12 @@ jobs:
           else
             tag="${GITHUB_REF_NAME}"
           fi
-          identifier='[0-9A-Za-z-]+'
-          semver="(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-${identifier}(\.${identifier})*)?(\+${identifier}(\.${identifier})*)?"
+          # SemVer 2.0.0: a numeric prerelease identifier has no leading
+          # zero (-0 is valid, -01 is not); build identifiers may have one.
+          numeric='(0|[1-9][0-9]*)'
+          prerelease="(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          build='[0-9A-Za-z-]+'
+          semver="${numeric}\.${numeric}\.${numeric}(-${prerelease}(\.${prerelease})*)?(\+${build}(\.${build})*)?"
           if [[ ! "${tag}" =~ ^@listmonk-ops/cli-v${semver}$ ]]; then
             echo "Release tag must match @listmonk-ops/cli-v<semver>." >&2
             exit 1
