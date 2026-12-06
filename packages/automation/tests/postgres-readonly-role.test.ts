@@ -461,7 +461,7 @@ describe("documented read-only Postgres role against a real database", () => {
 				// which this role may not do.
 				const claims = sequences.idempotencyStore;
 				if (!claims) throw new Error("expected the Postgres sequence claim store");
-				await expect(claims.load()).rejects.toThrow();
+				await expect(claims.load()).rejects.toThrow(/permission denied/);
 				const records = await invokeTransactionalRecordsOperation(
 					{ idempotencyStore: claims, target: transactionalTarget },
 					{},
@@ -480,7 +480,7 @@ describe("documented read-only Postgres role against a real database", () => {
 	);
 
 	postgresTest(
-		"a role with only the documented column grants inspects health, and simulates once also granted the definition column",
+		"a role with only the documented column grants inspects health but not transactional records, and simulates once also granted the definition column",
 		async () => {
 			const before = await snapshot(direct!);
 			const report = await collectOpsHealth(
@@ -501,6 +501,26 @@ describe("documented read-only Postgres role against a real database", () => {
 					"postgres_permission_denied",
 				);
 			}
+
+			// The column grants leave out the claim tables, as the README says, so
+			// this role cannot inspect transactional records.
+			const columnSequences = createPostgresSequenceRepository({
+				connectionString: columnUrl,
+				maxConnections: 1,
+			});
+			let recordsDenied: unknown;
+			try {
+				const claims = columnSequences.idempotencyStore;
+				if (!claims) throw new Error("expected the Postgres sequence claim store");
+				recordsDenied = await invokeTransactionalRecordsOperation(
+					{ idempotencyStore: claims, target: transactionalTarget },
+					{},
+				).catch((caught: unknown) => caught);
+			} finally {
+				await columnSequences.close?.();
+			}
+			expect(recordsDenied).toBeInstanceOf(Error);
+			expect((recordsDenied as Error).message).toMatch(/permission denied/);
 
 			// The column grants are health-only: simulation also reads the definition document.
 			const simulationSource: SequenceSimulationSource = {
@@ -525,6 +545,10 @@ describe("documented read-only Postgres role against a real database", () => {
 
 			expect(await snapshot(direct!)).toEqual(before);
 			expectSanitized(report, leakSecrets());
+			expectSanitized(
+				recordsDenied instanceof Error ? recordsDenied.message : recordsDenied,
+				leakSecrets(),
+			);
 			expectSanitized(denied instanceof Error ? denied.message : denied, leakSecrets());
 			expectSanitized(simulated, leakSecrets());
 		},

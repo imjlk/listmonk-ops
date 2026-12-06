@@ -31,7 +31,7 @@ and explicit, target-bound operator recovery across CLI and MCP. Ambiguous
 record revision under the store lock, requires confirmation and a reason at
 the surface, and never dispatches mail itself. Inspection loads through the
 store's optional `forReads()` view, whose `load` and `get` never create or
-migrate the store, as the PostgreSQL claim store provides. The file-backed
+migrate the store; the PostgreSQL claim store provides one. The file-backed
 store has no such view: its first inspection may create the file or upgrade a
 version 1 file so that older releases fail closed, which is why the operation
 remains marked as mutating.

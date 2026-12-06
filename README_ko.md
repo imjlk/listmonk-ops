@@ -1503,20 +1503,20 @@ listmonk-cli tx reconcile --key ORDER_KEY --expected-revision REVISION \
 `LISTMONK_OPS_SEQUENCE_DATABASE_URL`을 설정하면 직접 transactional 발송,
 조회, 재조정도 sequence PostgreSQL claim 저장소를 사용합니다. Version 3 스키마
 마이그레이션은 기존 claim을 유지합니다. 조회는 이 저장소를 읽기만 합니다.
-스키마를 만들거나 마이그레이션하지 않으므로 `ops health`에 안내한 읽기 권한만
-가진 역할로도 실행할 수 있습니다. 아직 저장된 것이 없으면 레코드가 없다고
-보고합니다. 이전 버전 스키마에서는 키 기반 발송이나 sequence worker 같은 다음
-쓰기가 마이그레이션할 때까지 두 버전을 알려 주며 실패하고, 더 새로운 버전이거나
-일부가 빠진 스키마에서는 문제를 알려 주며 실패합니다.
+스키마를 만들거나 마이그레이션하지 않으므로 `ops health`에 안내한 테이블 전체
+`SELECT` 권한을 가진 역할로도 실행할 수 있습니다. 아직 저장된 것이 없으면
+레코드가 없다고 보고합니다. 이전 버전 스키마에서는 키 기반 발송이나 sequence
+worker 같은 다음 쓰기가 마이그레이션할 때까지 두 버전을 알려 주며 실패하고,
+더 새로운 버전이거나 일부가 빠진 스키마에서는 문제를 알려 주며 실패합니다.
 
 Sequence 데이터베이스를 사용하지 않을 때 저장소 경로 기본값은
 `<resolved-data-directory>/transactional.json`이며
 `LISTMONK_OPS_TRANSACTIONAL_STORE`로 재정의할 수 있습니다. 첫 조회에서
 저장소를 생성하거나 마이그레이션할 수 있습니다. Version 1 파일은
 다음 저장소 접근에서 version 2로 이전됩니다. 이전 바이너리는 version 2를
-거부하므로 미확정 claim이나 판단 이력을 조용히 삭제하지 않습니다. 그래서
-PostgreSQL claim 저장소에서는 조회가 읽기만 하더라도 MCP 도구
-`listmonk_transactional_records`는 계속 변경 가능하고 감사 대상인 도구로
+거부하므로 미확정 claim이나 판단 이력을 조용히 삭제하지 않습니다. 이런 파일
+저장소 동작 때문에, PostgreSQL claim 저장소에서는 조회가 읽기만 하더라도 MCP
+도구 `listmonk_transactional_records`는 계속 변경 도구이자 감사 대상으로
 표시됩니다.
 
 두 저장소 모두 기본적으로 최대 10,000개의 레코드를 보존합니다. 직접 발송의
@@ -1929,7 +1929,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE listmonk_ops_runtime IN SCHEMA listmonk_ops
 
 데이터베이스의 `CONNECT` 권한을 `PUBLIC`에서 회수했다면 이 역할에 `CONNECT ON DATABASE`도 부여하세요.
 
-`ops health`에서만 쓰는 역할이라면 테이블 전체 `SELECT` 대신 컬럼 단위 권한을 줄 수 있습니다. 이 역할은 health가 쓰는 컬럼만 읽지만, health가 `retryCount` 키를 읽으므로 `enrollment` 문서 전체는 여전히 읽을 수 있습니다. 기본 권한(default privileges)은 컬럼에 적용되지 않으므로 업그레이드로 health가 읽는 컬럼이 추가되면 권한도 추가하세요. `sequences simulate`에는 `listmonk_ops.sequence_definitions`의 `SELECT (definition)`도 필요합니다.
+`ops health`에서만 쓰는 역할이라면 테이블 전체 `SELECT` 대신 컬럼 단위 권한을 줄 수 있습니다. 이 역할은 health가 쓰는 컬럼만 읽지만, health가 `retryCount` 키를 읽으므로 `enrollment` 문서 전체는 여전히 읽을 수 있습니다. 기본 권한(default privileges)은 컬럼에 적용되지 않으므로 업그레이드로 health가 읽는 컬럼이 추가되면 권한도 추가하세요. `sequences simulate`에는 `listmonk_ops.sequence_definitions`의 `SELECT (definition)`도 필요합니다. 이 권한에는 transactional claim 테이블이 빠져 있으므로 이런 역할로는 `tx records`를 실행할 수 없습니다.
 
 ```sql
 GRANT SELECT (key, value) ON listmonk_ops.sequence_runtime_meta, listmonk_ops.webhook_runtime_meta TO listmonk_ops_health;
