@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import {
+	describeListmonkCredentialError,
 	resolveListmonkConfiguration,
 	type ListmonkConfigurationSummary,
 } from "@listmonk-ops/common";
@@ -9,6 +10,7 @@ import {
 	closeOutboundWebhookRuntimeRepositories,
 	closeSequenceRuntimeRepositories,
 } from "@listmonk-ops/automation";
+import { describeListmonkCredentialSetup } from "@listmonk-ops/operations";
 import type { ListmonkMCPServer } from "./server.js";
 import { routeConsoleStdoutToStderr } from "./stdio-console.js";
 
@@ -94,6 +96,22 @@ async function createMCPServer(
 ): Promise<InstanceType<typeof ListmonkMCPServer>> {
 	const { ListmonkMCPServer } = await import("./server.js");
 	return new ListmonkMCPServer(config);
+}
+
+/**
+ * Startup continues without a usable credential so `listmonk_status` can guide
+ * setup; every tool that calls Listmonk refuses each call until one is
+ * readable.
+ */
+function warnWithoutListmonkCredential(
+	credentialError: string | undefined,
+): void {
+	console.error(
+		"⚠️ Starting without a usable Listmonk API credential: listmonk_status and the tools that never call Listmonk (discovery, catalog, ops health, outbound webhooks, sequence simulation, and transactional records) work; every other tool fails until a credential is readable.",
+	);
+	console.error(
+		`   ${describeListmonkCredentialSetup("mcp", credentialError)}`,
+	);
 }
 
 const DEFAULT_HTTP_PORT = 3000;
@@ -248,7 +266,13 @@ async function startRuntime(argv: string[]): Promise<void> {
 		allowLegacyPassword: true,
 	});
 	process.env.LISTMONK_OPS_DATA_DIR = resolved.summary.dataDirectory;
-	const initialCredential = await resolved.readCredential();
+	let initialCredential: string | undefined;
+	let credentialError: string | undefined;
+	try {
+		initialCredential = await resolved.readCredential();
+	} catch (error) {
+		credentialError = describeListmonkCredentialError(error);
+	}
 	const config = {
 		baseUrl: resolved.summary.baseUrl,
 		username: resolved.summary.username,
@@ -268,18 +292,10 @@ async function startRuntime(argv: string[]): Promise<void> {
 				: [],
 	};
 
-	// Validate required config
-	if (
-		!config.baseUrl ||
-		!config.username ||
-		(!config.password && !config.apiToken)
-	) {
-		console.error("❌ Missing required configuration:");
-		console.error(
-			"   Check the selected profile tokenEnv/tokenFile, --token-file, or legacy token/password environment configuration.",
-		);
-
-		process.exit(1);
+	// The resolver already rejected an invalid URL, username, or profile, and
+	// it always supplies both. A missing credential is reported per call.
+	if (!initialCredential) {
+		warnWithoutListmonkCredential(credentialError);
 	}
 
 	try {

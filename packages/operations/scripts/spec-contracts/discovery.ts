@@ -197,8 +197,10 @@ export interface ControlStatusOutput {
 	} | undefined;
 	listmonk: {
 		configured: boolean;
-		/** True when target.auth is "token". Optional and additive; configured still means a target URL was resolved. */
+		/** True when target.auth is "token" and no credential_error is reported. Optional and additive; configured still means a target URL was resolved. */
 		credentials_configured?: boolean | undefined;
+		/** Why a configured credential could not be used. Names its source when known, such as LISTMONK_API_TOKEN_FILE, and the errno code when a file cannot be opened or read; never a path, credential value, or file contents. */
+		credential_error?: NonEmptyString | undefined;
 		reachable: boolean;
 		health_error?: string | undefined;
 		connectivity: "reachable" | "unreachable" | "unknown";

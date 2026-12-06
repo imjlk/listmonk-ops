@@ -3,7 +3,9 @@ import { chmod, mkdtemp, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	describeListmonkCredentialError,
 	getListmonkDataDirectory,
+	ListmonkCredentialError,
 	resolveConfiguredPath,
 	resolveListmonkConfiguration,
 } from "../src/configuration";
@@ -381,5 +383,56 @@ describe("shared Listmonk configuration", () => {
 		await rm(tokenFile);
 		await mkdir(tokenFile);
 		await expect(resolved.readCredential()).rejects.toThrow("bounded regular file");
+	});
+
+	test("describes unusable credentials by source and errno code, never by path or value", async () => {
+		const options = await fixture({ prod: { baseUrl: "https://prod.test", username: "prod", tokenFile: "absent-token" }, envProfile: { baseUrl: "https://prod.test", username: "prod", tokenEnv: "PROD_TOKEN" } });
+		const tokenFile = join(options.homeDirectory, "token");
+		const fromEnvironment = await resolveListmonkConfiguration({ homeDirectory: options.homeDirectory, env: { LISTMONK_API_TOKEN_FILE: tokenFile } });
+		const reason = async (resolved: { readCredential(): Promise<unknown> }) => {
+			const error = await rejection(resolved.readCredential());
+			expect(error).toBeInstanceOf(ListmonkCredentialError);
+			const described = describeListmonkCredentialError(error);
+			expect(described).not.toContain(options.homeDirectory);
+			return { error, described };
+		};
+
+		const missing = await reason(fromEnvironment);
+		// The local diagnostic keeps the path and errno cause; the public reason does not.
+		expect(missing.error.message).toBe(`Unable to open Listmonk token file ${tokenFile} (ENOENT: file does not exist)`);
+		expect(missing.error.cause).toMatchObject({ code: "ENOENT" });
+		expect(missing.described).toBe("The token file set by LISTMONK_API_TOKEN_FILE could not be opened (ENOENT: file does not exist)");
+
+		await writeFile(tokenFile, " \n");
+		expect((await reason(fromEnvironment)).described).toBe("The token file set by LISTMONK_API_TOKEN_FILE is empty");
+
+		await writeFile(tokenFile, "first-secret-part second-secret-part\n");
+		const malformed = await reason(fromEnvironment);
+		expect(malformed.described).toStartWith("The token file set by LISTMONK_API_TOKEN_FILE does not contain a valid API token");
+		expect(malformed.described).not.toContain("secret-part");
+
+		await rm(tokenFile);
+		await mkdir(tokenFile);
+		expect((await reason(fromEnvironment)).described).toBe("The token file set by LISTMONK_API_TOKEN_FILE could not be read: expected a regular UTF-8 file of at most 16 KiB");
+
+		const fromArgument = await resolveListmonkConfiguration({ homeDirectory: options.homeDirectory, env: {}, tokenFile: join(options.homeDirectory, "absent") });
+		expect((await reason(fromArgument)).described).toBe("The token file set by --token-file could not be opened (ENOENT: file does not exist)");
+		const fromProfile = await resolveListmonkConfiguration({ ...options, profile: "prod" });
+		expect((await reason(fromProfile)).described).toBe("The token file set by profile field prod.tokenFile could not be opened (ENOENT: file does not exist)");
+
+		const invalidEnvironment = await resolveListmonkConfiguration({ homeDirectory: options.homeDirectory, env: { LISTMONK_API_TOKEN: "inline-secret with-space" } });
+		const environmentReason = (await reason(invalidEnvironment)).described;
+		expect(environmentReason).toStartWith("LISTMONK_API_TOKEN does not contain a valid API token");
+		expect(environmentReason).not.toContain("inline-secret");
+		const invalidProfileEnvironment = await resolveListmonkConfiguration({ ...options, env: { PROD_TOKEN: "profile-secret\tvalue" }, profile: "envProfile" });
+		expect((await reason(invalidProfileEnvironment)).described).toStartWith("PROD_TOKEN (selected by profile field envProfile.tokenEnv) does not contain a valid API token");
+		const invalidArgument = await resolveListmonkConfiguration({ homeDirectory: options.homeDirectory, env: {}, apiToken: "argument secret" });
+		expect((await reason(invalidArgument)).described).toStartWith("--listmonk-api-token does not contain a valid API token");
+		const invalidPassword = await resolveListmonkConfiguration({ homeDirectory: options.homeDirectory, env: { LISTMONK_PASSWORD: "bad\npassword" }, allowLegacyPassword: true });
+		expect((await reason(invalidPassword)).described).toStartWith("LISTMONK_PASSWORD does not contain a valid password");
+
+		// Other credential providers may fail with secrets in the message.
+		expect(describeListmonkCredentialError(new Error("token=leaked-secret"))).toBe("The configured credential provider failed");
+		expect(describeListmonkCredentialError("leaked-secret")).toBe("The configured credential provider failed");
 	});
 });

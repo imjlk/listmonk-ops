@@ -115,6 +115,69 @@ function describeFileError(error: unknown): string {
 		: ` (${code}: ${description})`;
 }
 
+/**
+ * A configuration or token file failure. `detail` is the `describeFileError`
+ * suffix, such as ` (ENOENT: file does not exist)`, or empty when there is no
+ * errno code; it never holds a path or file contents.
+ */
+class ConfigurationFileError extends Error {
+	readonly stage: "open" | "read";
+	readonly detail: string;
+
+	constructor(message: string, stage: "open" | "read", detail: string, cause: unknown) {
+		super(message, { cause });
+		this.stage = stage;
+		this.detail = detail;
+	}
+}
+
+/**
+ * A configured Listmonk credential cannot be used: its token file cannot be
+ * opened or read, is empty, or holds a malformed value. `message` keeps the
+ * local diagnostic, which may name the token file path. `publicReason` names
+ * at most the configuration source and, when a file cannot be opened or read,
+ * its errno code. It never holds a path, credential value, or file contents,
+ * so status reports and MCP results can carry it.
+ */
+export class ListmonkCredentialError extends Error {
+	readonly publicReason: string;
+
+	constructor(message: string, publicReason: string, options?: ErrorOptions) {
+		super(message, options);
+		this.name = "ListmonkCredentialError";
+		this.publicReason = publicReason;
+	}
+}
+
+/**
+ * Describe why a configured credential could not be read, without a path,
+ * credential value, or file contents. Errors from other credential providers
+ * are never echoed, because their messages are not known to be secret-free.
+ */
+export function describeListmonkCredentialError(error: unknown): string {
+	return error instanceof ListmonkCredentialError
+		? error.publicReason
+		: "The configured credential provider failed";
+}
+
+/** Name where a credential was configured: an environment variable, option, or profile field. */
+function describeCredentialSource(source: ConfigurationSource): string {
+	switch (source.kind) {
+		case "argument":
+			if (source.name === "tokenFile") return "--token-file";
+			if (source.name === "apiToken") return "--listmonk-api-token";
+			if (source.name === "password") return "--listmonk-password";
+			return "a command-line option";
+		case "profile":
+			return `profile field ${source.name}`;
+		case "environment":
+			return source.name ?? "an environment variable";
+		case "default":
+		case "programmatic":
+			return "the configured credential";
+	}
+}
+
 /** Bound allocation and reject non-regular files without blocking on a FIFO. */
 async function readConfigurationFile(path: string, limit: number, label: string, optional = false): Promise<string | undefined> {
 	let handle;
@@ -122,9 +185,12 @@ async function readConfigurationFile(path: string, limit: number, label: string,
 		handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
 	} catch (error) {
 		if (optional && fileErrorCode(error) === "ENOENT") return undefined;
-		throw new Error(
-			`Unable to open ${label} ${path}${describeFileError(error)}`,
-			{ cause: error },
+		const detail = describeFileError(error);
+		throw new ConfigurationFileError(
+			`Unable to open ${label} ${path}${detail}`,
+			"open",
+			detail,
+			error,
 		);
 	}
 	try {
@@ -148,12 +214,40 @@ async function readConfigurationFile(path: string, limit: number, label: string,
 		);
 	} catch (error) {
 		// Only the path and errno code are reported; the contents never are.
-		throw new Error(
-			`Unable to read ${label} ${path}${describeFileError(error)}: expected a bounded regular file`,
-			{ cause: error },
+		const detail = describeFileError(error);
+		throw new ConfigurationFileError(
+			`Unable to read ${label} ${path}${detail}: expected a bounded regular file`,
+			"read",
+			detail,
+			error,
 		);
 	} finally {
 		await handle.close();
+	}
+}
+
+/** Upper bound on a token file, in bytes. */
+const MAX_TOKEN_FILE_BYTES = 16 * 1024;
+/** Upper bound on an API token or legacy password value, in characters. */
+const MAX_CREDENTIAL_VALUE_LENGTH = 16_384;
+
+/** Read a token file, adding a path-free public reason to any failure. */
+async function readCredentialFile(path: string, origin: string): Promise<string | undefined> {
+	try {
+		return await readConfigurationFile(
+			path,
+			MAX_TOKEN_FILE_BYTES,
+			"Listmonk token file",
+		);
+	} catch (error) {
+		if (!(error instanceof ConfigurationFileError)) throw error;
+		throw new ListmonkCredentialError(
+			error.message,
+			error.stage === "open"
+				? `${origin} could not be opened${error.detail}`
+				: `${origin} could not be read${error.detail}: expected a regular UTF-8 file of at most ${MAX_TOKEN_FILE_BYTES / 1024} KiB`,
+			{ cause: error.cause },
+		);
 	}
 }
 
@@ -231,15 +325,26 @@ function describeMissingProfile(input: {
 	if (input.available.length === 0) return `${requested}: ${input.configFile} defines no profiles`;
 	return `${requested} in ${input.configFile}; available profiles: ${[...input.available].sort().join(", ")}`;
 }
-function credentialValue(value: string | undefined): string | undefined {
+/** `origin` names where the value came from; the value itself is never reported. */
+function credentialValue(value: string | undefined, origin: string): string | undefined {
 	if (value === undefined || value.trim() === "") return undefined;
 	const normalized = value.trim();
-	if (normalized.length > 16_384 || /[\s\u0000-\u001f\u007f]/u.test(normalized)) throw new Error("Invalid Listmonk authentication value");
+	if (normalized.length > MAX_CREDENTIAL_VALUE_LENGTH || /[\s\u0000-\u001f\u007f]/u.test(normalized)) {
+		throw new ListmonkCredentialError(
+			"Invalid Listmonk authentication value",
+			`${origin} does not contain a valid API token: expected one value of at most ${MAX_CREDENTIAL_VALUE_LENGTH} characters without whitespace or control characters`,
+		);
+	}
 	return normalized;
 }
-function legacyPasswordValue(value: string | undefined): string | undefined {
+function legacyPasswordValue(value: string | undefined, origin: string): string | undefined {
 	if (value === undefined || value.length === 0) return undefined;
-	if (value.length > 16_384 || /[\u0000-\u001f\u007f]/u.test(value)) throw new Error("Invalid Listmonk authentication value");
+	if (value.length > MAX_CREDENTIAL_VALUE_LENGTH || /[\u0000-\u001f\u007f]/u.test(value)) {
+		throw new ListmonkCredentialError(
+			"Invalid Listmonk authentication value",
+			`${origin} does not contain a valid password: expected at most ${MAX_CREDENTIAL_VALUE_LENGTH} characters without control characters`,
+		);
+	}
 	return value;
 }
 
@@ -314,24 +419,36 @@ export async function resolveListmonkConfiguration(options: ListmonkConfiguratio
 			homeDirectory: home,
 		});
 		authentication = { kind: "token", source: selectedSource, reference };
+		const origin = `The token file set by ${describeCredentialSource(selectedSource)}`;
 		readCredential = async () => {
-			const token = credentialValue(await readConfigurationFile(reference, 16_384, "Listmonk token file"));
-			if (!token) throw new Error("Listmonk token file is empty");
+			const token = credentialValue(await readCredentialFile(reference, origin), origin);
+			if (!token) throw new ListmonkCredentialError("Listmonk token file is empty", `${origin} is empty`);
 			return token;
 		};
 	};
 	const selectEnv = (name: string, selectedSource: ConfigurationSource, kind: "token" | "legacy_password" = "token") => {
 		authentication = { kind, source: selectedSource, reference: name };
-		readCredential = async () => kind === "legacy_password" ? legacyPasswordValue(env[name]) : credentialValue(env[name]);
+		const origin = selectedSource.kind === "profile"
+			? `${name} (selected by ${describeCredentialSource(selectedSource)})`
+			: name;
+		readCredential = async () => kind === "legacy_password" ? legacyPasswordValue(env[name], origin) : credentialValue(env[name], origin);
 	};
 	if (options.apiToken !== undefined && options.tokenFile !== undefined) throw new Error("Choose an API token or a token file, not both");
 	if (options.tokenFile !== undefined) selectFile(options.tokenFile, { kind: "argument", name: "tokenFile" }, cwd);
 	else if (options.apiToken !== undefined) {
-		authentication = { kind: "token", source: { kind: "argument", name: "apiToken" } };
-		readCredential = async () => credentialValue(options.apiToken);
+		const apiTokenSource: ConfigurationSource = {
+			kind: "argument",
+			name: "apiToken",
+		};
+		authentication = { kind: "token", source: apiTokenSource };
+		readCredential = async () => credentialValue(options.apiToken, describeCredentialSource(apiTokenSource));
 	} else if (options.password !== undefined && options.allowLegacyPassword) {
-		authentication = { kind: "legacy_password", source: { kind: "argument", name: "password" } };
-		readCredential = async () => legacyPasswordValue(options.password);
+		const passwordSource: ConfigurationSource = {
+			kind: "argument",
+			name: "password",
+		};
+		authentication = { kind: "legacy_password", source: passwordSource };
+		readCredential = async () => legacyPasswordValue(options.password, describeCredentialSource(passwordSource));
 	} else if (profile?.tokenFile !== undefined) selectFile(profile.tokenFile, source("tokenFile"), dirname(path));
 	else if (profile?.tokenEnv !== undefined) selectEnv(profile.tokenEnv, source("tokenEnv"));
 	else if (profile === undefined) {

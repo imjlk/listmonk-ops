@@ -3,6 +3,7 @@ import {
 	campaignOperationCatalog,
 	composeOperationCatalogs,
 	controlCapabilitiesOperation,
+	describeListmonkCredentialSetup,
 	discoveryOperationCatalog,
 	invokeControlCapabilitiesOperation,
 	invokeControlPrimeOperation,
@@ -344,6 +345,86 @@ describe("status readiness policy", () => {
 		expect(ready.listmonk.configured).toBe(true);
 		expect(ready.listmonk.credentials_configured).toBe(true);
 		expect(ready).not.toHaveProperty("next_actions");
+	});
+	test("reports an unusable credential with its sanitized reason and the setup hint for each surface", async () => {
+		const credentialError =
+			"The token file set by LISTMONK_API_TOKEN_FILE could not be opened (ENOENT: file does not exist)";
+		const probed: (readonly string[])[] = [];
+		const unreadable = await invokeControlStatusOperation({
+			...statusContext,
+			target: { url: "https://example.test/api", auth: "none", credentialError },
+			probeReadiness: async (resources) => {
+				probed.push(resources);
+				return {
+					connectivity: "reachable",
+					health: { state: "ok" },
+					authentication: { state: "not_checked" },
+					permissions: [],
+				};
+			},
+		}, {});
+		expect(probed).toEqual([[]]);
+		expect(unreadable.target?.auth).toBe("none");
+		expect(unreadable.listmonk).toMatchObject({
+			configured: true,
+			credentials_configured: false,
+			credential_error: credentialError,
+			connectivity: "reachable",
+		});
+		expect(unreadable.readiness.listmonk).toBe(false);
+		expect(unreadable.next_actions).toEqual([
+			{
+				command: "listmonk-cli status --check",
+				mode: "read",
+				reason: describeListmonkCredentialSetup("cli", credentialError),
+			},
+		]);
+		expect(unreadable.next_actions?.[0]?.reason).toBe(
+			`The configured Listmonk API credential cannot be used. ${credentialError}. Fix it, or set LISTMONK_API_TOKEN or LISTMONK_API_TOKEN_FILE (or a connection profile), then rerun listmonk-cli status --check. Without --check, status still prints a report and exits 0.`,
+		);
+
+		const mcp = await invokeControlStatusOperation({
+			...statusContext,
+			surface: "mcp",
+			target: { url: "https://example.test/api", auth: "none", credentialError },
+		}, {});
+		expect(mcp.listmonk.credential_error).toBe(credentialError);
+		expect(mcp.next_actions).toEqual([
+			{
+				command: "listmonk_status",
+				mode: "read",
+				reason: describeListmonkCredentialSetup("mcp", credentialError),
+			},
+		]);
+		expect(mcp.next_actions?.[0]?.reason).toContain(credentialError);
+		expect(mcp.next_actions?.[0]?.reason).toContain("read again on every call");
+
+		// A reported error wins over an adapter that still claims a token.
+		const inconsistent = await invokeControlStatusOperation({
+			...statusContext,
+			target: { url: "https://example.test/api", auth: "token", credentialError },
+		}, {});
+		expect(inconsistent.listmonk.credentials_configured).toBe(false);
+		expect(inconsistent.next_actions).toHaveLength(1);
+
+		// A blank reason is no reason: the credential state comes from auth alone.
+		const blank = await invokeControlStatusOperation({
+			...statusContext,
+			target: { url: "https://example.test/api", auth: "none", credentialError: " " },
+		}, {});
+		expect(blank.listmonk).not.toHaveProperty("credential_error");
+		expect(blank.next_actions?.[0]?.reason).toBe(describeListmonkCredentialSetup("cli"));
+	});
+	test("names the settings to configure when no credential exists on either surface", () => {
+		for (const surface of ["cli", "mcp"] as const) {
+			const guidance = describeListmonkCredentialSetup(surface);
+			expect(guidance).toStartWith("No Listmonk API credential is configured.");
+			for (const setting of ["LISTMONK_API_URL", "LISTMONK_USERNAME", "LISTMONK_API_TOKEN", "LISTMONK_API_TOKEN_FILE"]) {
+				expect(guidance).toContain(setting);
+			}
+		}
+		expect(describeListmonkCredentialSetup("cli")).toContain("listmonk-cli status --check");
+		expect(describeListmonkCredentialSetup("mcp")).toContain("restart the server, then run listmonk_status");
 	});
 	test("does not infer authentication from a legacy public health probe", async () => {
 		const status = await invokeControlStatusOperation({ ...statusContext, probeListmonk: async () => true }, {});

@@ -18,6 +18,8 @@ export const discoveryTools: readonly MCPTool[] =
 export type DiscoveryHandlerTarget = {
 	url: string;
 	auth: "token" | "none";
+	/** Path-free reason the configured credential could not be read. */
+	credentialError?: string;
 	configuration?: ListmonkConfigurationSummary;
 };
 

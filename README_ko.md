@@ -56,9 +56,11 @@ export LISTMONK_API_TOKEN="your-token"
 listmonk-cli status --check
 ```
 
-`status`는 항상 JSON 보고서를 출력합니다. `--check`는 catalog, specs, Listmonk 준비 상태가 모두 통과할 때만 성공 종료하며, 이를 위해서는 API 토큰이 설정되어 있고 대상이 도달 가능하며 인증되어야 합니다. 토큰이 없어도 기본 종료 코드는 0입니다.
+`status`는 항상 JSON 보고서를 출력합니다. `--check`는 catalog, specs, Listmonk 준비 상태가 모두 통과할 때만 성공 종료하며, 이를 위해서는 읽을 수 있는 API 토큰이 있고 대상이 도달 가능하며 인증되어야 합니다. 사용할 수 있는 토큰이 없어도 기본 종료 코드는 0입니다.
 
 대상 URL이 해석되면(기본값은 `http://localhost:9000/api`) `listmonk.configured`는 true로 남습니다. 이 필드는 "바로 사용 가능"을 뜻하지 않습니다. 자격 증명이 없으면 `listmonk.credentials_configured`는 false이고, `next_actions`에 `LISTMONK_API_URL`, `LISTMONK_USERNAME`, 그리고 `LISTMONK_API_TOKEN` 또는 `LISTMONK_API_TOKEN_FILE`이 안내됩니다.
+
+`LISTMONK_API_TOKEN_FILE`이 없거나 비어 있는 경우처럼 설정된 자격 증명을 사용할 수 없을 때도 같은 방식으로 보고하며, `listmonk.credential_error`에 이유를 담습니다. 예: `The token file set by LISTMONK_API_TOKEN_FILE could not be opened (ENOENT: file does not exist)`. 이유에는 설정 이름과, 파일을 열거나 읽지 못한 경우의 오류 코드만 들어가며 파일 경로, 토큰, 파일 내용은 들어가지 않습니다. 이때 status는 자격 증명을 보내지 않고 공개 health만 확인합니다.
 
 아래 빠른 시작은 이 저장소의 로컬 Docker 스택을 위한 기여자용 경로입니다.
 
@@ -528,7 +530,8 @@ MCP의 기존 인라인 토큰·비밀번호 인수도 유지됩니다. 프로�
 토큰 파일을 원자적으로 교체하면 다음 CLI 명령 또는 MCP 도구 호출부터 새 값을
 읽습니다. 실행 중인 명령·도구 호출은 시작할 때 읽은 자격 증명을 유지하므로,
 장기 실행 워커의 토큰을 바꾸려면 워커를 재시작하세요. 교체한 파일이 없거나
-유효하지 않으면 기존 토큰을 재사용하지 않고 다음 호출이 실패합니다.
+유효하지 않으면 기존 토큰을 재사용하지 않고 다음 호출이 실패하며, `status`와
+`listmonk_status`는 이를 `listmonk.credential_error`로 보고합니다.
 프로필 설정 파일의 변경은 새 CLI 실행 또는 MCP 프로세스 재시작 시 적용됩니다.
 
 프로필별 기본 상태 저장 경로는 `~/.listmonk-ops/profiles/<name>-<identity>/`로
@@ -589,10 +592,24 @@ loopback 외부에 바인딩하려면 별도의 MCP Bearer token, 허용 Host, �
 Origin을 모두 명시해야 합니다. 외부에 HTTP를 노출할 때는 TLS reverse proxy를
 사용하세요.
 
-`/mcp`는 요청 본문을 최대 약 16 MiB까지 읽습니다. 가장 큰 미디어 업로드(디코딩
-기준 10 MiB, base64로 전송)를 처리할 수 있는 크기입니다. JSON-RPC 배치는 최대
-100개 메시지까지 허용합니다. 더 큰 본문은 버퍼링하기 전에 `413 Payload Too
-Large`로, 더 큰 배치는 `400`으로 거부합니다.
+`listmonk-mcp`는 처음 실행할 때나 설정된 토큰 파일이 없을 때처럼 사용할 수
+있는 Listmonk API 자격 증명이 없어도 시작하며, stderr에 경고를 출력합니다.
+이때 `listmonk_status`는 설정 안내 `next_actions`를 반환하고, 설정된 토큰
+파일을 읽을 수 없으면 `listmonk.credential_error`도 함께 반환합니다.
+Listmonk를 호출하지 않는 도구는 계속 동작합니다. `listmonk_config` 같은
+discovery 도구, operation 카탈로그, `listmonk_ops_health`, outbound webhook
+도구, `listmonk_sequences_simulate`, 로컬 transactional 기록 도구가 여기에
+해당합니다. 그 밖의 도구는 Listmonk에 요청을 보내기 전에 실패하며, 오류
+메시지에서 설정할 항목을 안내합니다. 토큰 파일은 호출할 때마다 다시 읽으므로
+파일을 만들거나 고치면 재시작할 필요가 없지만, 환경 변수를 바꾸면 서버를
+재시작해야 합니다. 잘못된 Listmonk URL, 사용자 이름, 프로필은 여전히 시작을
+중단시킵니다.
+
+`/mcp`와 legacy `/tools/list`, `/tools/call` 엔드포인트는 요청 본문을 최대 약
+16 MiB까지 읽습니다. 가장 큰 미디어 업로드(디코딩 기준 10 MiB, base64로
+전송)를 처리할 수 있는 크기입니다. JSON-RPC 배치는 최대 100개 메시지까지
+허용합니다. 더 큰 본문은 버퍼링하기 전에 `413 Payload Too Large`로(legacy
+엔드포인트는 짧은 JSON `error`와 함께), 더 큰 배치는 `400`으로 거부합니다.
 
 `MCP_HTTP_AUTH_TOKEN`을 설정하면 인증은 기본 거부(default-deny)로 동작합니다.
 `/mcp`, `/tools/list`, `/tools/call`, 알 수 없는 경로를 포함한 모든 요청은

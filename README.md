@@ -56,9 +56,11 @@ export LISTMONK_API_TOKEN="your-token"
 listmonk-cli status --check
 ```
 
-`status` always prints a JSON report. `--check` exits nonzero unless catalog, specs, and Listmonk readiness all pass, which requires a configured API token and a reachable, authenticated target. Without a token the default exit is still 0.
+`status` always prints a JSON report. `--check` exits nonzero unless catalog, specs, and Listmonk readiness all pass, which requires a readable API token and a reachable, authenticated target. Without a usable token the default exit is still 0.
 
 `listmonk.configured` stays true when a target URL is resolved, including the default `http://localhost:9000/api`. That field is not a "ready to use" flag. Missing credentials set `listmonk.credentials_configured` to false and add `next_actions` naming `LISTMONK_API_URL`, `LISTMONK_USERNAME`, and `LISTMONK_API_TOKEN` or `LISTMONK_API_TOKEN_FILE`.
+
+A configured credential that cannot be used, such as a missing or empty `LISTMONK_API_TOKEN_FILE`, is reported the same way, with `listmonk.credential_error` explaining why, for example `The token file set by LISTMONK_API_TOKEN_FILE could not be opened (ENOENT: file does not exist)`. The reason names the setting and, when a file cannot be opened or read, its error code; it never includes the file path, token, or file contents. Status then checks only public health and sends no credential.
 
 The contributor Quick Start below is for the local Docker stack in this repository.
 
@@ -543,7 +545,8 @@ Replace a token file atomically to rotate it. The next CLI command or MCP tool
 call reads the new value; an in-flight command/tool call retains its credential
 snapshot. Restart long-running workers to change their credential snapshot.
 A missing or invalid replacement fails the next call instead of reusing a cached
-token. Profile-file changes require a new CLI command or MCP process restart.
+token; `status` and `listmonk_status` report it as `listmonk.credential_error`.
+Profile-file changes require a new CLI command or MCP process restart.
 
 Profiles use separate default state directories under
 `~/.listmonk-ops/profiles/<name>-<identity>/`; the identity includes the config
@@ -603,10 +606,24 @@ the legacy REST endpoints. Local HTTP keeps working without extra settings.
 Non-loopback binding requires a separate MCP Bearer token plus explicit allowed
 hosts and browser origins. Use TLS at the reverse proxy when exposing HTTP.
 
-`/mcp` reads at most about 16 MiB per request body, enough for the largest media
-upload (10 MiB decoded, sent as base64), and a JSON-RPC batch may hold at most
-100 messages. Larger bodies are refused with `413 Payload Too Large` before they
-are buffered and larger batches with `400`.
+`listmonk-mcp` also starts without a usable Listmonk API credential, for example
+on first run or when the configured token file is missing, and prints a warning
+on stderr. `listmonk_status` then returns setup `next_actions`, plus
+`listmonk.credential_error` when a configured token file cannot be read.
+Tools that never call Listmonk keep working: discovery tools such as
+`listmonk_config`, the operation catalog, `listmonk_ops_health`, the outbound
+webhook tools, `listmonk_sequences_simulate`, and the local transactional-record
+tools. Every other tool fails before sending any Listmonk request, with an error
+that names the settings to configure. A token file is read again on every call,
+so creating or fixing it needs no restart; environment changes need a server
+restart. An invalid Listmonk URL, username, or profile still stops startup.
+
+`/mcp` and the legacy `/tools/list` and `/tools/call` endpoints read at most
+about 16 MiB per request body, enough for the largest media upload (10 MiB
+decoded, sent as base64), and a JSON-RPC batch may hold at most 100 messages.
+Larger bodies are refused with `413 Payload Too Large` before they are buffered
+(with a short JSON `error` on the legacy endpoints) and larger batches with
+`400`.
 
 When `MCP_HTTP_AUTH_TOKEN` is set, authentication is default-deny: every
 request must send `Authorization: Bearer <MCP_HTTP_AUTH_TOKEN>`, including

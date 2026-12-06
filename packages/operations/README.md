@@ -146,4 +146,8 @@ invokers for `specs.search`, `specs.describe`, `playbooks.list`,
 `playbooks.get`, `control.capabilities`, `control.prime`, and
 `control.status`. CLI and MCP adapters supply their composed catalog and
 runtime health probe; search, safety policy, playbook expansion, and readiness
-semantics remain transport-neutral.
+semantics remain transport-neutral. When the configured credential cannot be
+read, adapters pass its sanitized reason as `target.credentialError`; status
+reports it as `listmonk.credential_error` with setup `next_actions`.
+`describeListmonkCredentialSetup(surface, credentialError?)` returns the same
+setup guidance for adapters that refuse Listmonk calls without a credential.

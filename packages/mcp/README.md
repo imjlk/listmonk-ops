@@ -33,6 +33,9 @@ A Model Context Protocol (MCP) server for Listmonk, built with Hono. This server
   recommendations.
 - `listmonk_status` - Report MCP runtime, catalog/spec readiness, and live
   Listmonk connectivity, authentication, and optional scoped collection reads.
+  Without a usable credential it still reports public health and returns setup
+  `next_actions`, plus a path-free `listmonk.credential_error` when a configured
+  token file cannot be read.
 - `listmonk_config` - Inspect the active profile, configuration sources, authentication
   reference, and default state directory without reading secret values.
 
@@ -398,6 +401,17 @@ In stdio mode stdout carries only JSON-RPC messages. The server routes console
 output, including dependency logging and A/B statistical diagnostics, to
 stderr, which MCP clients typically collect as server logs.
 
+The server also starts without a usable Listmonk API credential, for example on
+first run or when the configured token file is missing, and prints a warning on
+stderr. `listmonk_status` then returns setup `next_actions`. Tools that never
+call Listmonk keep working: discovery tools such as `listmonk_config`, the
+operation catalog, `listmonk_ops_health`, the outbound webhook tools,
+`listmonk_sequences_simulate`, and the local transactional-record tools. Every
+other tool fails before sending any Listmonk request, with an error that names
+the settings to configure. A token file is read again on every call, so creating
+or fixing it needs no restart; environment changes need a server restart. An
+invalid Listmonk URL, username, or profile still stops startup.
+
 ### Standard MCP Over Streamable HTTP
 
 The default HTTP runtime exposes the standard MCP endpoint at
@@ -431,10 +445,12 @@ security variables are configured. Allowed hosts are comma-separated hostnames
 without schemes or ports; allowed origins are comma-separated exact `http(s)`
 origins. Put a TLS reverse proxy in front of the listener.
 
-`/mcp` reads at most about 16 MiB per request body, enough for the largest media
-upload (10 MiB decoded, sent as base64), and a JSON-RPC batch may hold at most
-100 messages. Larger bodies are refused with `413 Payload Too Large` before they
-are buffered and larger batches with `400`.
+`/mcp` and the legacy `/tools/list` and `/tools/call` endpoints read at most
+about 16 MiB per request body, enough for the largest media upload (10 MiB
+decoded, sent as base64), and a JSON-RPC batch may hold at most 100 messages.
+Larger bodies are refused with `413 Payload Too Large` before they are buffered
+(with a short JSON `error` on the legacy endpoints) and larger batches with
+`400`.
 
 When `MCP_HTTP_AUTH_TOKEN` is set, authentication is default-deny: every
 request must send `Authorization: Bearer <MCP_HTTP_AUTH_TOKEN>`, including
@@ -675,9 +691,10 @@ The CLI reads the same versioned profile file. Profiles use `tokenEnv` or
 current token for each tool call and keeps that snapshot for the call. Atomically
 replace token files to rotate between calls; restart long-running workers and
 restart the server after changing the profile document. Local metadata tools,
-including `listmonk_config`, remain available if a token file disappears after
-startup. Profile defaults isolate file-backed state, while explicit per-store
-paths and Postgres settings retain precedence.
+including `listmonk_config`, remain available if a token file is missing at
+startup or disappears later, and `listmonk_status` reports it as
+`listmonk.credential_error`. Profile defaults isolate file-backed state, while
+explicit per-store paths and Postgres settings retain precedence.
 
 See the root [English](https://github.com/imjlk/listmonk-ops#shared-connection-profiles)
 and [Korean](https://github.com/imjlk/listmonk-ops/blob/main/README_ko.md) guides for

@@ -1,7 +1,10 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 import { connect } from "node:net";
-import { createListmonkMCPServer } from "../../src/server.js";
+import {
+	createListmonkMCPServer,
+	MCP_HTTP_MAX_REQUEST_BODY_BYTES,
+} from "../../src/server.js";
 
 type ServerConfig = Parameters<typeof createListmonkMCPServer>[0];
 
@@ -445,5 +448,64 @@ describe("MCP HTTP transport boundary", () => {
 
 		const refused = await request(17 * 1024 * 1024);
 		expect(refused.status).toBe(413);
+	});
+
+	test("applies the /mcp body limit to the legacy REST endpoints", async () => {
+		const limit = MCP_HTTP_MAX_REQUEST_BODY_BYTES;
+		const envelopes: Record<string, (padding: string) => unknown> = {
+			"/mcp": (padding) => ({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { padding } }),
+			"/tools/list": (padding) => ({ method: "tools/list", padding }),
+			"/tools/call": (padding) => ({ ...legacyCatalogToolCall, padding }),
+		};
+		/** A JSON body of exactly `bytes` bytes for `path`. */
+		const sizedBody = (path: string, bytes: number) => {
+			const envelope = envelopes[path]!;
+			const padding = bytes - JSON.stringify(envelope("")).length;
+			return JSON.stringify(envelope("a".repeat(padding)));
+		};
+		/** Declared bodies carry Content-Length; streamed bodies are counted as they arrive. */
+		const send = (server: ReturnType<typeof createServer>, path: string, body: string, mode: "declared" | "streamed", headers: Record<string, string> = {}) =>
+			server.getApp().request(`http://localhost${path}`, {
+				method: "POST",
+				headers: {
+					Accept: "application/json, text/event-stream",
+					"Content-Type": "application/json",
+					...(mode === "declared" ? { "Content-Length": String(body.length) } : {}),
+					...headers,
+				},
+				body,
+			});
+
+		const server = createServer();
+		const callTool = spyOn(server, "callTool");
+		for (const path of ["/tools/list", "/tools/call"]) {
+			for (const mode of ["declared", "streamed"] as const) {
+				const refused = await send(server, path, sizedBody(path, limit + 1), mode);
+				expect({ path, mode, status: refused.status }).toEqual({ path, mode, status: 413 });
+				expect(await refused.json()).toEqual({
+					error: `Payload Too Large: Request body must not exceed ${limit} bytes`,
+				});
+			}
+		}
+		expect(callTool).not.toHaveBeenCalled();
+
+		// The same byte count that /mcp accepts is accepted by both legacy endpoints.
+		for (const path of ["/mcp", "/tools/list", "/tools/call"]) {
+			const accepted = await send(server, path, sizedBody(path, limit), "streamed");
+			expect({ path, status: accepted.status }).toEqual({ path, status: 200 });
+		}
+		// Only the legacy tools/call runs a tool.
+		expect(callTool).toHaveBeenCalledTimes(1);
+		const refusedByMcp = await send(server, "/mcp", sizedBody("/mcp", limit + 1), "streamed");
+		expect(refusedByMcp.status).toBe(413);
+
+		// Bearer authentication still answers first, without reading the body.
+		const protectedServer = createServer({ httpAuthToken: "http-test-secret" });
+		const unauthenticated = await send(protectedServer, "/tools/call", sizedBody("/tools/call", limit + 1), "declared");
+		expect(unauthenticated.status).toBe(401);
+		const authenticated = await send(protectedServer, "/tools/call", sizedBody("/tools/call", limit + 1), "declared", {
+			Authorization: "Bearer http-test-secret",
+		});
+		expect(authenticated.status).toBe(413);
 	});
 });
