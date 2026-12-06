@@ -40,9 +40,12 @@ export type PostgresReadOnlyInspectionState =
 	| PostgresReadOnlySchemaState
 	| PostgresReadOnlyErrorCode;
 
+/** How to fix a connection string the reader rejected. Each surface that reports `configuration_invalid` puts its own prefix in front, so the wording lives here once. */
+export const POSTGRES_CONNECTION_STRING_HINT =
+	"use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name, password or host as %25";
+
 const errorMessages: Record<PostgresReadOnlyErrorCode, string> = {
-	configuration_invalid:
-		"Postgres connection string was rejected: use a valid postgres:// or postgresql:// URL with options the driver accepts, and percent-encode a literal % in the user name, password or host as %25",
+	configuration_invalid: `Postgres connection string was rejected: ${POSTGRES_CONNECTION_STRING_HINT}`,
 	postgres_unreachable: "Postgres could not be reached or the connection closed",
 	postgres_auth_failed: "Postgres rejected the configured credentials",
 	postgres_timeout:
