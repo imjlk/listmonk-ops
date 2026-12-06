@@ -38,6 +38,16 @@ const UNGATED_READ_ONLY_TOOLS: ReadonlyMap<string, string> = new Map([
  */
 const UNGATED_MUTATING_TOOLS: ReadonlyMap<string, string> = new Map();
 
+/**
+ * Legacy tools registered before every tool returned structured results.
+ * Remove a name when its tool gains an output schema; never add one.
+ */
+const TOOLS_WITHOUT_OUTPUT_SCHEMA: ReadonlySet<string> = new Set([
+	"listmonk_get_campaign_running_stats",
+	"listmonk_get_server_config",
+	"listmonk_health_check",
+]);
+
 /** Legacy tools removed because they mutated Listmonk without the gate. */
 const REMOVED_UNGATED_TOOLS = [
 	"listmonk_delete_subscribers_by_query",
@@ -122,6 +132,15 @@ describe("MCP tool safety metadata", () => {
 				)
 				.map((tool) => tool.name),
 		).toEqual([]);
+	});
+
+	test("every tool has a title and an output schema, except listed legacy tools", () => {
+		expect(
+			allTools.filter((tool) => !tool.title?.trim()).map((tool) => tool.name),
+		).toEqual([]);
+		expect(
+			sortedNames(allTools.filter((tool) => tool.outputSchema === undefined)),
+		).toEqual([...TOOLS_WITHOUT_OUTPUT_SCHEMA].sort());
 	});
 
 	test("every mutating tool passes the shared policy gate unless allowlisted", () => {
