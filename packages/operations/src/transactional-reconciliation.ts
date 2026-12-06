@@ -158,7 +158,7 @@ export async function reconcileTransactionalRecord(context: TransactionalReconci
 export const transactionalRecordsOperation = defineOperation({
 	id: "transactional.list",
 	title: "Inspect transactional send records",
-	description: "Inspect redacted idempotency records for the selected Listmonk target; may initialize or migrate the claim store.",
+	description: "Inspect redacted idempotency records for the selected Listmonk target; only reads a Postgres claim store, but may create the file claim store or upgrade a version 1 file.",
 	inputSchema: recordsInputSchema,
 	outputSchema: recordsOutputSchema,
 	safety: {
