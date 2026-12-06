@@ -1586,7 +1586,10 @@ this store: it never creates or migrates the schema, so a role with the
 table-wide `SELECT` grant shown for `ops health` can run it. Before anything is
 stored it lists no records. On an older schema it fails and names both versions
 until the next write, such as a keyed send or a sequence worker, migrates it; on
-a newer or incomplete schema it fails and names the problem.
+a newer or incomplete schema it fails and names the problem. Like the sequence
+read commands, each process keeps its first successful schema check or setup,
+so a long-running process such as the MCP server notices a schema that another
+release changes later only after it restarts.
 
 Without a sequence database, the store path defaults to
 `<resolved-data-directory>/transactional.json`; override it with

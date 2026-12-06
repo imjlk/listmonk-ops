@@ -1508,6 +1508,9 @@ listmonk-cli tx reconcile --key ORDER_KEY --expected-revision REVISION \
 레코드가 없다고 보고합니다. 이전 버전 스키마에서는 키 기반 발송이나 sequence
 worker 같은 다음 쓰기가 마이그레이션할 때까지 두 버전을 알려 주며 실패하고,
 더 새로운 버전이거나 일부가 빠진 스키마에서는 문제를 알려 주며 실패합니다.
+sequence 읽기 명령과 마찬가지로 각 프로세스는 처음 성공한 스키마 확인이나
+설정 결과를 계속 사용하므로, MCP 서버처럼 오래 실행되는 프로세스는 다른
+릴리스가 나중에 바꾼 스키마를 재시작한 뒤에야 알아챕니다.
 
 Sequence 데이터베이스를 사용하지 않을 때 저장소 경로 기본값은
 `<resolved-data-directory>/transactional.json`이며
