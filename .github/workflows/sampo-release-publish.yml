@@ -187,6 +187,9 @@ jobs:
           install_dir="${RUNNER_TEMP}/cargo-binstall-bin"
           mkdir -p "$install_dir"
           tar -xzf "$archive" -C "$install_dir" cargo-binstall
+          # cargo-binstall replaces clap's `<name> <version>` flag with its own
+          # -V, which prints only the version, so compare exactly. Recheck
+          # that output when changing the pin.
           installed_version="$("${install_dir}/cargo-binstall" -V)"
           if [[ "$installed_version" != "${CARGO_BINSTALL_VERSION}" ]]; then
             echo "Expected cargo-binstall ${CARGO_BINSTALL_VERSION}, found ${installed_version}." >&2
