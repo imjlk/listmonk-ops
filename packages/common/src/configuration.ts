@@ -115,7 +115,11 @@ function describeFileError(error: unknown): string {
 		: ` (${code}: ${description})`;
 }
 
-/** A configuration or token file failure; `detail` holds only the errno code. */
+/**
+ * A configuration or token file failure. `detail` is the `describeFileError`
+ * suffix, such as ` (ENOENT: file does not exist)`, or empty when there is no
+ * errno code; it never holds a path or file contents.
+ */
 class ConfigurationFileError extends Error {
 	readonly stage: "open" | "read";
 	readonly detail: string;
@@ -131,8 +135,9 @@ class ConfigurationFileError extends Error {
  * A configured Listmonk credential cannot be used: its token file cannot be
  * opened or read, is empty, or holds a malformed value. `message` keeps the
  * local diagnostic, which may name the token file path. `publicReason` names
- * only the configuration source and an errno code, never a path, credential
- * value, or file contents, so status reports and MCP results can carry it.
+ * at most the configuration source and, when a file cannot be opened or read,
+ * its errno code. It never holds a path, credential value, or file contents,
+ * so status reports and MCP results can carry it.
  */
 export class ListmonkCredentialError extends Error {
 	readonly publicReason: string;
@@ -221,17 +226,26 @@ async function readConfigurationFile(path: string, limit: number, label: string,
 	}
 }
 
+/** Upper bound on a token file, in bytes. */
+const MAX_TOKEN_FILE_BYTES = 16 * 1024;
+/** Upper bound on an API token or legacy password value, in characters. */
+const MAX_CREDENTIAL_VALUE_LENGTH = 16_384;
+
 /** Read a token file, adding a path-free public reason to any failure. */
 async function readCredentialFile(path: string, origin: string): Promise<string | undefined> {
 	try {
-		return await readConfigurationFile(path, 16_384, "Listmonk token file");
+		return await readConfigurationFile(
+			path,
+			MAX_TOKEN_FILE_BYTES,
+			"Listmonk token file",
+		);
 	} catch (error) {
 		if (!(error instanceof ConfigurationFileError)) throw error;
 		throw new ListmonkCredentialError(
 			error.message,
 			error.stage === "open"
 				? `${origin} could not be opened${error.detail}`
-				: `${origin} could not be read${error.detail}: expected a regular UTF-8 file of at most 16 KiB`,
+				: `${origin} could not be read${error.detail}: expected a regular UTF-8 file of at most ${MAX_TOKEN_FILE_BYTES / 1024} KiB`,
 			{ cause: error.cause },
 		);
 	}
@@ -315,20 +329,20 @@ function describeMissingProfile(input: {
 function credentialValue(value: string | undefined, origin: string): string | undefined {
 	if (value === undefined || value.trim() === "") return undefined;
 	const normalized = value.trim();
-	if (normalized.length > 16_384 || /[\s\u0000-\u001f\u007f]/u.test(normalized)) {
+	if (normalized.length > MAX_CREDENTIAL_VALUE_LENGTH || /[\s\u0000-\u001f\u007f]/u.test(normalized)) {
 		throw new ListmonkCredentialError(
 			"Invalid Listmonk authentication value",
-			`${origin} does not contain a valid API token: expected one value of at most 16384 characters without whitespace or control characters`,
+			`${origin} does not contain a valid API token: expected one value of at most ${MAX_CREDENTIAL_VALUE_LENGTH} characters without whitespace or control characters`,
 		);
 	}
 	return normalized;
 }
 function legacyPasswordValue(value: string | undefined, origin: string): string | undefined {
 	if (value === undefined || value.length === 0) return undefined;
-	if (value.length > 16_384 || /[\u0000-\u001f\u007f]/u.test(value)) {
+	if (value.length > MAX_CREDENTIAL_VALUE_LENGTH || /[\u0000-\u001f\u007f]/u.test(value)) {
 		throw new ListmonkCredentialError(
 			"Invalid Listmonk authentication value",
-			`${origin} does not contain a valid password: expected at most 16384 characters without control characters`,
+			`${origin} does not contain a valid password: expected at most ${MAX_CREDENTIAL_VALUE_LENGTH} characters without control characters`,
 		);
 	}
 	return value;

@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveListmonkSession } from "../src/lib/listmonk";
 
 const cliDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // An isolated HOME keeps a developer's ~/.listmonk-ops profiles out of these runs.
@@ -190,6 +191,44 @@ describe("CLI status check", () => {
 			expect(result.stderr).toBe("");
 			expect(result.stdout).not.toContain(tokenFile);
 			expect(result.stdout).not.toContain("malformed-secret");
+		}
+	});
+});
+
+describe("resolveListmonkSession credential reporting", () => {
+	test("returns an unreadable credential only when auth is optional", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "cli-session-"));
+		// An explicit, empty profile document keeps ~/.listmonk-ops out of this process.
+		const configFile = join(directory, "config.json");
+		await writeFile(configFile, JSON.stringify({ schemaVersion: 1, profiles: {} }));
+		const saved = new Map(INHERITED_LISTMONK_SETTINGS.map((name) => [name, process.env[name]]));
+		try {
+			for (const name of INHERITED_LISTMONK_SETTINGS) delete process.env[name];
+			Object.assign(process.env, {
+				LISTMONK_OPS_CONFIG: configFile,
+				LISTMONK_OPS_DATA_DIR: directory,
+				LISTMONK_API_URL: "http://127.0.0.1:1/api",
+				LISTMONK_USERNAME: "status-test",
+				LISTMONK_API_TOKEN_FILE: join(directory, "missing-token"),
+			});
+			const reason = "The token file set by LISTMONK_API_TOKEN_FILE could not be opened (ENOENT: file does not exist)";
+			expect(await resolveListmonkSession({}, { requireAuth: false, reportUnreadableCredential: true })).toEqual({
+				baseUrl: "http://127.0.0.1:1/api",
+				username: "status-test",
+				credentialError: reason,
+				client: null,
+			});
+			// Where auth is required, the credential error is still thrown.
+			await expect(resolveListmonkSession({}, { requireAuth: true, reportUnreadableCredential: true })).rejects.toMatchObject({
+				name: "ListmonkCredentialError",
+				publicReason: reason,
+			});
+		} finally {
+			for (const [name, value] of saved) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+			rmSync(directory, { recursive: true, force: true });
 		}
 	});
 });

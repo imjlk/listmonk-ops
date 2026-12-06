@@ -17,7 +17,7 @@ export interface ListmonkSession {
 	baseUrl: string;
 	username: string;
 	apiToken?: string;
-	/** Path-free reason the configured credential could not be read. */
+	/** Path-free reason the configured credential could not be used. */
 	credentialError?: string;
 	client: ListmonkClient | null;
 }
@@ -104,7 +104,11 @@ export async function resolveListmonkSession(
 	options: {
 		requireAuth?: boolean;
 		localOnly?: boolean;
-		/** Return an unreadable credential as `credentialError` instead of throwing. */
+		/**
+		 * With `requireAuth: false`, return an unreadable credential as
+		 * `credentialError` instead of throwing. When auth is required the
+		 * credential error is still thrown.
+		 */
 		reportUnreadableCredential?: boolean;
 	} = {},
 ): Promise<ListmonkSession> {
@@ -118,7 +122,8 @@ export async function resolveListmonkSession(
 	try {
 		apiToken = await resolved.readCredential();
 	} catch (error) {
-		if (!options.localOnly && !options.reportUnreadableCredential) throw error;
+		const reported = options.reportUnreadableCredential === true && !requireAuth;
+		if (!options.localOnly && !reported) throw error;
 		credentialError = describeListmonkCredentialError(error);
 	}
 
