@@ -23,10 +23,10 @@ jobs:
 
       - name: Require changeset for releasable package changes
         if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          bash ./scripts/check-sampo-changeset.sh \
-            "${{ github.event.pull_request.base.sha }}" \
-            "${{ github.sha }}"
+          bash ./scripts/check-sampo-changeset.sh "${BASE_SHA}" "${GITHUB_SHA}"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable

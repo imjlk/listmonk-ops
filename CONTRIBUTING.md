@@ -83,24 +83,28 @@ After a merge to `main`:
    `action_required` or `UNSTABLE`. That is expected and is not the gate.
    Merge when the `build-and-test` and `local-stack-smoke` checks posted
    on the release commit (by `verify-release-pr` / `report-release-pr-ci`)
-   have passed. Using a personal access token or GitHub App token so ordinary
-   `pull_request` CI also runs is an owner decision and is not configured
-   in this repository.
+   have passed. A posted check's Details link does not open the run; use the
+   run and job links in its summary. Using a personal access token or GitHub
+   App token so ordinary `pull_request` CI also runs is an owner decision and
+   is not configured in this repository.
 4. Merge the release PR when those checks have passed and the accumulated
    changes are ready to ship.
 5. After CI succeeds on that merge, the workflow builds the workspaces, runs
    `bun run check` and `bun run test`, publishes the npm packages with OIDC
    trusted publishing and provenance, and pushes the package version tags.
 
-A maintainer can also start the workflow manually (`workflow_dispatch`). That
-skips the CI-success gate, but the build, check, and test steps still run
-before anything is published.
+A maintainer can also start the workflow manually (`workflow_dispatch`) from
+`main`. That skips the CI-success gate, but the build, check, and test steps
+still run before anything is published. A dispatch from any other branch or
+tag skips every job.
 
 CLI release binaries:
 
 - `.github/workflows/cli-github-release.yml` builds the scoped
   `@listmonk-ops/cli-v*` tag on tag pushes or explicit dispatches and attaches
-  the platform archives with a SHA-256 `checksums.txt`.
+  the platform archives with a SHA-256 `checksums.txt`. It rejects a tag that
+  is not `@listmonk-ops/cli-v<semver>` before building, and a dispatch builds
+  `refs/tags/<tag>`, never a branch with the same name.
 - The release workflow dispatches it after Sampo publishes a new CLI tag;
   tags created with `GITHUB_TOKEN` do not start another workflow by themselves.
 

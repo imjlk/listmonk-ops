@@ -83,22 +83,26 @@ PR 검증:
    `action_required` 또는 `UNSTABLE`로 보일 수 있습니다. 이는 예상된
    동작이며 통과 기준이 아닙니다. 통과해야 하는 체크는 릴리즈 커밋의
    `build-and-test`와 `local-stack-smoke`이며, `verify-release-pr` /
-   `report-release-pr-ci`가 그 커밋에 게시합니다. 일반 `pull_request` CI가 돌도록 PAT나
-   GitHub App 토큰을 쓰는 것은 저장소 소유자의 선택이며, 이 저장소에는
-   설정되어 있지 않습니다.
+   `report-release-pr-ci`가 그 커밋에 게시합니다. 게시된 체크의 Details 링크는
+   실행을 열지 않으므로 체크 요약에 있는 실행·작업 링크를 사용하세요. 일반
+   `pull_request` CI가 돌도록 PAT나 GitHub App 토큰을 쓰는 것은 저장소
+   소유자의 선택이며, 이 저장소에는 설정되어 있지 않습니다.
 4. 그 체크가 통과하고 모인 변경을 배포할 준비가 되면 릴리즈 PR을 머지합니다.
 5. 그 머지의 CI가 성공하면 워크플로가 워크스페이스를 빌드하고
    `bun run check`와 `bun run test`를 실행한 뒤, OIDC trusted publishing과
    provenance로 npm 패키지를 배포하고 패키지 버전 태그를 push합니다.
 
-메인테이너는 `workflow_dispatch`로 워크플로를 수동 실행할 수도 있습니다. 이때는
-CI 성공 조건을 건너뛰지만, 배포 전 빌드·검사·테스트 단계는 그대로 실행됩니다.
+메인테이너는 `main`에서 `workflow_dispatch`로 워크플로를 수동 실행할 수도
+있습니다. 이때는 CI 성공 조건을 건너뛰지만, 배포 전 빌드·검사·테스트 단계는
+그대로 실행됩니다. 다른 브랜치나 태그에서 실행하면 모든 작업을 건너뜁니다.
 
 CLI 바이너리 릴리즈:
 
 - `.github/workflows/cli-github-release.yml`는 태그 push 또는 명시적 dispatch로
   scoped `@listmonk-ops/cli-v*` 태그를 빌드하고, 플랫폼별 아카이브와 SHA-256
-  `checksums.txt`를 첨부합니다.
+  `checksums.txt`를 첨부합니다. `@listmonk-ops/cli-v<semver>` 형식이 아닌 태그는
+  빌드 전에 거부하며, dispatch는 같은 이름의 브랜치가 아니라
+  `refs/tags/<tag>`를 빌드합니다.
 - 릴리즈 워크플로는 Sampo가 새 CLI 태그를 배포한 뒤 이 워크플로를 dispatch합니다.
   `GITHUB_TOKEN`으로 만든 태그만으로는 다른 워크플로가 시작되지 않습니다.
 

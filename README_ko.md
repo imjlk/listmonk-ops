@@ -659,13 +659,25 @@ npm Trusted Publishing 사전 설정(1회 필요):
 - Repository: `imjlk/listmonk-ops`
 - Workflow file: `.github/workflows/sampo-release-publish.yml`
 
+릴리스 워크플로의 수동 실행(`workflow_dispatch`)은 `main`에서만 동작하며,
+다른 브랜치나 태그에서 실행하면 모든 작업을 건너뜁니다. 워크플로가 Sampo의
+릴리스 브랜치를 `main`으로 고정하므로, 수동 실행이 다른 브랜치를 배포하지
+못하게 막는 것은 이 ref 조건입니다.
+
+권장 소유자 조치(이 저장소에는 설정되어 있지 않음): `main`만 배포할 수 있는
+보호된 GitHub environment를 만들고, 배포 작업의 `environment:`로 지정한 뒤,
+npm trusted publisher 설정에 같은 environment 이름을 입력하세요. 워크플로와
+npm 설정은 함께 바꿔야 합니다. npm에 environment를 지정하면 그 environment가
+없는 실행의 OIDC 토큰은 거부됩니다.
+
 ## 디펜던시 자동화
 
 이 저장소는 npm/Bun/GitHub Actions 업데이트에 Renovate를 사용합니다.
 
 - 설정 파일: `renovate.json`
 - 스케줄: `Asia/Seoul` 기준 매월 첫째/셋째 월요일 오전 (격주 근사)
-- 자동 머지: required checks 통과 후 patch/pin/digest/lockfile maintenance 업데이트만 허용
+- 자동 머지: required checks 통과 후 npm/Bun의 patch/pin/digest 업데이트와 lockfile maintenance만 허용
+- GitHub Actions 업데이트는 자동 머지하지 않습니다. 메인테이너가 하나씩 검토하며, Renovate는 새 액션 릴리스가 최소 7일 지난 뒤에 제안합니다(`minimumReleaseAge`). 뒤의 `packageRules`가 앞의 규칙을 덮어쓰므로 `renovate.json`에서 이 `github-actions` 규칙은 자동 머지 규칙들보다 뒤에 두어야 합니다.
 - `gunshi`와 `@gunshi/plugin-completion` 업데이트는 dependency dashboard approval이 필요하며 CLI 계약·바이너리·패키지 크기 검증을 통과해야 함
 - 주간 비차단 `Dependency audit` 워크플로가 일정(및 `workflow_dispatch`)으로 `bun audit --audit-level=high`를 실행합니다. pull request나 required check가 아닙니다.
 

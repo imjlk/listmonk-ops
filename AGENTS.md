@@ -252,8 +252,9 @@ post there. Configuring a personal access
 token or GitHub App token so ordinary `pull_request` CI also runs is an
 owner decision and is not done from this documentation. It also runs
 `bun run check` and `bun run test` internally before publishing. A manual
-`workflow_dispatch` can bypass the CI-success gate but the internal checks
-still run.
+`workflow_dispatch` from `main` can bypass the CI-success gate but the
+internal checks still run; a dispatch from any other branch or tag skips
+every job.
 
 ## Documentation and generated artifacts
 

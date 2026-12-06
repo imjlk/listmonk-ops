@@ -673,13 +673,25 @@ npm Trusted Publishing setup required (one-time on npm):
 - Repository: `imjlk/listmonk-ops`
 - Workflow file: `.github/workflows/sampo-release-publish.yml`
 
+Manual runs (`workflow_dispatch`) of the release workflow act only on `main`;
+a dispatch from any other branch or tag skips every job. The workflow pins
+Sampo's release branch to `main`, so this ref guard is what stops a manual run
+from publishing another branch.
+
+Recommended owner hardening, not configured in this repository: create a
+protected GitHub environment that only `main` can deploy to, set it as the
+publishing job's `environment:`, and enter the same environment name in the npm
+trusted publisher settings. Change the workflow and the npm setting together:
+once npm expects an environment, it rejects OIDC tokens from runs without it.
+
 ## Dependency Automation
 
 This repository uses Renovate for npm/Bun/GitHub Actions updates.
 
 - Config: `renovate.json`
 - Schedule: first and third Monday morning in `Asia/Seoul` (bi-weekly approximation)
-- Automerge: patch, pin, digest, and lockfile maintenance updates after required checks pass
+- Automerge: npm/Bun patch, pin, and digest updates and lockfile maintenance, after required checks pass
+- GitHub Actions updates never automerge. A maintainer reviews each one, and Renovate waits until a new action release is at least 7 days old (`minimumReleaseAge`) before proposing it. Keep that `github-actions` rule after the automerge rules in `renovate.json`, because later `packageRules` override earlier ones.
 - `gunshi` and `@gunshi/plugin-completion` updates require dependency dashboard approval and should pass CLI contract, binary, and package-size checks
 - A weekly, non-blocking `Dependency audit` workflow runs `bun audit --audit-level=high` on a schedule (and `workflow_dispatch`). It is not a pull-request or required check.
 
