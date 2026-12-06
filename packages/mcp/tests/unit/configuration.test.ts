@@ -244,10 +244,19 @@ describe("MCP over stdio without a usable Listmonk credential", () => {
 				expect(message).toContain("then run listmonk_status");
 				expect(requests).toHaveLength(1);
 
-				// Local metadata tools keep working.
+				// Tools that never call Listmonk keep working.
 				const config = await client.callTool({ name: "listmonk_config", arguments: {} });
 				expect(config.isError).not.toBe(true);
 				expect(config.structuredContent).toMatchObject({ authentication: { kind: "none" } });
+				for (const [name, args] of [
+					["listmonk_list_operations", { family: "transactional" }],
+					["listmonk_webhooks_list", {}],
+					["listmonk_sequences_simulate", { at: "2026-01-01T00:00:00Z", steps: [{ id: "done", type: "stop" }] }],
+				] as const) {
+					const local = await client.callTool({ name, arguments: args });
+					expect({ name, isError: local.isError === true, content: local.isError ? local.content : undefined }).toEqual({ name, isError: false, content: undefined });
+				}
+				expect(requests).toHaveLength(1);
 			} finally {
 				await client.close();
 			}

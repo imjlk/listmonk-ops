@@ -594,13 +594,16 @@ Origin을 모두 명시해야 합니다. 외부에 HTTP를 노출할 때는 TLS 
 
 `listmonk-mcp`는 처음 실행할 때나 설정된 토큰 파일이 없을 때처럼 사용할 수
 있는 Listmonk API 자격 증명이 없어도 시작하며, stderr에 경고를 출력합니다.
-이때 `listmonk_status`는 설정 안내 `next_actions`를 반환하고,
-설정된 토큰 파일을 읽을 수 없으면 `listmonk.credential_error`도 함께
-반환합니다. `listmonk_config`, 카탈로그, 그 밖의 로컬 도구는 계속 동작합니다.
-Listmonk를 호출하는 도구는 요청을 보내기 전에 실패하며, 오류 메시지에서 설정할
-항목을 안내합니다. 토큰 파일은 호출할 때마다 다시 읽으므로 파일을 만들거나
-고치면 재시작할 필요가 없지만, 환경 변수를 바꾸면 서버를 재시작해야 합니다.
-잘못된 Listmonk URL, 사용자 이름, 프로필은 여전히 시작을 중단시킵니다.
+이때 `listmonk_status`는 설정 안내 `next_actions`를 반환하고, 설정된 토큰
+파일을 읽을 수 없으면 `listmonk.credential_error`도 함께 반환합니다.
+Listmonk를 호출하지 않는 도구는 계속 동작합니다. `listmonk_config` 같은
+discovery 도구, operation 카탈로그, `listmonk_ops_health`, outbound webhook
+도구, `listmonk_sequences_simulate`, 로컬 transactional 기록 도구가 여기에
+해당합니다. 그 밖의 도구는 Listmonk에 요청을 보내기 전에 실패하며, 오류
+메시지에서 설정할 항목을 안내합니다. 토큰 파일은 호출할 때마다 다시 읽으므로
+파일을 만들거나 고치면 재시작할 필요가 없지만, 환경 변수를 바꾸면 서버를
+재시작해야 합니다. 잘못된 Listmonk URL, 사용자 이름, 프로필은 여전히 시작을
+중단시킵니다.
 
 `/mcp`와 legacy `/tools/list`, `/tools/call` 엔드포인트는 요청 본문을 최대 약
 16 MiB까지 읽습니다. 가장 큰 미디어 업로드(디코딩 기준 10 MiB, base64로

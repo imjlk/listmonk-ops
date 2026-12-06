@@ -10,6 +10,7 @@ import {
 	closeOutboundWebhookRuntimeRepositories,
 	closeSequenceRuntimeRepositories,
 } from "@listmonk-ops/automation";
+import { describeListmonkCredentialSetup } from "@listmonk-ops/operations";
 import type { ListmonkMCPServer } from "./server.js";
 import { routeConsoleStdoutToStderr } from "./stdio-console.js";
 
@@ -99,16 +100,14 @@ async function createMCPServer(
 
 /**
  * Startup continues without a usable credential so `listmonk_status` can guide
- * setup; tools that call Listmonk refuse each call until one is readable.
+ * setup; every tool that calls Listmonk refuses each call until one is
+ * readable.
  */
-async function warnWithoutListmonkCredential(
+function warnWithoutListmonkCredential(
 	credentialError: string | undefined,
-): Promise<void> {
-	const { describeListmonkCredentialSetup } = await import(
-		"@listmonk-ops/operations"
-	);
+): void {
 	console.error(
-		"⚠️ Starting without a usable Listmonk API credential: listmonk_status, listmonk_config, and local tools work; tools that call Listmonk fail until a credential is readable.",
+		"⚠️ Starting without a usable Listmonk API credential: listmonk_status and the tools that never call Listmonk (discovery, catalog, ops health, outbound webhooks, sequence simulation, and transactional records) work; every other tool fails until a credential is readable.",
 	);
 	console.error(
 		`   ${describeListmonkCredentialSetup("mcp", credentialError)}`,
@@ -293,16 +292,10 @@ async function startRuntime(argv: string[]): Promise<void> {
 				: [],
 	};
 
-	// Validate required config. The resolver already rejects an invalid URL or
-	// username; a missing credential is reported per call instead.
-	if (!config.baseUrl || !config.username) {
-		console.error("❌ Missing required configuration:");
-		console.error("   Set a Listmonk API URL and username.");
-
-		process.exit(1);
-	}
+	// The resolver already rejected an invalid URL, username, or profile, and
+	// it always supplies both. A missing credential is reported per call.
 	if (!initialCredential) {
-		await warnWithoutListmonkCredential(credentialError);
+		warnWithoutListmonkCredential(credentialError);
 	}
 
 	try {

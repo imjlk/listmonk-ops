@@ -403,11 +403,13 @@ stderr, which MCP clients typically collect as server logs.
 
 The server also starts without a usable Listmonk API credential, for example on
 first run or when the configured token file is missing, and prints a warning on
-stderr. `listmonk_status` then returns setup `next_actions`, and
-`listmonk_config`, the catalog, and other local tools keep working. Tools that
-call Listmonk fail before sending any request, with an error that names the
-settings to configure. A token file is read again on every call, so creating or
-fixing it needs no restart; environment changes need a server restart. An
+stderr. `listmonk_status` then returns setup `next_actions`. Tools that never
+call Listmonk keep working: discovery tools such as `listmonk_config`, the
+operation catalog, `listmonk_ops_health`, the outbound webhook tools,
+`listmonk_sequences_simulate`, and the local transactional-record tools. Every
+other tool fails before sending any Listmonk request, with an error that names
+the settings to configure. A token file is read again on every call, so creating
+or fixing it needs no restart; environment changes need a server restart. An
 invalid Listmonk URL, username, or profile still stops startup.
 
 ### Standard MCP Over Streamable HTTP

@@ -14,6 +14,7 @@ import {
 	resolveSequenceSimulationSource,
 	resolveOpsHealthSource,
 	recordOperationAuditWithLifecycle,
+	sequenceSimulateOperation,
 	type OutboundWebhookStoreOptions,
 	type OpsHealthContext,
 } from "@listmonk-ops/automation";
@@ -238,15 +239,19 @@ export const MCP_HTTP_MAX_REQUEST_BODY_BYTES =
 	Math.ceil((MAX_MEDIA_UPLOAD_BYTES * 4) / 3) + 2 * 1024 * 1024;
 
 /**
- * Whether a tool reads the Listmonk credential. Local health, local
- * transactional records, the operation catalog, and discovery tools other than
- * `listmonk_status` work without one.
+ * Whether a tool reads the Listmonk credential. Tools that never call
+ * Listmonk work without one: local ops health and transactional records, the
+ * outbound webhook tools (their handler never receives the client), sequence
+ * simulation, the operation catalog, and discovery tools other than
+ * `listmonk_status`.
  */
 function usesListmonkCredential(name: string): boolean {
 	return (
 		name !== "listmonk_ops_health" &&
 		name !== "listmonk_transactional_records" &&
 		name !== "listmonk_reconcile_transactional" &&
+		name !== sequenceSimulateOperation.mcp.name &&
+		!toolNameSets.webhooks.has(name) &&
 		!toolNameSets.catalog.has(name) &&
 		(!toolNameSets.discovery.has(name) || name === "listmonk_status")
 	);
@@ -364,15 +369,19 @@ export class ListmonkMCPServer {
 		// (this.username) so a value like " alice " authenticates with the
 		// same identity used for idempotency namespacing.
 		this.credentialProvider = config.credentialProvider;
-		const credential = config.apiToken || config.password;
-		this.staticCredential = credential || undefined;
-		const authString = `${this.username}:${credential}`;
+		this.staticCredential = config.apiToken || config.password || undefined;
 
+		// Without a startup credential the default client sends no
+		// Authorization header; callTool refuses tools that need one.
 		this.client = createListmonkClient({
 			baseUrl: this.baseUrl,
-			headers: {
-				Authorization: `token ${authString}`,
-			},
+			...(this.staticCredential === undefined
+				? {}
+				: {
+						headers: {
+							Authorization: `token ${this.username}:${this.staticCredential}`,
+						},
+					}),
 		});
 
 		this.setupMiddleware();
