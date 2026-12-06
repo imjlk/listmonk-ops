@@ -306,7 +306,7 @@ export interface ControlStatusOperationContext
 				url: string;
 				auth: "token" | "none";
 				/**
-				 * Why the configured credential could not be read, already
+				 * Why the configured credential could not be used, already
 				 * sanitized by `describeListmonkCredentialError` from
 				 * `@listmonk-ops/common`. Pass it with auth "none": the probes
 				 * then run without a credential.

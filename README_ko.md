@@ -60,7 +60,7 @@ listmonk-cli status --check
 
 대상 URL이 해석되면(기본값은 `http://localhost:9000/api`) `listmonk.configured`는 true로 남습니다. 이 필드는 "바로 사용 가능"을 뜻하지 않습니다. 자격 증명이 없으면 `listmonk.credentials_configured`는 false이고, `next_actions`에 `LISTMONK_API_URL`, `LISTMONK_USERNAME`, 그리고 `LISTMONK_API_TOKEN` 또는 `LISTMONK_API_TOKEN_FILE`이 안내됩니다.
 
-`LISTMONK_API_TOKEN_FILE`이 없거나 비어 있는 경우처럼 설정된 자격 증명을 사용할 수 없을 때도 같은 방식으로 보고하며, `listmonk.credential_error`에 이유를 담습니다. 예: `The token file set by LISTMONK_API_TOKEN_FILE could not be opened (ENOENT: file does not exist)`. 이유에는 설정 이름과 오류 코드만 들어가며 파일 경로, 토큰, 파일 내용은 들어가지 않습니다. 이때 status는 자격 증명을 보내지 않고 공개 health만 확인합니다.
+`LISTMONK_API_TOKEN_FILE`이 없거나 비어 있는 경우처럼 설정된 자격 증명을 사용할 수 없을 때도 같은 방식으로 보고하며, `listmonk.credential_error`에 이유를 담습니다. 예: `The token file set by LISTMONK_API_TOKEN_FILE could not be opened (ENOENT: file does not exist)`. 이유에는 설정 이름과, 파일을 열거나 읽지 못한 경우의 오류 코드만 들어가며 파일 경로, 토큰, 파일 내용은 들어가지 않습니다. 이때 status는 자격 증명을 보내지 않고 공개 health만 확인합니다.
 
 아래 빠른 시작은 이 저장소의 로컬 Docker 스택을 위한 기여자용 경로입니다.
 

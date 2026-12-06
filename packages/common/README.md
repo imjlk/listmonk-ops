@@ -38,9 +38,9 @@ the configured environment variable or bounded regular token file on each call.
 When the configured credential cannot be used (an unreadable or empty token file,
 or a malformed value) it throws a `ListmonkCredentialError`. Its `message` keeps
 the local diagnostic, which can name the token file path;
-`describeListmonkCredentialError(error)` returns a reason that names only the
-setting and errno code, never a path, value, or file contents, and does not echo
-other errors.
+`describeListmonkCredentialError(error)` returns a reason that names at most the
+setting and, when a file cannot be opened or read, its errno code. It never
+includes a path, value, or file contents, and does not echo other errors.
 A selected profile does not inherit legacy connection environment fields.
 `getListmonkDataDirectory()` resolves the process's default file-backed state
 root; executable adapters apply a selected profile's isolated directory before
