@@ -215,10 +215,13 @@ const FORBIDDEN_KEYWORD =
  * name such as `"pg_advisory_lock"(1)` still calls the function.
  */
 const FORBIDDEN_FUNCTION_NAMES = [
-	// Sequences and session settings.
+	// Sequences, session settings, and transaction IDs, which READ ONLY still
+	// assigns (the `_if_assigned` variants only read one).
 	"nextval",
 	"setval",
 	"set_config",
+	"txid_current",
+	"pg_current_xact_id",
 	// Advisory locks, which a session holds beyond the transaction.
 	"pg_advisory\\w*",
 	"pg_try_advisory\\w*",
@@ -244,7 +247,7 @@ const FORBIDDEN_FUNCTION_NAMES = [
 	"pg_stat_statements_reset",
 	"pg_(?:clear|restore)_\\w+_stats",
 	"pg_import_system_collations",
-	// Server files and large objects.
+	// Server file writes (adminpack) and large objects.
 	"pg_file_\\w+",
 	"lo_\\w+",
 	"lowrite",

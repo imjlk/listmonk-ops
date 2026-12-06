@@ -136,6 +136,8 @@ describe("read-only Postgres statement guard", () => {
 			"SELECT 'é$x' AS v, \"é\" FROM t",
 			'SELECT "status", "into_column" FROM t',
 			"SELECT txid_current_if_assigned()::text AS xid, (SELECT count(*)::int FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory') AS advisory",
+			// Reading whether the transaction has an ID, or the snapshot, assigns none.
+			"SELECT pg_current_xact_id_if_assigned()::text AS xid, txid_current_snapshot()::text AS snapshot",
 		]) {
 			expect(() => assertPostgresReadOnlyStatement(text)).not.toThrow();
 		}
@@ -173,6 +175,10 @@ describe("read-only Postgres statement guard", () => {
 			"SELECT pg_stat_reset()",
 			"SELECT pg_drop_replication_slot('slot')",
 			"SELECT pg_file_write('file', 'data', false)",
+			// READ ONLY still assigns a transaction ID to these.
+			"SELECT txid_current()",
+			"SELECT pg_current_xact_id()",
+			'SELECT "txid_current"()',
 		]) {
 			expect(() => assertPostgresReadOnlyStatement(text), JSON.stringify(text)).toThrow(
 				PostgresReadOnlyError,
