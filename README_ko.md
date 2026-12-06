@@ -399,7 +399,7 @@ SHA-256 지문이 포함됩니다. 누락/상한 초과 메타데이터는 알 �
 listmonk-cli sequences simulate --at 2026-01-01T00:00:00Z \
   --steps '[{"id":"wait","type":"wait","duration_seconds":60},{"id":"send","type":"send","template_id":3}]' \
   --subscriber '{"status":"enabled","lists":[]}'
-# 파일 백엔드 정의를 새로운 가상 등록 기준으로 설명
+# 저장된 정의(파일 또는 Postgres)를 새로운 가상 등록 기준으로 설명
 listmonk-cli sequences simulate --id <sequence-uuid> --at 2026-01-01T00:00:00Z \
   --context '{"plan":"pro"}' --subscriber '{"status":"enabled","lists":[]}'
 # 실제 등록의 고정 리비전과 저장된 context 사용 (덮어쓰기 불가)
@@ -438,7 +438,8 @@ USAGE, 테이블 SELECT)로 충분합니다. 명시적인 `steps` 스냅샷은 �
 설명일 뿐 실제 등록을 취소했다는 뜻이 아닙니다. 기존 등록의 send에서는 accepted/
 pending/unknown receipt가 새 동의 검사보다 우선할 수 있어 `unknown`으로 중단합니다.
 정의 일시정지·종료/불명확 등록·유효 lease·아직 도래하지 않은 실행도 claim 없이
-설명합니다. 현재/등록 고정 리비전 비교는 파일 참조에서만 제공하고 오프라인은 null입니다.
+설명합니다. 저장된 참조는 백엔드와 관계없이 `revision`과 `current_revision`을 보고하고
+등록을 지정하면 `revision_changed`도 보고합니다. 오프라인 `steps` 스냅샷의 리비전 정보는 null입니다.
 
 구독자 입력은 `status`와 `lists`(`id`, `subscription_status`)만 필요하며 이메일이나
 개인 속성은 넣지 마세요. 상태 값은 대소문자를 구분하지 않으며, 같은 리스트 `id`가

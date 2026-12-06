@@ -409,7 +409,7 @@ Incomplete membership entries (missing IDs/statuses or unsupported statuses) rem
 listmonk-cli sequences simulate --at 2026-01-01T00:00:00Z \
   --steps '[{"id":"wait","type":"wait","duration_seconds":60},{"id":"send","type":"send","template_id":3}]' \
   --subscriber '{"status":"enabled","lists":[]}'
-# Read a file-backed definition (fresh hypothetical enrollment):
+# Read a stored definition, file or Postgres (fresh hypothetical enrollment):
 listmonk-cli sequences simulate --id <sequence-uuid> --at 2026-01-01T00:00:00Z \
   --context '{"plan":"pro"}' --subscriber '{"status":"enabled","lists":[]}'
 # Existing enrollment: use its pinned revision and stored context; never override them.
@@ -451,8 +451,9 @@ invented. `snapshot_cancelled` means the supplied fresh-send snapshot policy wou
 cancel, **not** that an enrollment was cancelled. Existing enrollment sends stop as
 `unknown`: accepted/pending/unknown send receipts can bypass fresh consent checks.
 Paused definitions, terminal/ambiguous enrollments, live leases and not-due work
-are explained without claiming anything. Current versus pinned revision is reported
-only for actual file-backed references; offline revision metadata remains null.
+are explained without claiming anything. Stored references from either backend report
+`revision` and `current_revision`, plus `revision_changed` when an enrollment is
+referenced; offline `steps` snapshots leave revision metadata null.
 
 Subscriber input needs only `status` and `lists` (`id`, `subscription_status`), never
 email or personal attributes. Statuses match case-insensitively, and a snapshot that

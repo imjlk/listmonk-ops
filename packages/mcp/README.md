@@ -228,6 +228,9 @@ inside an MCP request.
 ### Headless Email Sequences
 
 - `listmonk_sequences_validate` - Validate typed steps without writing state
+- `listmonk_sequences_simulate` - Explain a fixed-clock path for explicit steps
+  or a stored sequence/enrollment, stopping at the first send boundary; never
+  sends, claims, enrolls, or writes sequence state
 - `listmonk_sequences_create` / `listmonk_sequences_update` - Create a
   sequence or append an immutable revision
 - `listmonk_sequences_list` / `listmonk_sequences_get` - Inspect definitions
