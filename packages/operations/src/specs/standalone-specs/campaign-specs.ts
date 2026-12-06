@@ -479,7 +479,8 @@ export const campaignsPreviewOperationSpec = defineOperationSpec({
 	},
 	retry: {
 		kind: "safe",
-		reason: "The operation only renders the stored campaign body.",
+		reason:
+			"The operation only renders the stored campaign body. While rendering, Listmonk may upsert tracked links it has not cached into its links table; that upsert is idempotent and skipped when privacy.disable_tracking is on.",
 	},
 	agent: {
 		useWhen: [

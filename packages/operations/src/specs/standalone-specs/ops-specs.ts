@@ -533,7 +533,7 @@ export const opsCampaignReviewOperationSpec = defineOperationSpec({
  contract: { input: campaignReviewInputContract, output: campaignReviewOutputContract },
  effects: [{ kind: "read", resource: "campaign" }, { kind: "read", resource: "list" }, { kind: "read", resource: "template" }],
  policy: { confirmation: "never", audit: "optional", dryRun: false },
- retry: { kind: "safe", reason: "Read-only evidence can be collected again; observations may change." },
+ retry: { kind: "safe", reason: "Evidence can be collected again; observations may change. While rendering the preview, Listmonk may upsert tracked links it has not cached into its links table; that upsert is idempotent and skipped when privacy.disable_tracking is on." },
  agent: {
   useWhen: ["A human needs campaign content, audience estimates, preflight and changes in one review package."],
   avoidWhen: ["Atomic approval or a recipient-exact send guarantee is required."],
