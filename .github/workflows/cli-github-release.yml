@@ -14,8 +14,11 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+# The build legs run bun install and workspace code, so jobs get a read-only
+# token by default. Only the release job, which creates the GitHub release,
+# can write.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # Resolve the tag once and reject anything but @listmonk-ops/cli-v<semver>
@@ -119,6 +122,8 @@ jobs:
       - build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8

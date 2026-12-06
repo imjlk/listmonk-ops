@@ -645,6 +645,32 @@ test("the CLI release accepts only scoped CLI semver tags", () => {
 	}
 });
 
+test("only the CLI release job gets a token that can write", () => {
+	// The build legs run bun install and workspace code, so a write token
+	// there could push to the repository or edit releases.
+	const workflow = Bun.YAML.parse(
+		read(".github/workflows/cli-github-release.yml"),
+	) as {
+		permissions?: unknown;
+		jobs: Record<string, { permissions?: unknown; steps?: WorkflowStep[] }>;
+	};
+	expect(workflow.permissions).toEqual({ contents: "read" });
+	const writers = Object.entries(workflow.jobs).flatMap(([name, job]) => {
+		const permissions = job.permissions ?? workflow.permissions;
+		// A map, not read-all or write-all, so every scope is explicit.
+		expect(typeof permissions, name).toBe("object");
+		return Object.entries(permissions as Record<string, unknown>)
+			.filter(([, level]) => level === "write")
+			.map(([scope]) => `${name}: ${scope}`);
+	});
+	expect(writers).toEqual(["release: contents"]);
+	expect(
+		workflow.jobs.release?.steps?.some((step) =>
+			(step.uses ?? "").startsWith("softprops/action-gh-release@"),
+		),
+	).toBe(true);
+});
+
 test.skipIf(!Bun.which("jq"))(
 	"posted release-PR checks link the workflow run from their summary",
 	() => {
