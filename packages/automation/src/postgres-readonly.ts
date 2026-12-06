@@ -41,11 +41,11 @@ export type PostgresReadOnlyInspectionState =
 
 const errorMessages: Record<PostgresReadOnlyErrorCode, string> = {
 	configuration_invalid:
-		"Postgres connection string must be a valid postgres:// or postgresql:// URL",
+		"Postgres connection string must be a valid postgres:// or postgresql:// URL; percent-encode a literal % in the user name or password as %25",
 	postgres_unreachable: "Postgres could not be reached or the connection closed",
 	postgres_auth_failed: "Postgres rejected the configured credentials",
 	postgres_timeout:
-		"Postgres read-only inspection exceeded its statement or lock timeout",
+		"Postgres read-only inspection exceeded its statement or lock timeout or its overall deadline",
 	postgres_permission_denied:
 		"The configured Postgres role cannot read the listmonk-ops schema",
 	postgres_read_only_violation:
@@ -163,16 +163,29 @@ export interface PostgresReadOnlyTransactionRunner {
 			) => Promise<Record<string, unknown>[]>,
 		) => Promise<T>,
 	): Promise<T>;
-	end(): Promise<void>;
+	/**
+	 * Close the connections. With `force`, close at once and reject in-flight
+	 * queries instead of waiting for them, for a read that missed its deadline.
+	 */
+	end(options?: { force?: boolean }): Promise<void>;
 }
 
 export interface PostgresReadOnlyTimeouts {
 	statementTimeoutMs: number;
 	lockTimeoutMs: number;
+	/**
+	 * Client-side bound on one whole `readOnly` unit: connecting, BEGIN, every
+	 * statement and COMMIT. postgres.js stops its connect timer once login
+	 * completes and has no per-query timer, and `statement_timeout` only helps
+	 * while the server can still answer, so a connection that dies after login
+	 * would otherwise hang the read. On expiry the client is force-closed and
+	 * the read fails with `postgres_timeout`.
+	 */
+	deadlineMs: number;
 }
 
 export const DEFAULT_POSTGRES_READ_ONLY_TIMEOUTS: Readonly<PostgresReadOnlyTimeouts> =
-	{ statementTimeoutMs: 5000, lockTimeoutMs: 1000 };
+	{ statementTimeoutMs: 5000, lockTimeoutMs: 1000, deadlineMs: 30_000 };
 
 const MAX_TIMEOUT_MS = 60_000;
 
@@ -381,7 +394,9 @@ export function assertPostgresReadOnlyStatement(text: string): void {
  * Build a read-only client over an injected runner. Timeouts are applied with
  * transaction-local `set_config(..., true)` so they never leak to pooled
  * sessions and no connection startup parameters are required (poolers such as
- * PgBouncer may reject unknown startup parameters).
+ * PgBouncer may reject unknown startup parameters). Each `readOnly` call is
+ * also raced against `deadlineMs`: a read still running then is abandoned,
+ * the runner is force-closed and the call fails with `postgres_timeout`.
  */
 export function createPostgresReadOnlyClientFromRunner(
 	runner: PostgresReadOnlyTransactionRunner,
@@ -397,14 +412,30 @@ export function createPostgresReadOnlyClientFromRunner(
 		DEFAULT_POSTGRES_READ_ONLY_TIMEOUTS.lockTimeoutMs,
 		"lockTimeoutMs",
 	);
+	const deadlineMs = resolveTimeout(
+		timeouts.deadlineMs,
+		DEFAULT_POSTGRES_READ_ONLY_TIMEOUTS.deadlineMs,
+		"deadlineMs",
+	);
+	let forceClosed = false;
+	/** Start a forced close once; never wait for it, since the connection may be dead. */
+	function forceClose(): void {
+		if (forceClosed) return;
+		forceClosed = true;
+		try {
+			runner.end({ force: true }).catch(() => undefined);
+		} catch {
+			// A runner that throws synchronously has nothing left to close.
+		}
+	}
 	return {
 		kind: "postgres-read-only",
 		async readOnly(read, options = {}) {
 			const mode: PostgresReadOnlyTransactionMode = options.consistentSnapshot
 				? "isolation level repeatable read read only"
 				: "read only";
-			try {
-				return await runner.begin(mode, async (execute) => {
+			const work = Promise.resolve().then(() =>
+				runner.begin(mode, async (execute) => {
 					await execute(
 						"SELECT set_config('statement_timeout', $1, true), set_config('lock_timeout', $2, true), set_config('idle_in_transaction_session_timeout', $1, true)",
 						[`${statementTimeoutMs}ms`, `${lockTimeoutMs}ms`],
@@ -418,12 +449,28 @@ export function createPostgresReadOnlyClientFromRunner(
 							return (await execute(text, parameters)) as Row[];
 						},
 					});
-				});
+				}),
+			);
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const deadline = new Promise<never>((_, reject) => {
+				timer = setTimeout(() => {
+					forceClose();
+					reject(new PostgresReadOnlyError("postgres_timeout"));
+				}, deadlineMs);
+			});
+			try {
+				return await Promise.race([work, deadline]);
 			} catch (error) {
 				throw classifyPostgresReadOnlyError(error);
+			} finally {
+				clearTimeout(timer);
+				// A read abandoned at the deadline settles later, if ever; never as an unhandled rejection.
+				work.catch(() => undefined);
 			}
 		},
 		async close() {
+			// A forced close is already under way; waiting on a dead connection would hang.
+			if (forceClosed) return;
 			try {
 				await runner.end();
 			} catch (error) {
@@ -460,6 +507,16 @@ function assertReadOnlyConnectionString(value: string): string {
 	if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
 		throw new PostgresReadOnlyError("configuration_invalid");
 	}
+	// postgres.js percent-decodes the user name, password and host. A raw `%`
+	// (for example the password `50%off`) makes it throw a URIError, which is
+	// a configuration error, not a failed read.
+	try {
+		decodeURIComponent(parsed.username);
+		decodeURIComponent(parsed.password);
+		decodeURIComponent(parsed.hostname);
+	} catch {
+		throw new PostgresReadOnlyError("configuration_invalid");
+	}
 	return trimmed;
 }
 
@@ -474,7 +531,14 @@ function assertReadOnlyConnectionString(value: string): string {
  */
 const EXTENDED_PROTOCOL_QUERY_OPTIONS = { prepare: false, simple: false };
 
-/** Run read-only transactions on a postgres.js client, one statement per extended-protocol query. */
+/**
+ * Run read-only transactions on a postgres.js client, one statement per
+ * extended-protocol query. A graceful end waits up to 5 s for running
+ * queries. A forced end (`timeout: 0`) rejects them at once, but postgres.js
+ * only half-closes each socket: a peer that never closes its side keeps the
+ * socket, and so a CLI process, open until the peer or the operating system
+ * closes it.
+ */
 export function createPostgresJsReadOnlyTransactionRunner(
 	sql: Sql,
 ): PostgresReadOnlyTransactionRunner {
@@ -490,14 +554,15 @@ export function createPostgresJsReadOnlyTransactionRunner(
 						)) as unknown as Record<string, unknown>[],
 				),
 			) as Promise<never>,
-		end: () => sql.end({ timeout: 5 }),
+		end: (options) => sql.end({ timeout: options?.force ? 0 : 5 }),
 	};
 }
 
 /**
  * Create a postgres.js-backed read-only client. Connecting is lazy; creating
  * the client performs no I/O. It shares the runtime client options (notices
- * discarded, no named prepared statements) and adds no startup parameters.
+ * discarded, no named prepared statements), adds no startup parameters and
+ * skips postgres.js's array-type lookup.
  */
 export function createPostgresReadOnlyClient(
 	options: PostgresReadOnlyClientOptions,
@@ -505,9 +570,8 @@ export function createPostgresReadOnlyClient(
 	const connectionString = assertReadOnlyConnectionString(
 		options.connectionString,
 	);
-	const sql: Sql = postgres(
-		connectionString,
-		createRuntimePostgresClientOptions({
+	const clientOptions = {
+		...createRuntimePostgresClientOptions({
 			max: resolvePoolValue(options.maxConnections, 2, "maxConnections", 10),
 			idle_timeout: resolvePoolValue(
 				options.idleTimeoutSeconds,
@@ -522,7 +586,21 @@ export function createPostgresReadOnlyClient(
 				120,
 			),
 		}),
-	);
+		// The reader selects no array columns. Without this, postgres.js sends
+		// its own array-type query after login, outside the statement guard,
+		// and nothing handles that query's rejection when a forced close at the
+		// deadline interrupts it: the process would crash on an unhandled
+		// rejection whose error names the host and port.
+		fetch_types: false,
+	};
+	let sql: Sql;
+	try {
+		sql = postgres(connectionString, clientOptions);
+	} catch {
+		// postgres.js parses the URL and its query options here, without I/O.
+		// Any failure is a configuration error; its message is not kept.
+		throw new PostgresReadOnlyError("configuration_invalid");
+	}
 	return createPostgresReadOnlyClientFromRunner(
 		createPostgresJsReadOnlyTransactionRunner(sql),
 		options,

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import postgres, { type Sql } from "postgres";
 import { createPostgresOutboundWebhookRepository } from "../src/outbound-webhook-postgres";
 import {
@@ -343,6 +344,97 @@ describe("read-only Postgres client over an injected runner", () => {
 		]);
 		await client.close();
 		expect(endOptions).toEqual([{ timeout: 5 }]);
+		// A forced end asks postgres.js to reject running queries at once.
+		await createPostgresJsReadOnlyTransactionRunner(sql as unknown as Sql).end({ force: true });
+		expect(endOptions).toEqual([{ timeout: 5 }, { timeout: 0 }]);
+	});
+
+	test("a read that outlives its deadline is force-closed and fails with postgres_timeout", async () => {
+		const ends: unknown[] = [];
+		const statements: string[] = [];
+		// Login and BEGIN succeed, then the connection stops answering; closing it never finishes either.
+		const runner: PostgresReadOnlyTransactionRunner = {
+			begin: (_mode, callback) =>
+				callback(async (text) => {
+					statements.push(text);
+					return text.startsWith("SELECT set_config") ? [{}] : new Promise<never>(() => {});
+				}),
+			end: (options) => {
+				ends.push(options);
+				return new Promise<never>(() => {});
+			},
+		};
+		const client = createPostgresReadOnlyClientFromRunner(runner, { deadlineMs: 25 });
+		const started = performance.now();
+		await expect(
+			client.readOnly((transaction) => transaction.query("SELECT 1 AS one")),
+		).rejects.toMatchObject({ code: "postgres_timeout" });
+		expect(performance.now() - started).toBeLessThan(2000);
+		expect(statements).toEqual([expect.stringContaining("set_config"), "SELECT 1 AS one"]);
+		expect(ends).toEqual([{ force: true }]);
+		// close() after a forced close must not wait on the dead connection or close it again.
+		await client.close();
+		expect(ends).toEqual([{ force: true }]);
+	});
+
+	test("the postgres.js client stalled right after login fails at the deadline without an unhandled rejection", async () => {
+		// Loopback fake, not a database: it accepts any startup message with a
+		// trust login, then never answers another message and never closes.
+		const held: Socket[] = [];
+		const server = createServer({ allowHalfOpen: true }, (socket) => {
+			held.push(socket);
+			socket.on("error", () => {});
+			socket.once("data", () => {
+				socket.write(
+					Buffer.from([
+						...[0x52, 0, 0, 0, 8, 0, 0, 0, 0], // AuthenticationOk
+						...[0x4b, 0, 0, 0, 12, 0, 0, 0, 1, 0, 0, 0, 2], // BackendKeyData
+						...[0x5a, 0, 0, 0, 5, 0x49], // ReadyForQuery, idle
+					]),
+				);
+			});
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const { port } = server.address() as AddressInfo;
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => unhandled.push(reason);
+		process.on("unhandledRejection", onUnhandled);
+		try {
+			const client = createPostgresReadOnlyClient({
+				connectionString: `postgres://reader:not-a-password@127.0.0.1:${port}/none`,
+				deadlineMs: 200,
+			});
+			await expect(
+				client.readOnly((transaction) => transaction.query("SELECT 1 AS one")),
+			).rejects.toMatchObject({ code: "postgres_timeout" });
+			await client.close();
+			// The forced close rejects every query in flight on a later tick. A query
+			// postgres.js issued for itself, such as its array-type lookup, has no
+			// handler, and its rejection would crash the process.
+			await Bun.sleep(250);
+			expect(unhandled).toEqual([]);
+		} finally {
+			process.off("unhandledRejection", onUnhandled);
+			for (const socket of held) socket.destroy();
+			await new Promise((resolve) => server.close(resolve));
+		}
+	});
+
+	test("a read that finishes before its deadline closes gracefully and never forces", async () => {
+		const ends: unknown[] = [];
+		const fake = fakeRunner({
+			relations: allRelations("webhooks"),
+			versions: { "listmonk_ops.webhook_runtime_meta": "3" },
+		});
+		const client = createPostgresReadOnlyClientFromRunner(
+			{ begin: fake.runner.begin, end: async (options) => { ends.push(options); } },
+			{ deadlineMs: 50 },
+		);
+		expect((await inspectPostgresReadOnlySchema(client, "webhooks")).state).toBe("ok");
+		await Bun.sleep(80);
+		expect(ends).toEqual([]);
+		await client.close();
+		expect(ends).toEqual([undefined]);
 	});
 
 	test("postgres.js 3.4 chooses the simple protocol for a parameterless unsafe() unless simple is false", async () => {
@@ -368,17 +460,38 @@ describe("read-only Postgres client over an injected runner", () => {
 		const fake = fakeRunner({ relations: new Set(), versions: {} });
 		expect(() => createPostgresReadOnlyClientFromRunner(fake.runner, { statementTimeoutMs: 0 })).toThrow(RangeError);
 		expect(() => createPostgresReadOnlyClientFromRunner(fake.runner, { lockTimeoutMs: 60_001 })).toThrow(RangeError);
-		for (const connectionString of ["mysql://u:hunter2@h/db", "not a url hunter2"]) {
+		expect(() => createPostgresReadOnlyClientFromRunner(fake.runner, { deadlineMs: 0 })).toThrow(RangeError);
+		expect(() => createPostgresReadOnlyClientFromRunner(fake.runner, { deadlineMs: 60_001 })).toThrow(RangeError);
+		for (const connectionString of [
+			"mysql://u:hunter2@h/db",
+			"not a url hunter2",
+			// postgres.js percent-decodes the user name, password and host; a raw % throws a URIError.
+			"postgres://u:hunter2-50%off@db.invalid/private",
+			"postgres://u:hunter2-50%@db.invalid/private",
+			"postgres://hunter2%zz:pw@db.invalid/private",
+			"postgres://u:pw@hunter2%zz.invalid/private",
+			// Any other synchronous postgres.js option failure is also a configuration error.
+			"postgres://u:hunter2@db.invalid/private?target_session_attrs=hunter2",
+		]) {
 			let caught: unknown;
 			try {
 				createPostgresReadOnlyClient({ connectionString });
 			} catch (error) {
 				caught = error;
 			}
-			expect(caught).toBeInstanceOf(PostgresReadOnlyError);
+			expect(caught, connectionString).toBeInstanceOf(PostgresReadOnlyError);
 			expect((caught as PostgresReadOnlyError).code).toBe("configuration_invalid");
-			expect(String((caught as Error).message)).not.toContain("hunter2");
+			const serialized = `${(caught as Error).message} ${JSON.stringify(caught)} ${String((caught as Error).stack)}`;
+			expect(serialized).not.toContain("hunter2");
+			expect(serialized).not.toContain("db.invalid");
 		}
+	});
+
+	test("a percent-encoded % in the password is a valid connection string and creating the client performs no I/O", async () => {
+		const client = createPostgresReadOnlyClient({
+			connectionString: "postgres://user:50%25off@127.0.0.1:1/private",
+		});
+		await client.close();
 	});
 });
 
