@@ -268,7 +268,13 @@ lease-token fencing. `reconcileOutboundWebhookDeliveries()` recovers expired
 leases, and terminal history can be removed with the bounded, previewable
 `pruneOutboundWebhookDeliveries()` API.
 The file schema reads v1 stores compatibly and writes v2 on mutation. Postgres
-uses ordered advisory-lock-protected migrations. Stage 2 adds durable worker
+uses ordered advisory-lock-protected migrations, which run before the
+repository's first write or worker call. Its `forReads()` view, which the shared
+read operations use, lists and gets endpoints and deliveries without creating
+or migrating the schema, as `getRuntimeHealth()` does: before anything is
+stored it finds nothing, and on an older, newer or incomplete schema it throws
+a `PostgresRuntimeSchemaError` whose `code` is `schema_outdated`,
+`schema_unsupported` or `schema_missing`. Stage 2 adds durable worker
 heartbeats, graceful shutdown, endpoint circuit breakers, dead-letter replay,
 and normalized provider delivery-event ingestion. Use
 `runOutboundWebhookWorker()` under a process supervisor; it reconciles expired
@@ -336,5 +342,8 @@ Use `createFileSequenceRepository()` for a single host. Set
 `LISTMONK_OPS_SEQUENCE_DATABASE_URL` (instead of
 `LISTMONK_OPS_SEQUENCE_STORE`) to select the Postgres repository for concurrent
 workers, `SKIP LOCKED` claims, lease fencing, and shared transactional
-idempotency claims. Use the enrollment list/get operations to discover
-individual ambiguous or failed enrollment IDs before reconciliation.
+idempotency claims. Its `forReads()` view and `getRuntimeHealth()` read
+definitions, enrollments and health without creating or migrating the schema,
+in the same way as the webhook repository. Use the enrollment list/get
+operations to discover individual ambiguous or failed enrollment IDs before
+reconciliation.

@@ -575,7 +575,7 @@ export const opsHealthOperationSpec = defineOperationSpec({
 		],
 		prerequisites: [],
 		verifyWith: [],
-		related: [],
+		related: ["sequences.status", "webhooks.runtime.status"],
 		retryGuidance: "Read-only retries are safe; use at for a fixed observation clock. Truncation and unknown evidence never pass the check.",
 	},
 	projection: {

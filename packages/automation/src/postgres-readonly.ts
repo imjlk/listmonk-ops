@@ -1,8 +1,10 @@
 import { Socket } from "node:net";
 import postgres, { type Sql } from "postgres";
-import { OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION } from "./outbound-webhook-postgres";
 import { createRuntimePostgresClientOptions } from "./postgres-client-options";
-import { SEQUENCE_POSTGRES_SCHEMA_VERSION } from "./sequence-postgres";
+import {
+	OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION,
+	SEQUENCE_POSTGRES_SCHEMA_VERSION,
+} from "./postgres-schema-versions";
 
 /**
  * Read-only Postgres foundation for inspection paths (ops health, sequence
@@ -815,4 +817,116 @@ export async function inspectPostgresReadOnlySchema(
 			missing_relations: [],
 		};
 	}
+}
+
+/** Why a runtime store's reads cannot run against the schema as it is. */
+export type PostgresRuntimeSchemaErrorCode = Exclude<
+	PostgresReadOnlySchemaState,
+	"ok"
+>;
+
+const RUNTIME_SCHEMA_LABELS: Readonly<
+	Record<PostgresReadOnlySchemaComponent, string>
+> = {
+	sequences: "sequence",
+	webhooks: "outbound webhook",
+};
+
+function isRuntimeSchemaErrorCode(
+	state: PostgresReadOnlyInspectionState,
+): state is PostgresRuntimeSchemaErrorCode {
+	return (
+		state === "schema_missing" ||
+		state === "schema_outdated" ||
+		state === "schema_unsupported"
+	);
+}
+
+function describeRuntimeSchemaProblem(
+	inspection: PostgresReadOnlySchemaInspection,
+	code: PostgresRuntimeSchemaErrorCode,
+): string {
+	const label = RUNTIME_SCHEMA_LABELS[inspection.component];
+	const subject = `The listmonk-ops ${label} schema in this database`;
+	const expected = inspection.expected_version;
+	const observed = inspection.observed_version;
+	switch (code) {
+		case "schema_missing": {
+			const missing = inspection.missing_relations;
+			if (missing.length === 0) {
+				return `${subject} records no schema version. Reads never create or migrate the schema.`;
+			}
+			return `${subject} is incomplete: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing. Reads never create or migrate the schema.`;
+		}
+		case "schema_outdated":
+			return `${subject} is at version ${observed}, but this release expects version ${expected}. Reads never migrate the schema; the ${label} runtime migrates it the next time it writes, for example when a worker starts.`;
+		case "schema_unsupported":
+			return observed === null
+				? `${subject} records a schema version that is not a whole number. Use a listmonk-ops release that supports it.`
+				: `${subject} is at version ${observed}, newer than the version ${expected} this release supports. Use a listmonk-ops release that supports it.`;
+	}
+}
+
+/**
+ * A runtime store's read found a Postgres schema it cannot read as it is:
+ * older or newer than this release, or only partly present. Reads never
+ * create, migrate or repair the schema.
+ */
+export class PostgresRuntimeSchemaError extends Error {
+	readonly code: PostgresRuntimeSchemaErrorCode;
+	readonly component: PostgresReadOnlySchemaComponent;
+	readonly expectedVersion: number;
+	readonly observedVersion: number | null;
+	readonly missingRelations: readonly string[];
+
+	constructor(
+		inspection: PostgresReadOnlySchemaInspection,
+		code: PostgresRuntimeSchemaErrorCode,
+	) {
+		super(describeRuntimeSchemaProblem(inspection, code));
+		this.name = "PostgresRuntimeSchemaError";
+		this.code = code;
+		this.component = inspection.component;
+		this.expectedVersion = inspection.expected_version;
+		this.observedVersion = inspection.observed_version;
+		this.missingRelations = [...inspection.missing_relations];
+	}
+}
+
+/**
+ * Decide, over a runtime store's own connection, whether its reads can run
+ * without creating or migrating anything. Resolves true when the schema
+ * matches this release, and false when none of the component's relations
+ * exist, which means nothing has been stored yet. Throws a
+ * PostgresRuntimeSchemaError when the schema is outdated, newer than this
+ * release, or only partly present.
+ */
+export async function inspectPostgresRuntimeSchemaForReads(
+	sql: Sql,
+	component: PostgresReadOnlySchemaComponent,
+): Promise<boolean> {
+	const inspection = await inspectPostgresReadOnlySchemaInTransaction(
+		{
+			query: <Row extends Record<string, unknown>>(
+				text: string,
+				parameters: readonly (string | number | boolean | null)[] = [],
+			) => sql.unsafe<Row[]>(text, [...parameters]),
+		},
+		component,
+	);
+	if (inspection.state === "ok") return true;
+	const relationCount =
+		POSTGRES_READ_ONLY_SCHEMAS[component].requiredRelations.length + 1;
+	if (
+		inspection.state === "schema_missing" &&
+		inspection.missing_relations.length === relationCount
+	) {
+		return false;
+	}
+	if (!isRuntimeSchemaErrorCode(inspection.state)) {
+		throw new Error(
+			`Unexpected ${component} schema inspection state: ${inspection.state}`,
+		);
+	}
+	throw new PostgresRuntimeSchemaError(inspection, inspection.state);
 }

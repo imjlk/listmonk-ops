@@ -73,6 +73,19 @@ export function resolveWebhookOperationStore(
 	return context.store ?? getOutboundWebhookStoreOptionsFromEnvironment();
 }
 
+/**
+ * The store for read-only operations. Their reads never create or migrate a
+ * Postgres schema, so a read-only role can run them and an MCP client can
+ * treat them as read-only.
+ */
+function resolveWebhookReadStore(
+	context: WebhookOperationContext,
+): OutboundWebhookStoreOptions {
+	const store = resolveWebhookOperationStore(context);
+	const reads = store.repository?.forReads?.();
+	return reads ? { ...store, repository: reads } : store;
+}
+
 // Preprocessors accept unknown inputs; retain required fields in Zod input JSON Schema.
 const booleanInput = z.preprocess((value: unknown) => {
 	if (typeof value !== "string") {
@@ -742,7 +755,7 @@ export async function executeWebhookListOperation(
 	input: z.output<typeof webhookListInputSchema>,
 ) {
 	const endpoints = await listOutboundWebhookEndpoints(
-		resolveWebhookOperationStore(context),
+		resolveWebhookReadStore(context),
 	);
 	return {
 		endpoints: endpoints
@@ -1117,7 +1130,7 @@ export async function executeWebhookDeliveryListOperation(
 	input: z.output<typeof webhookDeliveryListInputSchema>,
 ) {
 	const deliveries = await listOutboundWebhookDeliveries({
-		...resolveWebhookOperationStore(context),
+		...resolveWebhookReadStore(context),
 		endpointId: input.endpoint_id,
 		status: input.status,
 		eventType: input.event_type,
@@ -1226,7 +1239,7 @@ export async function executeWebhookRuntimeStatusOperation(
 	input: z.output<typeof webhookRuntimeStatusInputSchema>,
 ) {
 	const health = await getOutboundWebhookRuntimeHealth({
-		...resolveWebhookOperationStore(context),
+		...resolveWebhookReadStore(context),
 		workerStaleMs: input.worker_stale_ms,
 	});
 	return {
@@ -1291,7 +1304,7 @@ export async function executeWebhookDlqListOperation(
 	input: z.output<typeof webhookDlqListInputSchema>,
 ) {
 	const deliveries = await listOutboundWebhookDeliveries({
-		...resolveWebhookOperationStore(context),
+		...resolveWebhookReadStore(context),
 		endpointId: input.endpoint_id,
 		status: "exhausted",
 		limit: input.limit,

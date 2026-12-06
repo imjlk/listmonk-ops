@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import postgres, { type Sql } from "postgres";
 import { createRuntimePostgresClientOptions } from "./postgres-client-options";
+import { inspectPostgresRuntimeSchemaForReads } from "./postgres-readonly";
+import { OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION } from "./postgres-schema-versions";
 import {
 	OutboundWebhookConflictError,
 	OutboundWebhookNotFoundError,
@@ -26,7 +28,7 @@ import {
 	DEFAULT_OUTBOUND_WEBHOOK_WORKER_RETENTION_MS,
 } from "./outbound-webhooks";
 
-export const OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION = 3;
+export { OUTBOUND_WEBHOOK_POSTGRES_SCHEMA_VERSION };
 const POSTGRES_UUID_TYPE_OID = 2950;
 const POSTGRES_INT4_TYPE_OID = 23;
 
@@ -420,6 +422,125 @@ export function createPostgresOutboundWebhookRepository(
 		});
 		await initialization;
 	};
+	/** Schema gate for every method except the read-only views: create or migrate first. */
+	const initialized = async (): Promise<boolean> => {
+		await ensureInitialized();
+		return true;
+	};
+	let readsVerified = false;
+	/**
+	 * Schema gate for read-only operations and runtime health. It never creates
+	 * or migrates the schema: it resolves false while nothing has been stored,
+	 * and throws a PostgresRuntimeSchemaError for a schema this release cannot
+	 * read as it is.
+	 */
+	const readable = async (): Promise<boolean> => {
+		if (readsVerified) return true;
+		const setup = initialization;
+		if (setup) {
+			try {
+				await setup;
+				readsVerified = true;
+				return true;
+			} catch {
+				// Setup failed in this process; inspect what the database holds.
+			}
+		}
+		readsVerified = await inspectPostgresRuntimeSchemaForReads(
+			sql,
+			"webhooks",
+		);
+		return readsVerified;
+	};
+
+	const listEndpointsWith =
+		(gate: () => Promise<boolean>): OutboundWebhookRepository["listEndpoints"] =>
+		async () => {
+			if (!(await gate())) return [];
+			const rows = await sql<EndpointRow[]>`
+				SELECT
+					id, name, url, secret_ref, event_filters, enabled,
+					timeout_ms, max_attempts, circuit_failure_threshold,
+					circuit_cooldown_ms, created_at, updated_at
+				FROM listmonk_ops.webhook_endpoints
+				ORDER BY created_at ASC, id ASC
+			`;
+			return rows.map(toEndpoint);
+		};
+
+	const getEndpointWith =
+		(gate: () => Promise<boolean>): OutboundWebhookRepository["getEndpoint"] =>
+		async (id) => {
+			const rows = (await gate())
+				? await sql<EndpointRow[]>`
+						SELECT
+							id, name, url, secret_ref, event_filters, enabled,
+							timeout_ms, max_attempts, circuit_failure_threshold,
+							circuit_cooldown_ms, created_at, updated_at
+						FROM listmonk_ops.webhook_endpoints
+						WHERE id = ${id}
+					`
+				: [];
+			const row = rows[0];
+			if (!row) {
+				throw new OutboundWebhookNotFoundError("endpoint", id);
+			}
+			return toEndpoint(row);
+		};
+
+	const listDeliveriesWith =
+		(gate: () => Promise<boolean>): OutboundWebhookRepository["listDeliveries"] =>
+		async (listOptions) => {
+			if (!(await gate())) return [];
+			const endpointFilter =
+				listOptions.endpointId === undefined
+					? sql``
+					: sql`AND endpoint_id = ${listOptions.endpointId}`;
+			const statusFilter =
+				listOptions.status === undefined
+					? sql``
+					: sql`AND status = ${listOptions.status}`;
+			const eventTypeFilter =
+				listOptions.eventType === undefined
+					? sql``
+					: sql`AND event ->> 'type' = ${listOptions.eventType}`;
+			const eventIdFilter =
+				listOptions.eventId === undefined
+					? sql``
+					: sql`AND event_id = ${listOptions.eventId}::uuid`;
+			const deliveryIdFilter =
+				listOptions.deliveryId === undefined
+					? sql``
+					: sql`AND id = ${listOptions.deliveryId}::uuid`;
+			const deliveryIdsFilter =
+				listOptions.deliveryIds === undefined
+					? sql``
+					: listOptions.deliveryIds.length === 0
+						? sql`AND false`
+						: sql`AND id = ANY(${sql.array(
+								[...listOptions.deliveryIds],
+								POSTGRES_UUID_TYPE_OID,
+							)})`;
+			const limit = listOptions.limit ?? 100;
+			const rows = await sql<DeliveryRow[]>`
+				SELECT
+					id, event_id, endpoint_id, event, status, attempt_count,
+					manual_retry_count, next_attempt_at, last_attempt_at,
+					completed_at, status_code, last_error, lease_token,
+					lease_expires_at
+				FROM listmonk_ops.webhook_deliveries
+				WHERE true
+				${endpointFilter}
+				${statusFilter}
+				${eventTypeFilter}
+				${eventIdFilter}
+				${deliveryIdFilter}
+				${deliveryIdsFilter}
+				ORDER BY next_attempt_at DESC, id DESC
+				LIMIT ${limit}
+			`;
+			return rows.map(toDelivery);
+		};
 
 	const repository: OutboundWebhookRepository = {
 		kind: "postgres",
@@ -449,35 +570,9 @@ export function createPostgresOutboundWebhookRepository(
 			return value;
 		},
 
-		async listEndpoints() {
-			await ensureInitialized();
-			const rows = await sql<EndpointRow[]>`
-				SELECT
-					id, name, url, secret_ref, event_filters, enabled,
-					timeout_ms, max_attempts, circuit_failure_threshold,
-					circuit_cooldown_ms, created_at, updated_at
-				FROM listmonk_ops.webhook_endpoints
-				ORDER BY created_at ASC, id ASC
-			`;
-			return rows.map(toEndpoint);
-		},
+		listEndpoints: listEndpointsWith(initialized),
 
-		async getEndpoint(id) {
-			await ensureInitialized();
-			const rows = await sql<EndpointRow[]>`
-				SELECT
-					id, name, url, secret_ref, event_filters, enabled,
-					timeout_ms, max_attempts, circuit_failure_threshold,
-					circuit_cooldown_ms, created_at, updated_at
-				FROM listmonk_ops.webhook_endpoints
-				WHERE id = ${id}
-			`;
-			const row = rows[0];
-			if (!row) {
-				throw new OutboundWebhookNotFoundError("endpoint", id);
-			}
-			return toEndpoint(row);
-		},
+		getEndpoint: getEndpointWith(initialized),
 
 		async createEndpoint(endpoint) {
 			await ensureInitialized();
@@ -720,57 +815,7 @@ export function createPostgresOutboundWebhookRepository(
 			});
 		},
 
-		async listDeliveries(listOptions) {
-			await ensureInitialized();
-			const endpointFilter =
-				listOptions.endpointId === undefined
-					? sql``
-					: sql`AND endpoint_id = ${listOptions.endpointId}`;
-			const statusFilter =
-				listOptions.status === undefined
-					? sql``
-					: sql`AND status = ${listOptions.status}`;
-			const eventTypeFilter =
-				listOptions.eventType === undefined
-					? sql``
-					: sql`AND event ->> 'type' = ${listOptions.eventType}`;
-			const eventIdFilter =
-				listOptions.eventId === undefined
-					? sql``
-					: sql`AND event_id = ${listOptions.eventId}::uuid`;
-			const deliveryIdFilter =
-				listOptions.deliveryId === undefined
-					? sql``
-					: sql`AND id = ${listOptions.deliveryId}::uuid`;
-			const deliveryIdsFilter =
-				listOptions.deliveryIds === undefined
-					? sql``
-					: listOptions.deliveryIds.length === 0
-						? sql`AND false`
-						: sql`AND id = ANY(${sql.array(
-								[...listOptions.deliveryIds],
-								POSTGRES_UUID_TYPE_OID,
-							)})`;
-			const limit = listOptions.limit ?? 100;
-			const rows = await sql<DeliveryRow[]>`
-				SELECT
-					id, event_id, endpoint_id, event, status, attempt_count,
-					manual_retry_count, next_attempt_at, last_attempt_at,
-					completed_at, status_code, last_error, lease_token,
-					lease_expires_at
-				FROM listmonk_ops.webhook_deliveries
-				WHERE true
-				${endpointFilter}
-				${statusFilter}
-				${eventTypeFilter}
-				${eventIdFilter}
-				${deliveryIdFilter}
-				${deliveryIdsFilter}
-				ORDER BY next_attempt_at DESC, id DESC
-				LIMIT ${limit}
-			`;
-			return rows.map(toDelivery);
-		},
+		listDeliveries: listDeliveriesWith(initialized),
 
 		async replayDeadLetters(replayOptions) {
 			await ensureInitialized();
@@ -1389,11 +1434,14 @@ export function createPostgresOutboundWebhookRepository(
 		},
 
 		async getRuntimeHealth(healthOptions) {
-			await ensureInitialized();
+			// Health only reads: it never creates or migrates the schema, and it
+			// reports an empty store while nothing has been stored.
+			const schemaReadable = await readable();
 			const staleBefore = new Date(
 				healthOptions.now.getTime() - healthOptions.workerStaleMs,
 			);
-			const [endpointRows, deliveryRows, workerRows] = await Promise.all([
+			const [endpointRows, deliveryRows, workerRows] = schemaReadable
+				? await Promise.all([
 				sql<
 					{
 						total: number;
@@ -1488,7 +1536,8 @@ export function createPostgresOutboundWebhookRepository(
 						) AS last_heartbeat_at
 					FROM listmonk_ops.webhook_workers
 				`,
-			]);
+					])
+				: ([[], [], []] as [never[], never[], never[]]);
 			const endpoints = endpointRows[0] ?? {
 				total: 0,
 				enabled: 0,
@@ -1643,6 +1692,15 @@ export function createPostgresOutboundWebhookRepository(
 		async close() {
 			await sql.end({ timeout: 5 });
 		},
+
+		forReads: () => reads,
+	};
+	/** This repository with read methods that never create or migrate the schema. */
+	const reads: OutboundWebhookRepository = {
+		...repository,
+		listEndpoints: listEndpointsWith(readable),
+		getEndpoint: getEndpointWith(readable),
+		listDeliveries: listDeliveriesWith(readable),
 	};
 
 	return repository;

@@ -35048,7 +35048,10 @@
           "The Postgres schema must be created or migrated: health only reads it and reports missing or outdated schemas as unknown."
         ],
         "prerequisites": [],
-        "related": [],
+        "related": [
+          "sequences.status",
+          "webhooks.runtime.status"
+        ],
         "retryGuidance": "Read-only retries are safe; use at for a fixed observation clock. Truncation and unknown evidence never pass the check.",
         "useWhen": [
           "A bounded sequence/webhook action-needed report is required without recovery or sending."

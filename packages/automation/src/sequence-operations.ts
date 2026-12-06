@@ -543,6 +543,16 @@ function repository(context: SequenceOperationContext): SequenceRepository {
 	return context.repository ?? getSequenceRepositoryFromEnvironment();
 }
 
+/**
+ * The repository for read-only operations. Their reads never create or
+ * migrate a Postgres schema, so a read-only role can run them and an MCP
+ * client can treat them as read-only.
+ */
+function readRepository(context: SequenceOperationContext): SequenceRepository {
+	const resolved = repository(context);
+	return resolved.forReads?.() ?? resolved;
+}
+
 function executionContext(
 	context: SequenceOperationContext,
 ): SequenceExecutionContext {
@@ -676,7 +686,7 @@ export async function executeSequenceListOperation(
 	context: SequenceOperationContext,
 	input: z.output<typeof sequenceListInputSchema>,
 ) {
-	const definitions = await repository(context).listDefinitions();
+	const definitions = await readRepository(context).listDefinitions();
 	return {
 		sequences: definitions
 			.filter(
@@ -691,7 +701,7 @@ export async function executeSequenceGetOperation(
 	context: SequenceOperationContext,
 	input: z.output<typeof sequenceGetInputSchema>,
 ) {
-	const definition = await repository(context).getDefinition(input.id);
+	const definition = await readRepository(context).getDefinition(input.id);
 	return { sequence: toDefinitionOutput(definition) };
 }
 
@@ -852,7 +862,7 @@ export async function executeSequenceEnrollmentListOperation(
 	context: SequenceOperationContext,
 	input: z.output<typeof sequenceEnrollmentListInputSchema>,
 ) {
-	const enrollments = await repository(context).listEnrollments({
+	const enrollments = await readRepository(context).listEnrollments({
 		sequenceId: input.sequence_id,
 		subscriberId: input.subscriber_id,
 		status: input.status,
@@ -865,7 +875,7 @@ export async function executeSequenceEnrollmentGetOperation(
 	context: SequenceOperationContext,
 	input: z.output<typeof sequenceEnrollmentGetInputSchema>,
 ) {
-	const enrollment = await repository(context).getEnrollment(input.id);
+	const enrollment = await readRepository(context).getEnrollment(input.id);
 	return { enrollment: toEnrollmentOutput(enrollment) };
 }
 
@@ -986,7 +996,7 @@ export async function executeSequenceStatusOperation(
 	context: SequenceOperationContext,
 	input: z.output<typeof sequenceStatusInputSchema>,
 ) {
-	const health = await repository(context).getRuntimeHealth({
+	const health = await readRepository(context).getRuntimeHealth({
 		now: context.now?.() ?? new Date(),
 		workerStaleMs: input.worker_stale_ms,
 	});

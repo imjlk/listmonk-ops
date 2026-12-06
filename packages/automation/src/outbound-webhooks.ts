@@ -556,6 +556,10 @@ export interface OutboundWebhookRepository {
 	prune(
 		options: ResolvedPruneOutboundWebhooksOptions,
 	): Promise<PruneOutboundWebhooksResult>;
+	/**
+	 * Report runtime health. It only reads: a store that keeps a schema never
+	 * creates or migrates it here.
+	 */
 	getRuntimeHealth(options: Readonly<{
 		now: Date;
 		workerStaleMs: number;
@@ -566,6 +570,13 @@ export interface OutboundWebhookRepository {
 		now: Date,
 	): Promise<OutboundWebhookEndpointRuntime>;
 	close?(): Promise<void>;
+	/**
+	 * This repository for read-only operations. Its `listEndpoints`,
+	 * `getEndpoint` and `listDeliveries` never create or migrate a schema; the
+	 * other methods behave as usual. A store whose reads never write, such as
+	 * the file store, leaves this out.
+	 */
+	forReads?(): OutboundWebhookRepository;
 }
 
 const eventTypeSchema = z.enum(OUTBOUND_WEBHOOK_EVENT_TYPES);
