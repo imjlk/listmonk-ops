@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import postgres, { type Sql } from "postgres";
+import {
+	computeTransactionalTargetHash,
+	invokeTransactionalRecordsOperation,
+} from "@listmonk-ops/operations";
 import { createPostgresOutboundWebhookRepository } from "../src/outbound-webhook-postgres";
 import {
 	createOutboundWebhookEndpoint,
@@ -47,6 +51,11 @@ const at = "2026-01-02T00:00:00.000Z";
 const input = opsHealthInputSchema.parse({ at });
 const definitionId = "11111111-1111-4111-8111-111111111111";
 const enrollmentId = "22222222-2222-4222-8222-222222222222";
+const claimKey = "role-grant-ambiguous-send";
+const transactionalTarget = {
+	baseUrl: "http://127.0.0.1:9000/api",
+	username: "operator",
+};
 const steps: SequenceStep[] = [
 	{
 		id: "check",
@@ -192,6 +201,23 @@ describe("documented read-only Postgres role against a real database", () => {
 					createdAt,
 				),
 			);
+			// An ambiguous keyed send, as an operator would inspect it.
+			const claims = sequences.idempotencyStore;
+			if (!claims) throw new Error("expected the Postgres sequence claim store");
+			const claim = await claims.claim({
+				key: claimKey,
+				payloadHash: "role-grant-payload",
+				targetHash: computeTransactionalTargetHash(transactionalTarget),
+				now: () => createdAt,
+			});
+			if (claim.kind !== "new") throw new Error("expected a new claim");
+			await claims.commit({
+				key: claimKey,
+				claimToken: claim.record.claimToken,
+				status: "unknown",
+				errorMessage: "socket hang up",
+				now: () => createdAt,
+			});
 			await createOutboundWebhookEndpoint(
 				{
 					name: `role-grant-${suffix}`,
@@ -361,7 +387,7 @@ describe("documented read-only Postgres role against a real database", () => {
 	);
 
 	postgresTest(
-		"a role with exactly the documented grants runs the runtime status, list and get operations without changing anything",
+		"a role with exactly the documented grants runs the runtime status, list and get operations and inspects transactional records without changing anything",
 		async () => {
 			const before = await snapshot(direct!);
 			const sequences = createPostgresSequenceRepository({
@@ -429,6 +455,22 @@ describe("documented read-only Postgres role against a real database", () => {
 				expect(
 					(await invokeWebhookDlqListOperation(webhookContext, {})).deliveries,
 				).toEqual([]);
+
+				// `tx records` and `listmonk_transactional_records` read the sequence
+				// claim store; the claim store's own methods set the schema up first,
+				// which this role may not do.
+				const claims = sequences.idempotencyStore;
+				if (!claims) throw new Error("expected the Postgres sequence claim store");
+				await expect(claims.load()).rejects.toThrow();
+				const records = await invokeTransactionalRecordsOperation(
+					{ idempotencyStore: claims, target: transactionalTarget },
+					{},
+				);
+				expect(records).toMatchObject({
+					total: 1,
+					records: [{ key: claimKey, status: "unknown", error_present: true }],
+				});
+				expectSanitized(records, [...leakSecrets(), "socket hang up"]);
 			} finally {
 				await sequences.close?.();
 				await webhooks.close?.();

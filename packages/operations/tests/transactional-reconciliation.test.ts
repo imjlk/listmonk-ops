@@ -9,6 +9,7 @@ import {
 	createFileBackedTransactionalIdempotencyStore,
 	loadStoredTransactionalDocument,
 } from "@listmonk-ops/common";
+import type { TransactionalIdempotencyStore } from "../src/transactional-idempotency";
 import {
 	invokeTransactionalRecordsOperation,
 	invokeTransactionalReconcileOperation,
@@ -59,6 +60,51 @@ test("shared transactional operations inspect a target-bound redacted record and
 	expect((await loadStoredTransactionalDocument(storePath)).records["order-42"]?.sent).toBe(
 		true,
 	);
+});
+
+test("inspection loads through the store's read view, and reconciliation through the store itself", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "lmops-reconcile-read-view-"));
+	directories.push(directory);
+	const storePath = join(directory, "transactional.json");
+	const target = { baseUrl: "http://localhost:9000/api", username: "operator" };
+	const claim = await claimTransactionalSend({ storePath, key: "order-7", payloadHash: "payload-digest", targetHash: computeTransactionalTargetHash(target) });
+	if (claim.kind !== "new") throw new Error("expected new claim");
+	await commitTransactionalSend({ storePath, key: "order-7", claimToken: claim.record.claimToken, status: "unknown" });
+	const base = createFileBackedTransactionalIdempotencyStore({ storePath });
+	const calls: string[] = [];
+	const view: TransactionalIdempotencyStore = {
+		...base,
+		load: () => {
+			calls.push("view.load");
+			return base.load();
+		},
+	};
+	const store: TransactionalIdempotencyStore = {
+		...base,
+		load: () => {
+			calls.push("store.load");
+			return base.load();
+		},
+		reconcile: (options) => {
+			calls.push("store.reconcile");
+			return base.reconcile(options);
+		},
+		forReads: () => view,
+	};
+	const context = { idempotencyStore: store, target };
+
+	const listed = await invokeTransactionalRecordsOperation(context, { key: "order-7" });
+	expect(listed.records).toMatchObject([{ key: "order-7", status: "unknown", revision: claim.record.claimToken }]);
+	expect(calls).toEqual(["view.load"]);
+
+	calls.length = 0;
+	await invokeTransactionalReconcileOperation(context, {
+		key: "order-7",
+		expected_revision: claim.record.claimToken,
+		decision: "accepted",
+		reason: "Verified delivered in Mailpit",
+	});
+	expect(calls).toEqual(["store.reconcile"]);
 });
 
 test("keyset pages expose every retained ambiguous record beyond the first hundred", async () => {

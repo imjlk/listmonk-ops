@@ -67,6 +67,15 @@ function requireStore(context: TransactionalReconciliationContext): Transactiona
 	return context.idempotencyStore;
 }
 
+/**
+ * The store for record inspection: its read view when it has one, so that
+ * inspecting a Postgres claim store never creates or migrates its schema.
+ */
+function inspectionStore(context: TransactionalReconciliationContext): TransactionalIdempotencyStore {
+	const store = requireStore(context);
+	return store.forReads?.() ?? store;
+}
+
 function currentTargetHash(context: TransactionalReconciliationContext): string {
 	if (!context.target?.baseUrl || !context.target.username) throw new OperationInputError("Resolved Listmonk target is required to inspect or reconcile transactional records");
 	return computeTransactionalTargetHash(context.target);
@@ -106,7 +115,7 @@ function compareRecordKeys(a: string, b: string): number {
 /** Inspect only metadata for the current Listmonk target; never return message contents or raw errors. */
 export async function listTransactionalRecords(context: TransactionalReconciliationContext, input: z.output<typeof recordsInputSchema>) {
 	const targetHash = currentTargetHash(context);
-	const document = await requireStore(context).load();
+	const document = await inspectionStore(context).load();
 	const matching = Object.values(document.records)
 		.filter((record) => record.targetHash === targetHash && (input.key === undefined || record.key === input.key) && (input.status === undefined || record.status === input.status))
 		.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || compareRecordKeys(a.key, b.key));
