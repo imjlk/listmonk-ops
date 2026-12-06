@@ -3,10 +3,15 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+	bunCommand,
+	isolatedProcessOptions,
+} from "../support/isolated-process.js";
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const LOOPBACK_RUNTIME_ARGS = [
@@ -21,12 +26,14 @@ const LOOPBACK_RUNTIME_ARGS = [
 ];
 const runningProcesses: Bun.Subprocess[] = [];
 
-function runtimeEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
-	const env = { ...process.env };
-	delete env.MCP_HTTP_AUTH_TOKEN;
-	delete env.MCP_HTTP_ALLOWED_HOSTS;
-	delete env.MCP_HTTP_ALLOWED_ORIGINS;
-	return { ...env, ...overrides };
+const MCP_BIN = resolve(PACKAGE_ROOT, "bin/listmonk-mcp.js");
+const isolatedHomes: string[] = [];
+
+/** Working directory and environment of a server the developer's setup cannot reach. */
+function runtimeOptions(settings: Record<string, string> = {}) {
+	const home = mkdtempSync(join(tmpdir(), "listmonk-ops-mcp-runtime-home-"));
+	isolatedHomes.push(home);
+	return isolatedProcessOptions(home, settings);
 }
 
 function reservePort(): number {
@@ -61,6 +68,9 @@ async function waitForHealth(url: string, timeoutMs = 5000): Promise<void> {
 }
 
 afterEach(async () => {
+	for (const home of isolatedHomes.splice(0)) {
+		rmSync(home, { recursive: true, force: true });
+	}
 	while (runningProcesses.length > 0) {
 		const proc = runningProcesses.pop();
 		if (!proc) {
@@ -75,11 +85,10 @@ afterEach(async () => {
 describe("mcp runtime entrypoint", () => {
 	test("published bin prints help through Bun", async () => {
 		const proc = Bun.spawn({
-			cmd: ["bun", "./bin/listmonk-mcp.js", "--help"],
-			cwd: PACKAGE_ROOT,
+			cmd: bunCommand(MCP_BIN, ["--help"]),
 			stdout: "pipe",
 			stderr: "pipe",
-			env: runtimeEnv(),
+			...runtimeOptions(),
 		});
 
 		const exitCode = await proc.exited;
@@ -97,8 +106,9 @@ describe("mcp runtime entrypoint", () => {
 		const port = reservePort();
 		const proc = Bun.spawn({
 			cmd: [
-				"bun",
-				"./bin/listmonk-mcp.js",
+				process.execPath,
+				"--no-env-file",
+				MCP_BIN,
 				"--listmonk-api-url",
 				"http://127.0.0.1:9000/api",
 				"--listmonk-username",
@@ -110,10 +120,9 @@ describe("mcp runtime entrypoint", () => {
 				"--port",
 				String(port),
 			],
-			cwd: PACKAGE_ROOT,
 			stdout: "pipe",
 			stderr: "pipe",
-			env: runtimeEnv(),
+			...runtimeOptions(),
 		});
 		runningProcesses.push(proc);
 
@@ -169,8 +178,9 @@ describe("mcp runtime entrypoint", () => {
 		const port = reservePort();
 		const proc = Bun.spawn({
 			cmd: [
-				"bun",
-				"./bin/listmonk-mcp.js",
+				process.execPath,
+				"--no-env-file",
+				MCP_BIN,
 				"--listmonk-url",
 				"http://127.0.0.1:9000/api",
 				"--listmonk-username",
@@ -182,10 +192,9 @@ describe("mcp runtime entrypoint", () => {
 				"--port",
 				String(port),
 			],
-			cwd: PACKAGE_ROOT,
 			stdout: "pipe",
 			stderr: "pipe",
-			env: runtimeEnv({ MCP_HTTP_AUTH_TOKEN: "runtime-http-secret" }),
+			...runtimeOptions({ MCP_HTTP_AUTH_TOKEN: "runtime-http-secret" }),
 		});
 		runningProcesses.push(proc);
 
@@ -246,11 +255,10 @@ describe("mcp runtime entrypoint", () => {
 		await Promise.all(
 			cases.map(async ({ args, env, message }) => {
 				const proc = Bun.spawn({
-					cmd: ["bun", "./bin/listmonk-mcp.js", ...args],
-					cwd: PACKAGE_ROOT,
+					cmd: bunCommand(MCP_BIN, args),
 					stdout: "pipe",
 					stderr: "pipe",
-					env: runtimeEnv(env),
+					...runtimeOptions(env),
 				});
 				runningProcesses.push(proc);
 				const [exitCode, stdout, stderr] = await Promise.all([
@@ -276,11 +284,10 @@ describe("mcp runtime entrypoint", () => {
 	test("published bin listens on a valid MCP_SERVER_PORT", async () => {
 		const port = reservePort();
 		const proc = Bun.spawn({
-			cmd: ["bun", "./bin/listmonk-mcp.js", ...LOOPBACK_RUNTIME_ARGS],
-			cwd: PACKAGE_ROOT,
+			cmd: bunCommand(MCP_BIN, LOOPBACK_RUNTIME_ARGS),
 			stdout: "pipe",
 			stderr: "pipe",
-			env: runtimeEnv({ MCP_SERVER_PORT: ` ${port} ` }),
+			...runtimeOptions({ MCP_SERVER_PORT: ` ${port} ` }),
 		});
 		runningProcesses.push(proc);
 
@@ -289,9 +296,10 @@ describe("mcp runtime entrypoint", () => {
 
 	test("published bin serves MCP over stdio", async () => {
 		const transport = new StdioClientTransport({
-			command: "bun",
+			command: process.execPath,
 			args: [
-				"./bin/listmonk-mcp.js",
+				"--no-env-file",
+				MCP_BIN,
 				"--stdio",
 				"--listmonk-url",
 				"http://127.0.0.1:9000/api",
@@ -300,10 +308,9 @@ describe("mcp runtime entrypoint", () => {
 				"--listmonk-api-token",
 				"dummy-token",
 			],
-			cwd: PACKAGE_ROOT,
 			stderr: "pipe",
 			// stdio ignores HTTP listener settings, even invalid ones.
-			env: runtimeEnv({
+			...runtimeOptions({
 				MCP_HTTP_ALLOWED_HOSTS: "mcp.example.com",
 				MCP_SERVER_PORT: "not-a-port",
 			}),
@@ -365,8 +372,7 @@ describe("mcp runtime entrypoint", () => {
 				return Response.json({ message: "stubbed failure" }, { status: 500 });
 			},
 		});
-		const env = runtimeEnv({
-			HOME: stateDirectory,
+		const options = isolatedProcessOptions(stateDirectory, {
 			LISTMONK_OPS_DATA_DIR: join(stateDirectory, "data"),
 			LISTMONK_OPS_ABTEST_STORE: join(stateDirectory, "abtests.json"),
 			LISTMONK_OPS_AUDIT_STORE: join(stateDirectory, "audit.json"),
@@ -375,15 +381,13 @@ describe("mcp runtime entrypoint", () => {
 			LISTMONK_OPS_WEBHOOK_DATABASE_URL: "",
 			LISTMONK_OPS_SEQUENCE_DATABASE_URL: "",
 		});
-		delete env.LISTMONK_OPS_ABTEST_SILENT;
-		delete env.LISTMONK_OPS_CONFIG;
-		delete env.LISTMONK_OPS_PROFILE;
 		// With HOME replaced, a version-manager shim found as `bun` on PATH (for
 		// example mise) cannot read its trust state, so run the Bun running this.
 		const proc = Bun.spawn({
 			cmd: [
 				process.execPath,
-				"./bin/listmonk-mcp.js",
+				"--no-env-file",
+				MCP_BIN,
 				"--stdio",
 				"--listmonk-url",
 				`http://127.0.0.1:${listmonk.port}/api`,
@@ -392,8 +396,7 @@ describe("mcp runtime entrypoint", () => {
 				"--listmonk-api-token",
 				"dummy-token",
 			],
-			cwd: PACKAGE_ROOT,
-			env,
+			...options,
 			stdin: "pipe",
 			stdout: "pipe",
 			stderr: "pipe",

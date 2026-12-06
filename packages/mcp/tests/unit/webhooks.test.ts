@@ -5,6 +5,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createListmonkMCPServer } from "../../src/server";
 import type { CallToolRequest } from "../../src/types/mcp";
+import {
+	bunCommand,
+	isolatedProcessOptions,
+} from "../support/isolated-process.js";
 
 const directories: string[] = [];
 const MCP_PACKAGE_DIRECTORY = resolve(
@@ -187,9 +191,7 @@ describe("MCP outbound webhook tools", () => {
 		directories.push(directory);
 		const webhookStorePath = join(directory, "webhooks.json");
 		const result = Bun.spawnSync(
-			[
-				"bun",
-				CLI_ENTRY,
+			bunCommand(CLI_ENTRY, [
 				"webhooks",
 				"create",
 				"--name",
@@ -201,15 +203,13 @@ describe("MCP outbound webhook tools", () => {
 				"--event-filters",
 				"campaign.*",
 				"--format=json",
-			],
+			]),
 			{
-				cwd: PROJECT_ROOT,
-				env: {
-					...process.env,
+				...isolatedProcessOptions(join(directory, "home"), {
 					BUN_FORCE_COLOR: "0",
 					LISTMONK_OPS_WEBHOOK_STORE: webhookStorePath,
 					LISTMONK_OPS_AUDIT_STORE: join(directory, "audit.json"),
-				},
+				}),
 				stdout: "pipe",
 				stderr: "pipe",
 			},

@@ -7,6 +7,11 @@ import {
 	handleDiscoveryTools,
 } from "../../src/handlers/discovery.js";
 import type { CallToolRequest } from "../../src/types/mcp.js";
+import {
+	bunCommand,
+	isolatedProcessOptions,
+	withIsolatedHome,
+} from "../support/isolated-process.js";
 
 const MCP_PACKAGE_DIRECTORY = resolve(
 	dirname(fileURLToPath(import.meta.url)),
@@ -36,16 +41,16 @@ const healthyClient = {
 } as unknown as ListmonkClient;
 
 function runCliJson(args: string[]): Record<string, unknown> {
-	const result = Bun.spawnSync(["bun", CLI_ENTRY, ...args, "--format=json"], {
-		cwd: CLI_DIRECTORY,
-		env: {
-			...process.env,
-			BUN_FORCE_COLOR: "0",
-			LISTMONK_API_TOKEN: "",
-		},
-		stdout: "pipe",
-		stderr: "pipe",
-	});
+	const result = withIsolatedHome((home) =>
+		Bun.spawnSync(bunCommand(CLI_ENTRY, [...args, "--format=json"]), {
+			...isolatedProcessOptions(home, {
+				BUN_FORCE_COLOR: "0",
+				LISTMONK_API_TOKEN: "",
+			}),
+			stdout: "pipe",
+			stderr: "pipe",
+		}),
+	);
 	const output = `${result.stdout.toString()}${result.stderr.toString()}`.trim();
 	if (result.exitCode !== 0) {
 		throw new Error(`Discovery CLI failed: ${output}`);

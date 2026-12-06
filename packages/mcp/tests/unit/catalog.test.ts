@@ -15,6 +15,11 @@ import {
 import { connectMCPTransport } from "../../src/protocol.js";
 import { createListmonkMCPServer } from "../../src/server.js";
 import type { CallToolRequest } from "../../src/types/mcp.js";
+import {
+	bunCommand,
+	isolatedProcessOptions,
+	withIsolatedHome,
+} from "../support/isolated-process.js";
 
 const MCP_PACKAGE_DIRECTORY = resolve(
 	dirname(fileURLToPath(import.meta.url)),
@@ -65,18 +70,15 @@ function parseCatalogOutput(output: string): CatalogOutput {
 }
 
 function runCliOperationCatalog(family: string): CatalogOutput {
-	const result = Bun.spawnSync(
-		["bun", CLI_ENTRY, "operations", "--family", family],
-		{
-			cwd: CLI_DIRECTORY,
-			env: {
-				...process.env,
+	const result = withIsolatedHome((home) =>
+		Bun.spawnSync(bunCommand(CLI_ENTRY, ["operations", "--family", family]), {
+			...isolatedProcessOptions(home, {
 				BUN_FORCE_COLOR: "0",
 				LISTMONK_API_TOKEN: "",
-			},
+			}),
 			stdout: "pipe",
 			stderr: "pipe",
-		},
+		}),
 	);
 	const output = `${result.stdout.toString()}${result.stderr.toString()}`.trim();
 	if (result.exitCode !== 0) {
