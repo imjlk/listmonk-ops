@@ -1,7 +1,48 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 const root = new URL("../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf8");
+
+type WorkflowStep = {
+	name?: string;
+	uses?: string;
+	run?: string;
+	if?: unknown;
+	env?: Record<string, unknown>;
+};
+type Workflow = {
+	jobs: Record<string, { if?: unknown; steps?: WorkflowStep[] }>;
+};
+const readWorkflow = (name: string) =>
+	Bun.YAML.parse(read(`.github/workflows/${name}`)) as Workflow;
+
+/** Runs a step's script the way `shell: bash` does on a GitHub runner. */
+function runStepScript(step: WorkflowStep, env: Record<string, string>) {
+	const result = Bun.spawnSync(
+		["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step.run ?? ""],
+		{ env, stdout: "pipe", stderr: "pipe" },
+	);
+	return {
+		exitCode: result.exitCode,
+		stdout: result.stdout.toString(),
+		stderr: result.stderr.toString(),
+	};
+}
+
+const stepEnv = (step: WorkflowStep) =>
+	Object.fromEntries(
+		Object.entries(step.env ?? {}).map(([key, value]) => [key, String(value)]),
+	);
 
 /**
  * Evaluates the subset of GitHub Actions expression syntax that these job
@@ -229,6 +270,152 @@ test("Sampo release jobs act on a manual run only from main", () => {
 		),
 	).toBe(false);
 });
+
+test("the Sampo action finds a checksum-pinned cargo-binstall on PATH", () => {
+	// Without cargo-binstall on PATH the action pipes an unpinned install
+	// script into bash inside the privileged release job.
+	const steps =
+		readWorkflow("sampo-release-publish.yml").jobs["release-and-publish"]
+			?.steps ?? [];
+	const install = steps.findIndex(
+		(step) => step.name === "Install pinned cargo-binstall",
+	);
+	const sampo = steps.findIndex((step) =>
+		(step.uses ?? "").startsWith("bruits/sampo/crates/sampo-github-action@"),
+	);
+	expect(install).toBeGreaterThanOrEqual(0);
+	expect(sampo).toBeGreaterThan(install);
+	// The pin runs whenever the action does.
+	expect(steps[install]?.if).toEqual(steps[sampo]?.if);
+	const env = stepEnv(steps[install] ?? {});
+	expect(env.CARGO_BINSTALL_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+	expect(env.CARGO_BINSTALL_ASSET).toBe(
+		"cargo-binstall-x86_64-unknown-linux-musl.tgz",
+	);
+	expect(env.CARGO_BINSTALL_SHA256).toMatch(/^[0-9a-f]{64}$/);
+	expect(steps[install]?.run).not.toMatch(/\|\s*(?:ba)?sh\b/);
+	expect(steps[install]?.run).toContain('>> "$GITHUB_PATH"');
+});
+
+test.skipIf(!Bun.which("sha256sum"))(
+	"the cargo-binstall step installs only the pinned digest and version",
+	() => {
+		const step =
+			readWorkflow("sampo-release-publish.yml").jobs[
+				"release-and-publish"
+			]?.steps?.find((candidate) =>
+				candidate.name === "Install pinned cargo-binstall",
+			) ?? {};
+		const pinned = stepEnv(step);
+		const version = pinned.CARGO_BINSTALL_VERSION ?? "";
+		const workspace = mkdtempSync(join(tmpdir(), "cargo-binstall-step-"));
+		try {
+			const stubs = join(workspace, "stubs");
+			mkdirSync(stubs);
+			// Serves FAKE_RELEASE_ARCHIVE for any download and logs the URL.
+			writeFileSync(
+				join(stubs, "curl"),
+				[
+					"#!/usr/bin/env bash",
+					"set -euo pipefail",
+					'out=""',
+					'url=""',
+					"while [[ $# -gt 0 ]]; do",
+					'  case "$1" in',
+					'    -o) out="$2"; shift 2 ;;',
+					'    https://*) url="$1"; shift ;;',
+					"    *) shift ;;",
+					"  esac",
+					"done",
+					'printf \'%s\\n\' "$url" >> "$CURL_LOG"',
+					'cp "$FAKE_RELEASE_ARCHIVE" "$out"',
+					"",
+				].join("\n"),
+				{ mode: 0o755 },
+			);
+			// A stand-in release archive whose binary reports `reported`.
+			const archiveFor = (reported: string) => {
+				const source = mkdtempSync(join(workspace, "archive-"));
+				writeFileSync(
+					join(source, "cargo-binstall"),
+					`#!/usr/bin/env bash\necho '${reported}'\n`,
+					{ mode: 0o755 },
+				);
+				const archive = join(source, "release.tgz");
+				const tar = Bun.spawnSync([
+					"tar",
+					"-czf",
+					archive,
+					"-C",
+					source,
+					"cargo-binstall",
+				]);
+				expect(tar.exitCode).toBe(0);
+				return archive;
+			};
+			const run = (archive: string, overrides: Record<string, string>) => {
+				const runnerTemp = mkdtempSync(join(workspace, "runner-temp-"));
+				const githubPath = join(runnerTemp, "github-path");
+				const curlLog = join(runnerTemp, "curl.log");
+				writeFileSync(githubPath, "");
+				writeFileSync(curlLog, "");
+				const result = runStepScript(step, {
+					...pinned,
+					PATH: `${stubs}${delimiter}${process.env.PATH ?? ""}`,
+					RUNNER_OS: "Linux",
+					RUNNER_ARCH: "X64",
+					RUNNER_TEMP: runnerTemp,
+					GITHUB_PATH: githubPath,
+					CURL_LOG: curlLog,
+					FAKE_RELEASE_ARCHIVE: archive,
+					...overrides,
+				});
+				return {
+					...result,
+					githubPath: readFileSync(githubPath, "utf8"),
+					curlLog: readFileSync(curlLog, "utf8"),
+					installed: existsSync(
+						join(runnerTemp, "cargo-binstall-bin", "cargo-binstall"),
+					),
+				};
+			};
+			const sha256 = (path: string) =>
+				createHash("sha256").update(readFileSync(path)).digest("hex");
+			const archive = archiveFor(version);
+
+			// The stand-in archive does not match the pinned digest.
+			const tampered = run(archive, {});
+			expect(tampered.exitCode).not.toBe(0);
+			expect(tampered.githubPath).toBe("");
+			expect(tampered.installed).toBe(false);
+			expect(tampered.curlLog).toBe(
+				`https://github.com/cargo-bins/cargo-binstall/releases/download/v${version}/cargo-binstall-x86_64-unknown-linux-musl.tgz\n`,
+			);
+
+			// With its own digest pinned, the same archive lands on PATH.
+			const verified = run(archive, { CARGO_BINSTALL_SHA256: sha256(archive) });
+			expect(verified.exitCode, verified.stderr).toBe(0);
+			expect(verified.installed).toBe(true);
+			expect(verified.githubPath).toMatch(/\/cargo-binstall-bin\n$/);
+
+			// A binary reporting another version is rejected.
+			const other = archiveFor("0.0.1");
+			const mismatch = run(other, { CARGO_BINSTALL_SHA256: sha256(other) });
+			expect(mismatch.exitCode).not.toBe(0);
+			expect(mismatch.githubPath).toBe("");
+
+			// Another runner architecture stops before downloading anything.
+			const arm = run(archive, {
+				CARGO_BINSTALL_SHA256: sha256(archive),
+				RUNNER_ARCH: "ARM64",
+			});
+			expect(arm.exitCode).not.toBe(0);
+			expect(arm.curlLog).toBe("");
+		} finally {
+			rmSync(workspace, { recursive: true, force: true });
+		}
+	},
+);
 
 test("the job-condition evaluator follows GitHub expression semantics", () => {
 	const context = { github: { ref: "refs/heads/Main", event_name: "push" } };

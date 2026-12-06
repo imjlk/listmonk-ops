@@ -156,6 +156,44 @@ jobs:
           echo "REAL_BUN=${real_bun}" >> "$GITHUB_ENV"
           echo "$wrapper_dir" >> "$GITHUB_PATH"
 
+      # Unless cargo-binstall is already on PATH, the Sampo action pipes
+      # cargo-binstall's install script from its main branch into bash, in a
+      # job that holds id-token and write permissions. Install a pinned
+      # release binary first, checked against its SHA-256, so that script
+      # never runs. When the digest was recorded, the asset also verified
+      # against its minisign signature (whose key the crates.io crate
+      # publishes too) and its GitHub build provenance attestation.
+      - name: Install pinned cargo-binstall
+        shell: bash
+        env:
+          CARGO_BINSTALL_VERSION: "1.29.0"
+          CARGO_BINSTALL_ASSET: "cargo-binstall-x86_64-unknown-linux-musl.tgz"
+          CARGO_BINSTALL_SHA256: "c8e8f2b51819b8b58603d38419898a610b9e571182a3344afe5e728004c62609"
+        run: |
+          set -euo pipefail
+          if [[ "${RUNNER_OS}" != "Linux" || "${RUNNER_ARCH}" != "X64" ]]; then
+            echo "The pinned cargo-binstall asset targets x86_64 Linux, not ${RUNNER_OS}/${RUNNER_ARCH}." >&2
+            exit 1
+          fi
+          if [[ ! "${CARGO_BINSTALL_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "CARGO_BINSTALL_SHA256 must be a lowercase hex SHA-256 digest." >&2
+            exit 1
+          fi
+          download_dir="$(mktemp -d "${RUNNER_TEMP}/cargo-binstall-download.XXXXXX")"
+          archive="${download_dir}/${CARGO_BINSTALL_ASSET}"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$archive" \
+            "https://github.com/cargo-bins/cargo-binstall/releases/download/v${CARGO_BINSTALL_VERSION}/${CARGO_BINSTALL_ASSET}"
+          echo "${CARGO_BINSTALL_SHA256}  ${archive}" | sha256sum --check --strict -
+          install_dir="${RUNNER_TEMP}/cargo-binstall-bin"
+          mkdir -p "$install_dir"
+          tar -xzf "$archive" -C "$install_dir" cargo-binstall
+          installed_version="$("${install_dir}/cargo-binstall" -V)"
+          if [[ "$installed_version" != "${CARGO_BINSTALL_VERSION}" ]]; then
+            echo "Expected cargo-binstall ${CARGO_BINSTALL_VERSION}, found ${installed_version}." >&2
+            exit 1
+          fi
+          echo "$install_dir" >> "$GITHUB_PATH"
+
       - name: Create release PR or publish packages
         id: sampo
         uses: bruits/sampo/crates/sampo-github-action@d3f4020892ba2a8fd56298e417053bb86736fa88 # v0.19.0
