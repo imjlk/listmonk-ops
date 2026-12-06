@@ -37,7 +37,7 @@
 		"prepublishOnly": "bun run build && bun run test && bun run test:binary"
 	},
 	"dependencies": {
-		"@clack/prompts": "1.8.1",
+		"@clack/prompts": "1.9.0",
 		"@gunshi/plugin-completion": "0.37.3",
 		"@gunshi/plugin-i18n": "0.37.3",
 		"@listmonk-ops/abtest": "workspace:^0.10.3",
