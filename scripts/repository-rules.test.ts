@@ -228,7 +228,7 @@ describe("runtime-neutral packages", () => {
 			const unguardedGlobals = new Set(
 				[
 					...source.matchAll(
-						/(?<![\w$.])(?:globalThis\.)?(process|Bun|Deno)\.\w+/g,
+						/(?<![\w$.])(?:globalThis\.)?(process|Bun|Deno)(?:\?\.|\.|\[)/g,
 					),
 				]
 					.map((match) => match[1] ?? "")
