@@ -262,7 +262,7 @@ const FORBIDDEN_FUNCTION = new RegExp(
  * (`dolq_start`, which includes every non-ASCII character), plus `$` for
  * `$$`. A digit is not one of them, so positional `$1` parameters stay valid.
  */
-const DOLLAR_QUOTE_TAG_START = /[A-Za-z_$\u0080-￿]/;
+const DOLLAR_QUOTE_TAG_START = /[A-Za-z_$\u0080-\uffff]/;
 
 function readOnlyViolation(): never {
 	throw new PostgresReadOnlyError("postgres_read_only_violation");
