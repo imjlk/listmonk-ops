@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	statSync,
@@ -95,6 +96,30 @@ describe("campaign review CLI", () => {
 		for (const path of [invalid, large]) expect((await run(["--compare", path])).code).not.toBe(0);
 		expect(calls.length).toBe(before);
 	}, 15000);
+	test("rejects an existing or unusable snapshot destination before remote reads", async () => {
+		const path = join(directory, "refresh.json");
+		expect((await run(["--snapshot-output", path])).code).toBe(0);
+		const saved = readFileSync(path, "utf8");
+		const before = calls.length;
+		// Compare-then-refresh with one path fails fast instead of after the review.
+		const refresh = await run(["--compare", path, "--snapshot-output", path]);
+		expect(refresh.code).not.toBe(0);
+		expect(refresh.stdout).toBe("");
+		expect(JSON.parse(refresh.stderr).error.message).toBe(
+			`Snapshot output already exists and is never overwritten; choose a new path: ${path}`,
+		);
+		const missing = join(directory, "missing", "review.json");
+		const unusable = await run(["--snapshot-output", missing]);
+		expect(unusable.code).not.toBe(0);
+		expect(JSON.parse(unusable.stderr).error.message).toBe(
+			`Snapshot output directory does not exist: ${join(directory, "missing")}`,
+		);
+		expect(calls.length).toBe(before);
+		expect(readFileSync(path, "utf8")).toBe(saved);
+		expect(
+			readdirSync(directory).filter((name) => name.startsWith(".campaign-review-")),
+		).toEqual([]);
+	}, 20000);
 	test("reports a deleted target list as a warning instead of failing", async () => {
 		const before = calls.length;
 		const review = await run([], "43");

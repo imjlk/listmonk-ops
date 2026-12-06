@@ -22,7 +22,10 @@ import {
 	toErrorMessage,
 } from "../lib/command-utils";
 import { getListmonkClient } from "../lib/listmonk";
-import { writeNewPrivateSnapshot } from "../lib/private-snapshot";
+import {
+	assertNewPrivateSnapshotDestination,
+	writeNewPrivateSnapshot,
+} from "../lib/private-snapshot";
 
 async function writeTextFile(path: string, content: string) {
 	await mkdir(dirname(path), { recursive: true });
@@ -43,6 +46,9 @@ export default defineGroup({
    "snapshot-output": option(z.string().min(1).optional(), { description: "Save snapshot JSON to a new private local file (never overwrite)" }),
   },
   handler: async ({ flags, ...args }) => {
+   // Reject an unusable destination before any remote read instead of
+   // discarding a collected review at the end.
+   if (flags["snapshot-output"]) await assertNewPrivateSnapshotDestination(flags["snapshot-output"]);
    let previous: unknown;
    if (flags.compare) {
     if ((await stat(flags.compare)).size > 262_144) throw new Error("Review snapshot file exceeds 256 KiB");

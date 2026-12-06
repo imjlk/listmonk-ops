@@ -350,11 +350,12 @@ NDJSON·human·quiet 모드를 지원하고
 
 ### 캠페인 발송 검토 패키지 (무발송)
 
-스냅샷은 대상과 같은 파일시스템의 비공개 임시 위치에 완성한 뒤 원자적으로 게시하며 기존 파일/심볼릭 링크를 덮어쓰지 않습니다. 쓰기 실패 시 대상 파일을 남기지 않으며 하드 링크 미지원 파일시스템에서는 실패로 처리합니다.
+스냅샷 경로는 Listmonk에서 무엇이든 읽기 전에 먼저 확인합니다. 경로에 아무것도(심볼릭 링크 포함) 없어야 하고 상위 디렉터리가 존재해야 하므로, 사용할 수 없는 경로는 검토를 마친 뒤가 아니라 즉시 실패합니다. 그다음 대상과 같은 파일시스템의 비공개 임시 위치에 완성해 디스크에 기록(fsync)한 뒤 원자적으로 게시하며 기존 파일/심볼릭 링크를 덮어쓰지 않습니다. 쓰기 실패 시 대상 파일을 남기지 않으며 하드 링크 미지원 파일시스템에서는 실패로 처리합니다. 스냅샷은 덮어쓰지 않으므로 비교 후 갱신한 스냅샷은 새 경로에 저장하세요.
 
 ```bash
 listmonk-cli ops campaign-review --campaign-id 42 --snapshot-output review-42.json
 listmonk-cli ops campaign-review --campaign-id 42 --compare review-42.json
+listmonk-cli ops campaign-review --campaign-id 42 --compare review-42.json --snapshot-output review-42-next.json
 ```
 
 MCP 도구는 `listmonk_ops_campaign_review`입니다. `campaign_id`, 선택적인
