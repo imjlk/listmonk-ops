@@ -142,6 +142,23 @@ describe("consolidated read-only ops health", () => {
    }
   }
  });
+ test("stopped and failed records ahead of the clock never soften a missing worker; a running one does", () => {
+  const beyond = new Date(now.getTime() + OPS_HEALTH_HEARTBEAT_CLOCK_SKEW_TOLERANCE_MS + 1).toISOString();
+  const classify = (records: { status: string; heartbeatAt: string }[]) => [summarizeOpsHealthSequence(sequence([enrollment()], records), input, now), summarizeOpsHealthWebhooks(webhook([delivery()], [], records), input, now)];
+  // Engines stamp stoppedAt and failedAt from the worker's own clock, but such a record is never a live worker.
+  const finished = [{ status: "stopped", heartbeatAt: beyond }, { status: "failed", heartbeatAt: beyond }];
+  for (const result of classify(finished)) {
+   expect(result.metrics).toMatchObject({ workers_running: 0, workers_future: 2 });
+   expect(codes(result)).toContain("future_heartbeat");
+   expect(result.findings.find((finding) => finding.code === "due_without_worker")).toMatchObject({ severity: "critical", count: 1 });
+   expect(result.severity).toBe("critical");
+  }
+  for (const result of classify([...finished, worker(beyond)])) {
+   expect(result.metrics).toMatchObject({ workers_running: 0, workers_future: 3 });
+   expect(result.findings.find((finding) => finding.code === "due_without_worker")).toMatchObject({ severity: "unknown", count: 1 });
+   expect(result.severity).toBe("unknown");
+  }
+ });
  test("fresh workers cover retained restart history without false liveness alarms", () => {
  const records = [worker(), worker("2026-11-06T00:00:00Z"), { status: "failed", heartbeatAt: at }];
  const result = summarizeOpsHealthSequence(sequence([], records), input, now);
