@@ -1,5 +1,19 @@
 # @listmonk-ops/mcp
 
+## 0.21.0 — 2026-12-06
+
+### Minor changes
+
+- [d998588](https://github.com/imjlk/listmonk-ops/commit/d998588f26700103d46f67317e77a66bac66dbdf) Improve first-run `control.status` / `listmonk-cli status` / `listmonk_status` guidance when no API token is configured. `listmonk.configured` still means a target URL was resolved (including the default localhost API), so existing consumers keep that meaning. The additive `listmonk.credentials_configured` field is false when `target.auth` is `none`, and `next_actions` names `LISTMONK_API_URL`, `LISTMONK_USERNAME`, and `LISTMONK_API_TOKEN` or `LISTMONK_API_TOKEN_FILE`, then suggests `status --check` (or `listmonk_status` on MCP). Default exit remains 0 after printing the report; `--check` still exits nonzero unless readiness passes. MCP `listmonk_status` no longer fails closed when a credential provider returns no token. — Thanks @imjlk!
+
+### Patch changes
+
+- [d14436e](https://github.com/imjlk/listmonk-ops/commit/d14436e303ce1f50a4f1568491b13ff9e3ea9d95) Accept Listmonk v7's `app.from_email` array in provider diagnostics without weakening From-domain checks. `providers.status` and `deliverability.doctor` still accept the v6 string, inspect every address in a list, and report a clear failure when the setting is an empty list or an unexpected type instead of treating those shapes as a missing setting. The shared TypeScript contract is widened to match: `from_email` may be a string or a list, and optional `from_domains` / `from_email_error` fields describe mixed domains and invalid shapes. TypeScript consumers that read `from_email` as a `string` must now also handle `string[]`.
+  
+  A list that mixes valid and invalid mailboxes fails alignment instead of ignoring the invalid entries, and deliverability.doctor inspects DNS for every distinct From domain rather than falling back to a single profile domain. — Thanks @imjlk!
+- [6b91f3f](https://github.com/imjlk/listmonk-ops/commit/6b91f3f654bcd5656b8a01ea55658024df75fe66) Update pinned runtime dependencies to patched releases. `@listmonk-ops/mcp` moves `@modelcontextprotocol/sdk` from 1.30.0 to 1.32.2 and `hono` from 4.13.8 to 4.13.23. The SDK update bounds HTTP request bodies and JSON-RPC batches, keeps tasks within the session that created them, and rejects bearer tokens issued for other services. The SDK's default 4 MiB body limit would refuse media uploads above about 3 MiB (the media tool accepts 10 MiB, sent as base64), so `/mcp` now sets an explicit finite limit of about 16 MiB; larger bodies get `413` and batches above 100 messages get `400`. `zod` moves from 4.6.5 to 4.6.7 in `@listmonk-ops/abtest`, `@listmonk-ops/automation`, `@listmonk-ops/cli` and `@listmonk-ops/operations`, fixing memory exhaustion when validating oversized constrained collections. — Thanks @imjlk!
+- Updated dependencies: abtest@0.10.3, automation@0.13.0, operations@0.22.0
+
 ## 0.20.0 — 2026-12-01
 
 ### Minor changes
