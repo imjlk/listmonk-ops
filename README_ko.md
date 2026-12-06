@@ -428,7 +428,7 @@ MCP `listmonk_sequences_simulate`도 같은 입력/결과를 사용합니다. `i
 등록은 생성하지 않습니다. 정의/등록 참조는 두 백엔드 모두 지원합니다.
 `LISTMONK_OPS_SEQUENCE_DATABASE_URL`을 쓰면 런타임 저장소(스키마 초기화와 advisory
 lock 수행)를 **절대** 열지 않고, 연결 하나로 `REPEATABLE READ, READ ONLY` 트랜잭션
-하나를 엽니다(statement 5초 / lock 1초 타임아웃). `listmonk_ops` 테이블과 저장된
+하나를 엽니다(statement 5초 / lock 1초 타임아웃, 전체 기한 30초). `listmonk_ops` 테이블과 저장된
 스키마 버전을 확인한 뒤 기본 키로 `definition`(`enrollment_id`가 있으면 `enrollment`)
 jsonb 문서만 조회하며, 4 MiB를 넘는 문서는 SQL 단계에서 거부합니다. 문서를 런타임
 저장소와 똑같이 해석하므로 같은 데이터라면 파일 백엔드와 결과가 같습니다. DDL,
@@ -438,7 +438,8 @@ jsonb 문서만 조회하며, 4 MiB를 넘는 문서는 SQL 단계에서 거부�
 (`postgres_unreachable`, `postgres_auth_failed`, `postgres_timeout`,
 `postgres_permission_denied` 등)는 정제된 코드만 담아 거부하며 연결 문자열이나 서버
 오류 문구는 포함하지 않습니다. `ops health`용 권장 읽기 전용 역할(`listmonk_ops`
-USAGE, 테이블 SELECT)로 충분합니다. 명시적인 `steps` 스냅샷은 어느 백엔드에도
+USAGE, 테이블 SELECT)로 충분하며, 컬럼 단위 health 전용 권한을 쓰는 경우에는
+`listmonk_ops.sequence_definitions`의 `SELECT (definition)`도 필요합니다. 명시적인 `steps` 스냅샷은 어느 백엔드에도
 접근하지 않습니다. 기존 `sequences get`은 본문이
 아닌 지문을 반환하므로 실행 단계로 사용할 수 없습니다. 원본 단계 정의를 보관하세요.
 
@@ -1903,7 +1904,7 @@ listmonk-cli ops health --scope sequences --at 2026-11-07T00:00:00Z --worker-sta
 
 심볼릭 링크가 아닌 일반 파일만 **4 MiB**까지 읽고, 각 컬렉션을 저장 순서 앞부분부터 `scan_limit`개(기본 1000, 최대 10000) 조사합니다. `coverage`에 전체/조사/잘림을 따로 표시하며 잘린 개수는 하한값입니다. `complete`는 조사 완전성이지 전송 가능성 보장이 아닙니다. 필수 메타데이터 오류·버전 불일치·누락·과대·읽기 오류·읽는 중 변경은 unavailable입니다. 전체 페이로드/리비전 토폴로지를 검증하지 않습니다.
 
-`LISTMONK_OPS_SEQUENCE_DATABASE_URL` / `LISTMONK_OPS_WEBHOOK_DATABASE_URL`로 Postgres를 선택하면 health는 런타임 저장소(스키마 초기화와 advisory lock을 수행)를 **절대** 열지 않습니다. 대신 저장소마다 연결 하나로 `REPEATABLE READ, READ ONLY` 트랜잭션 하나를 열고(statement 5초 / lock 1초 타임아웃), 먼저 `listmonk_ops` 테이블과 저장된 스키마 버전을 확인한 뒤 분류에 필요한 컬럼만 제한된 `SELECT`로 읽습니다(`LIMIT scan_limit`, `coverage`용 정확한 `count(*)` 합계 포함): 정의 `id`/`status`, 등록 `sequence_id`·`status`·`next_run_at`·`lease_expires_at`와 `enrollment` jsonb의 `retryCount` 키, 엔드포인트 `id`·`enabled`·`circuit_state`·`circuit_open_until`, 전송 `endpoint_id`·`status`·`next_attempt_at`·`last_attempt_at`·`lease_expires_at`, 워커 `status`/`heartbeat_at`. ID는 레코드 연결에만 쓰이고 보고서에 나오지 않습니다. 정의/등록/엔드포인트는 생성 순서, 전송은 다음 시도 시각 순서, 워커는 최신 heartbeat 순서로 조사합니다. DDL, 마이그레이션, advisory·행 잠금, 행 쓰기를 실행하지 않습니다. 단, 일반 `SELECT`도 `ACCESS SHARE` 테이블 잠금을 잡으므로 동시에 DDL이 실행되면 lock 타임아웃까지 기다릴 수 있으며(`postgres_timeout`으로 보고). 리더는 `SELECT`가 아닌 문장을 전송 전에 거부합니다. 스키마 누락(`schema_missing`), 구버전(`schema_outdated`), 신버전/인식 불가(`schema_unsupported`)와 연결·인증·타임아웃·권한 실패(`postgres_unreachable`, `postgres_auth_failed`, `postgres_timeout`, `postgres_permission_denied` 등)는 정제된 코드만 담아 **unknown**으로 표시하며, 연결 문자열과 서버 오류 문구는 보고서에 포함하지 않습니다. 다른 백엔드로 우회하지 않습니다. 전용 읽기 전용 역할 사용을 권장합니다(필수 아님):
+`LISTMONK_OPS_SEQUENCE_DATABASE_URL` / `LISTMONK_OPS_WEBHOOK_DATABASE_URL`로 Postgres를 선택하면 health는 런타임 저장소(스키마 초기화와 advisory lock을 수행)를 **절대** 열지 않습니다. 대신 저장소마다 연결 하나로 `REPEATABLE READ, READ ONLY` 트랜잭션 하나를 열고(statement 5초 / lock 1초 타임아웃, 전체 기한 30초: 기한이 지나도 끝나지 않은 읽기는 중단하고 연결을 강제로 닫아 `postgres_timeout`으로 보고), 먼저 `listmonk_ops` 테이블과 저장된 스키마 버전을 확인한 뒤 분류에 필요한 컬럼만 제한된 `SELECT`로 읽습니다(`LIMIT scan_limit`, `coverage`용 정확한 `count(*)` 합계 포함): 정의 `id`/`status`, 등록 `sequence_id`·`status`·`next_run_at`·`lease_expires_at`와 `enrollment` jsonb의 `retryCount` 키, 엔드포인트 `id`·`enabled`·`circuit_state`·`circuit_open_until`, 전송 `endpoint_id`·`status`·`next_attempt_at`·`last_attempt_at`·`lease_expires_at`, 워커 `status`/`heartbeat_at`. ID는 레코드 연결에만 쓰이고 보고서에 나오지 않습니다. 정의/등록/엔드포인트는 생성 순서, 전송은 다음 시도 시각 순서, 워커는 최신 heartbeat 순서로 조사합니다. DDL, 마이그레이션, advisory·행 잠금, 행 쓰기를 실행하지 않습니다. 단, 일반 `SELECT`도 `ACCESS SHARE` 테이블 잠금을 잡으므로 동시에 DDL이 실행되면 lock 타임아웃까지 기다릴 수 있으며(`postgres_timeout`으로 보고). 리더는 `SELECT`가 아닌 문장을 전송 전에 거부합니다. 트랜잭션 안에서는 단일 `SELECT`/`WITH` 쿼리만 extended protocol로 보내므로 한 문자열에 두 번째 명령을 실을 수 없으며, `SELECT … INTO`, 행 잠금, 그리고 READ ONLY로 막히지 않는 부작용이 있는 함수(advisory lock, `pg_notify`, 다른 백엔드에 보내는 신호, `dblink`, large object 등)도 거부합니다. 스키마 누락(`schema_missing`), 구버전(`schema_outdated`), 신버전/인식 불가(`schema_unsupported`)와 연결·인증·타임아웃·권한 실패(`postgres_unreachable`, `postgres_auth_failed`, `postgres_timeout`, `postgres_permission_denied` 등)는 정제된 코드만 담아 **unknown**으로 표시하며, 연결 문자열과 서버 오류 문구는 보고서에 포함하지 않습니다. 형식이 잘못된 연결 문자열은 `configuration_invalid`입니다. 사용자 이름과 비밀번호의 예약 문자는 퍼센트 인코딩하세요(`%` 문자 자체는 `%25`). 다른 백엔드로 우회하지 않습니다. 전용 읽기 전용 역할 사용을 권장합니다(필수 아님):
 
 ```sql
 CREATE ROLE listmonk_ops_health LOGIN PASSWORD '…';
@@ -1911,9 +1912,29 @@ GRANT USAGE ON SCHEMA listmonk_ops TO listmonk_ops_health;
 GRANT SELECT ON ALL TABLES IN SCHEMA listmonk_ops TO listmonk_ops_health;
 ```
 
+`GRANT … ON ALL TABLES`는 실행 시점에 존재하는 테이블에만 적용됩니다. 런타임 저장소가 스키마를 만든 뒤에 실행하세요. 스키마는 시퀀스나 웹훅의 워커 또는 관리 명령이 해당 데이터베이스를 처음 열 때 만들어집니다(`ops health`와 `sequences simulate`는 만들지 않습니다). 테이블을 추가하는 업그레이드 뒤에도 다시 실행하세요. 예를 들어 웹훅 스키마 v2에서 `webhook_workers`가 추가되었습니다. 그 전까지 해당 저장소의 health는 `postgres_permission_denied`로 실패할 수 있습니다. 앞으로 만들어질 테이블까지 포함하려면 런타임 테이블을 만드는 역할(런타임 연결 문자열의 역할)이나 superuser가 다음을 실행합니다. `listmonk_ops_runtime`은 그 역할 이름으로 바꾸세요.
+
+```sql
+ALTER DEFAULT PRIVILEGES FOR ROLE listmonk_ops_runtime IN SCHEMA listmonk_ops
+  GRANT SELECT ON TABLES TO listmonk_ops_health;
+```
+
+데이터베이스의 `CONNECT` 권한을 `PUBLIC`에서 회수했다면 이 역할에 `CONNECT ON DATABASE`도 부여하세요.
+
+`ops health`에서만 쓰는 역할이라면 테이블 전체 `SELECT` 대신 컬럼 단위 권한을 줄 수 있습니다. 이 역할은 health가 쓰는 컬럼만 읽지만, health가 `retryCount` 키를 읽으므로 `enrollment` 문서 전체는 여전히 읽을 수 있습니다. 기본 권한(default privileges)은 컬럼에 적용되지 않으므로 업그레이드로 health가 읽는 컬럼이 추가되면 권한도 추가하세요. `sequences simulate`에는 `listmonk_ops.sequence_definitions`의 `SELECT (definition)`도 필요합니다.
+
+```sql
+GRANT SELECT (key, value) ON listmonk_ops.sequence_runtime_meta, listmonk_ops.webhook_runtime_meta TO listmonk_ops_health;
+GRANT SELECT (id, status, created_at) ON listmonk_ops.sequence_definitions TO listmonk_ops_health;
+GRANT SELECT (id, sequence_id, status, next_run_at, lease_expires_at, enrollment, created_at) ON listmonk_ops.sequence_enrollments TO listmonk_ops_health;
+GRANT SELECT (id, status, heartbeat_at) ON listmonk_ops.sequence_workers, listmonk_ops.webhook_workers TO listmonk_ops_health;
+GRANT SELECT (id, enabled, circuit_state, circuit_open_until, created_at) ON listmonk_ops.webhook_endpoints TO listmonk_ops_health;
+GRANT SELECT (id, endpoint_id, status, next_attempt_at, last_attempt_at, lease_expires_at) ON listmonk_ops.webhook_deliveries TO listmonk_ops_health;
+```
+
 심각도 우선순위는 `critical > unknown > warning > healthy`입니다. 모호한 시퀀스 결과, 엔진 재시도 한도에 도달한 실패, 웹훅 exhausted/DLQ, 신선한 워커 없이 관찰된 활성/사용 가능 대상의 기한 도래 후보를 표시합니다. 만료·누락된 실행 리스, 보존된 실패, 열린 회로와 비활성·누락 대상은 이유 및 **읽기 전용** 후속 명령과 함께 표시합니다. 기한 도래는 예약 후보 수일 뿐, 실행 가능한 단계·고정 리비전 유효성·동의·미래 전송 예측이 아닙니다. 일시정지된 정의는 활성 후보로 세지 않습니다. 웹훅 리스 만료만으로 원격 수신 성공 여부를 알 수 없습니다.
 
-단일 비교 시각을 `--at`으로 고정할 수 있지만 과거 저장소 스냅샷을 재현하는 것은 아닙니다. heartbeat 나이가 임계값과 같으면 신선하고 초과하면 오래된 상태입니다. 미래 heartbeat와 비어 있는 큐만으로 워커 생존을 증명하지 않습니다. 신선한 워커가 있으면 보존된 stale/failed 워커 기록만으로 생존 실패 경보를 내지 않습니다. 구독자 식별자/컨텍스트, URL/비밀값, 이벤트/메시지 본문, 워커 ID, 원시 오류는 출력하지 않습니다. 저장소별 독립 관찰이므로 **원자적·교차 저장소 상태/승인/전송 보장이 없습니다**. 안전한 후속 명령은 제한된 health 재조회 또는 오프라인 작업 카탈로그 조회뿐입니다. 기존 status 명령은 런타임 저장소를 열어 Postgres 스키마를 초기화할 수 있으므로 제안하지 않습니다. 사용할 수 없는 소스는 오프라인 카탈로그만 제안합니다.
+파일 저장소는 `checked_at`을 기준으로 비교합니다. `--at`이 없으면 Postgres 저장소마다 스냅샷 직후에 읽은 시각(`checked_at`보다 이르지 않음)을 기준으로 비교하므로, 연결을 여는 동안 기록된 heartbeat가 미래 heartbeat로 보이지 않습니다. `--at`은 모든 비교를 그 시각으로 고정하지만 과거 저장소 상태를 재현하지는 않습니다. heartbeat 나이가 임계값과 같으면 신선하고 초과하면 오래된 상태입니다. 워커는 자기 시계로 heartbeat를 기록하므로 비교 시각보다 최대 5초 앞선 heartbeat도 신선한 것으로 봅니다. 그보다 더 앞선 heartbeat(`future_heartbeat`)는 생존을 증명하지 못합니다. 실행 중(running) 워커 기록에 그런 heartbeat가 있으면 그 기록이 살아 있는 워커일 수 있으므로, 신선한 워커 없이 실행할 차례가 된 작업은 `critical`이 아니라 `unknown`으로 보고합니다. 비어 있는 큐만으로도 워커 생존을 증명하지 않습니다. 신선한 워커가 있으면 보존된 stale/failed 워커 기록만으로 생존 실패 경보를 내지 않습니다. 구독자 식별자/컨텍스트, URL/비밀값, 이벤트/메시지 본문, 워커 ID, 원시 오류는 출력하지 않습니다. 저장소별 독립 관찰이므로 **원자적·교차 저장소 상태/승인/전송 보장이 없습니다**. 안전한 후속 명령은 제한된 health 재조회 또는 오프라인 작업 카탈로그 조회뿐입니다. 기존 status 명령은 런타임 저장소를 열어 Postgres 스키마를 초기화할 수 있으므로 제안하지 않습니다. 사용할 수 없는 소스는 오프라인 카탈로그만 제안합니다.
 
 일반 조회는 결과 심각도와 무관하게 0으로 종료합니다. `--check`는 JSON 보고서를 유지하면서 범위 내 모든 구성요소가 완전하고 healthy인 경우만 0, 나머지는 **1**로 종료합니다. 잘못된 인수는 기존 CLI 검증 오류를 사용합니다. 읽기 전용 어댑터는 감사 기록이나 라이프사이클 이벤트를 쓰지 않습니다. SMTP/공급자/Listmonk 연결 검사 기능이 아닙니다.
 

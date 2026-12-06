@@ -103,17 +103,20 @@ describe("documented read-only Postgres role against a real database", () => {
 	const suffix = randomUUID().replaceAll("-", "").slice(0, 16);
 	const databaseName = assertSafeIdent(`listmonk_ops_role_${suffix}`);
 	const documentedRole = assertSafeIdent(`listmonk_ops_doc_${suffix}`);
+	const columnRole = assertSafeIdent(`listmonk_ops_cols_${suffix}`);
 	const deniedRole = assertSafeIdent(`listmonk_ops_denied_${suffix}`);
 	const writerRole = assertSafeIdent(`listmonk_ops_writer_${suffix}`);
 	const documentedPassword = `doc_pw_${suffix}`;
+	const columnPassword = `cols_pw_${suffix}`;
 	const deniedPassword = `denied_pw_${suffix}`;
 	const writerPassword = `writer_pw_${suffix}`;
-	const roleNames = [documentedRole, deniedRole, writerRole];
+	const roleNames = [documentedRole, columnRole, deniedRole, writerRole];
 
 	let admin: Sql | undefined;
 	let isolatedUrl = "";
 	let direct: Sql | undefined;
 	let documentedUrl = "";
+	let columnUrl = "";
 	let deniedUrl = "";
 	let writerUrl = "";
 
@@ -196,11 +199,13 @@ describe("documented read-only Postgres role against a real database", () => {
 			await webhooks.close?.();
 		}
 
-		// Roles are cluster-wide. Create them after the schema and seed exist so
-		// GRANT SELECT ON ALL TABLES matches the documented post-bootstrap
-		// workflow in the README.
+		// Roles are cluster-wide. GRANT SELECT ON ALL TABLES covers only tables
+		// that exist when it runs, so, as the README documents, grant after the
+		// runtime repositories have created the schema (and again after an
+		// upgrade adds tables).
 		for (const [role, password] of [
 			[documentedRole, documentedPassword],
+			[columnRole, columnPassword],
 			[deniedRole, deniedPassword],
 			[writerRole, writerPassword],
 		] as const) {
@@ -218,6 +223,20 @@ describe("documented read-only Postgres role against a real database", () => {
 			`GRANT SELECT ON ALL TABLES IN SCHEMA listmonk_ops TO ${documentedRole}`,
 		);
 
+		// (a2) The documented column-scoped, health-only alternative, verbatim
+		// from the README apart from the role name.
+		await direct.unsafe(`GRANT USAGE ON SCHEMA listmonk_ops TO ${columnRole}`);
+		for (const grant of [
+			"GRANT SELECT (key, value) ON listmonk_ops.sequence_runtime_meta, listmonk_ops.webhook_runtime_meta",
+			"GRANT SELECT (id, status, created_at) ON listmonk_ops.sequence_definitions",
+			"GRANT SELECT (id, sequence_id, status, next_run_at, lease_expires_at, enrollment, created_at) ON listmonk_ops.sequence_enrollments",
+			"GRANT SELECT (id, status, heartbeat_at) ON listmonk_ops.sequence_workers, listmonk_ops.webhook_workers",
+			"GRANT SELECT (id, enabled, circuit_state, circuit_open_until, created_at) ON listmonk_ops.webhook_endpoints",
+			"GRANT SELECT (id, endpoint_id, status, next_attempt_at, last_attempt_at, lease_expires_at) ON listmonk_ops.webhook_deliveries",
+		]) {
+			await direct.unsafe(`${grant} TO ${columnRole}`);
+		}
+
 		// (b) LOGIN only — no USAGE and no SELECT.
 
 		// (c) Documented read grants plus INSERT/UPDATE, so a write would
@@ -232,6 +251,7 @@ describe("documented read-only Postgres role against a real database", () => {
 			documentedRole,
 			documentedPassword,
 		);
+		columnUrl = connectionUrlForRole(isolatedUrl, columnRole, columnPassword);
 		deniedUrl = connectionUrlForRole(isolatedUrl, deniedRole, deniedPassword);
 		writerUrl = connectionUrlForRole(isolatedUrl, writerRole, writerPassword);
 	});
@@ -276,9 +296,11 @@ describe("documented read-only Postgres role against a real database", () => {
 	const leakSecrets = () => [
 		isolatedUrl,
 		documentedUrl,
+		columnUrl,
 		deniedUrl,
 		writerUrl,
 		documentedPassword,
+		columnPassword,
 		deniedPassword,
 		writerPassword,
 		databaseName,
@@ -317,6 +339,57 @@ describe("documented read-only Postgres role against a real database", () => {
 
 			expect(await snapshot(direct!)).toEqual(before);
 			expectSanitized(report, leakSecrets());
+			expectSanitized(simulated, leakSecrets());
+		},
+	);
+
+	postgresTest(
+		"a role with only the documented column grants inspects health, and simulates once also granted the definition column",
+		async () => {
+			const before = await snapshot(direct!);
+			const report = await collectOpsHealth(
+				{
+					sequenceSource: { kind: "postgres", databaseUrl: columnUrl },
+					webhookSource: { kind: "postgres", databaseUrl: columnUrl },
+				},
+				input,
+			);
+			expect(report.components).toHaveLength(2);
+			for (const component of report.components) {
+				expect(component).toMatchObject({
+					backend: "postgres",
+					availability: "available",
+					complete: true,
+				});
+				expect(component.findings.map((finding) => finding.code)).not.toContain(
+					"postgres_permission_denied",
+				);
+			}
+
+			// The column grants are health-only: simulation also reads the definition document.
+			const simulationSource: SequenceSimulationSource = {
+				kind: "postgres",
+				databaseUrl: columnUrl,
+			};
+			const denied = await invokeSequenceSimulateOperation(
+				{ simulationSource },
+				{ id: definitionId, at },
+			).catch((caught: unknown) => caught);
+			expect(String((denied as Error).message)).toContain(
+				"(postgres_permission_denied)",
+			);
+			await direct!.unsafe(
+				`GRANT SELECT (definition) ON listmonk_ops.sequence_definitions TO ${columnRole}`,
+			);
+			const simulated = await invokeSequenceSimulateOperation(
+				{ simulationSource },
+				{ id: definitionId, at },
+			);
+			expect(simulated.outcome).toBe("completed_path");
+
+			expect(await snapshot(direct!)).toEqual(before);
+			expectSanitized(report, leakSecrets());
+			expectSanitized(denied instanceof Error ? denied.message : denied, leakSecrets());
 			expectSanitized(simulated, leakSecrets());
 		},
 	);
