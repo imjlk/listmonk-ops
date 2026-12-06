@@ -27,6 +27,7 @@ import {
 } from "@listmonk-ops/operations";
 import type { Context } from "hono";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -226,13 +227,14 @@ function parseLegacyCallToolRequest(
 }
 
 /**
- * Upper bound on one `/mcp` request body. The MCP SDK defaults to 4 MiB, which
- * would refuse media uploads that the media tool accepts: it allows
+ * Upper bound on one HTTP request body, for `/mcp` and the legacy `/tools/list`
+ * and `/tools/call` endpoints alike. The MCP SDK defaults to 4 MiB, which would
+ * refuse media uploads that the media tool accepts: it allows
  * `MAX_MEDIA_UPLOAD_BYTES` decoded, which is about 4/3 of that as base64 inside
- * the JSON-RPC envelope. The cap stays finite so an oversized body is still
+ * the request envelope. The cap stays finite so an oversized body is still
  * refused with 413 before it is buffered.
  */
-const MCP_HTTP_MAX_REQUEST_BODY_BYTES =
+export const MCP_HTTP_MAX_REQUEST_BODY_BYTES =
 	Math.ceil((MAX_MEDIA_UPLOAD_BYTES * 4) / 3) + 2 * 1024 * 1024;
 
 /**
@@ -486,8 +488,22 @@ export class ListmonkMCPServer {
 			return c.json({ status: "ok", timestamp: new Date().toISOString() });
 		});
 
+		// The legacy endpoints refuse oversized bodies like /mcp: a declared
+		// Content-Length over the cap is refused unread, and a streamed body is
+		// refused as soon as it passes the cap. Authentication runs first.
+		const legacyBodyLimit = bodyLimit({
+			maxSize: MCP_HTTP_MAX_REQUEST_BODY_BYTES,
+			onError: (c) =>
+				c.json(
+					{
+						error: `Payload Too Large: Request body must not exceed ${MCP_HTTP_MAX_REQUEST_BODY_BYTES} bytes`,
+					},
+					413,
+				),
+		});
+
 		// MCP tools/list endpoint
-		this.app.post("/tools/list", async (c: Context) => {
+		this.app.post("/tools/list", legacyBodyLimit, async (c: Context) => {
 			// listTools() ignores its request; parse only to reject malformed JSON.
 			if ((await readJsonBody(c)) === undefined) {
 				return c.json({ error: "Invalid JSON request body" }, 400);
@@ -497,7 +513,7 @@ export class ListmonkMCPServer {
 		});
 
 		// MCP tools/call endpoint
-		this.app.post("/tools/call", async (c: Context) => {
+		this.app.post("/tools/call", legacyBodyLimit, async (c: Context) => {
 			const body = await readJsonBody(c);
 			if (body === undefined) {
 				return c.json({ error: "Invalid JSON request body" }, 400);

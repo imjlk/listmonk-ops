@@ -616,10 +616,12 @@ settings to configure. A token file is read again on every call, so creating or
 fixing it needs no restart; environment changes need a server restart. An
 invalid Listmonk URL, username, or profile still stops startup.
 
-`/mcp` reads at most about 16 MiB per request body, enough for the largest media
-upload (10 MiB decoded, sent as base64), and a JSON-RPC batch may hold at most
-100 messages. Larger bodies are refused with `413 Payload Too Large` before they
-are buffered and larger batches with `400`.
+`/mcp` and the legacy `/tools/list` and `/tools/call` endpoints read at most
+about 16 MiB per request body, enough for the largest media upload (10 MiB
+decoded, sent as base64), and a JSON-RPC batch may hold at most 100 messages.
+Larger bodies are refused with `413 Payload Too Large` before they are buffered
+(with a short JSON `error` on the legacy endpoints) and larger batches with
+`400`.
 
 When `MCP_HTTP_AUTH_TOKEN` is set, authentication is default-deny: every
 request must send `Authorization: Bearer <MCP_HTTP_AUTH_TOKEN>`, including
