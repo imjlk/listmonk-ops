@@ -226,10 +226,10 @@ skipped when npm is not installed, and runs in CI after the workspace build.
 
 ### TypeScript code graph
 
-`@ttsc/graph` is available to coding agents and for local architecture
-inspection. `tsconfig.graph.json` maps workspace packages to their source entry
-points so graph results follow source-to-source relationships instead of built
-artifacts.
+`@ttsc/graph` is available for local architecture inspection and, as an opt-in
+MCP server, to coding agents. `tsconfig.graph.json` maps workspace packages to
+their source entry points so graph results follow source-to-source
+relationships instead of built artifacts.
 
 ```bash
 # Stream the compiler-resolved graph as JSON
@@ -255,13 +255,19 @@ edges. Keep these named boundaries when extending the registry; callback-only
 registration is not a substitute because the compiler graph cannot follow the
 runtime dispatch across that callback.
 
-Codex loads the server from `.codex/config.toml` in a trusted checkout. Claude
-Code-compatible clients can use `.mcp.json`. Both configurations run the local
-locked dependency through `bun run graph:mcp`; restart the client after the
-first `bun install` if the graph tool is not visible. The MCP process snapshots
-the graph at startup, so restart the client after switching branches or
-changing graph configuration if results look stale. Use the dump commands for
-a fresh snapshot before restarting.
+The repository does not register the graph MCP server with any client: in a
+blinded evaluation of the agent instructions, agents that had the server never
+called it. To use it, register a server that runs the locked dependency through
+`bun run graph:mcp` in your checkout. For example, run
+`claude mcp add ttsc-graph -- bun run graph:mcp` from the repository root, or
+add an `[mcp_servers.ttsc-graph]` table to `~/.codex/config.toml` with
+`command = "bun"`, `args = ["run", "graph:mcp"]`, and `cwd` set to the
+checkout's absolute path. That table applies to every Codex session and always
+reads that one checkout, so point `cwd` at the clone or worktree you work in.
+Restart the client after the first `bun install` if the graph tool is not
+visible. The MCP process snapshots the graph at startup, so restart
+the client after switching branches or changing graph configuration if results
+look stale. Use the dump commands for a fresh snapshot before restarting.
 
 If you need the local Listmonk stack:
 
