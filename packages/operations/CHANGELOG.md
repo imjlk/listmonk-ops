@@ -1,5 +1,15 @@
 # @listmonk-ops/operations
 
+## 0.23.1 — 2026-12-08
+
+### Fixed
+
+- [01fa646](https://github.com/imjlk/listmonk-ops/commit/01fa646039e46f9ecb3292af84f09c0a381fef31) With a Postgres sequence database, `tx records` (CLI) and `listmonk_transactional_records` (MCP) no longer create or migrate the `listmonk_ops` schema. Inspection opened the sequence claim store, which sets the schema up under its advisory lock before any query, so it created the schema on an empty database, migrated an older one, and failed for a role with the table-wide read grant documented for `ops health`. It now reads through a read view of the claim store that checks the schema the way the sequence read commands do: before anything is stored it lists no records, and on an older, newer or incomplete schema it fails with the `PostgresRuntimeSchemaError` message (`schema_outdated`, `schema_unsupported` or `schema_missing`) and leaves the schema unchanged. An older schema can be inspected again once the next write, such as a keyed send or a sequence worker, migrates it. Sends, reconciliation and workers still create and migrate the schema as before. The file claim store is unchanged: its first inspection may still create `transactional.json` or upgrade a version 1 file so that older releases fail closed, so the operation stays marked as mutating and audited, and its description now says which store it may write. Library callers get the read view from the new optional `forReads()` method of `TransactionalIdempotencyStore`, which the Postgres claim store implements. — Thanks @imjlk!
+
+### Changed
+
+- [c5dd355](https://github.com/imjlk/listmonk-ops/commit/c5dd355ee18ab335963f3291b36775834bc41f58) Build with ttsc 0.39.2, which `@listmonk-ops/operations` pins as a development dependency so typia can resolve it. This is a build-toolchain update with no source changes: TypeScript stays on 7.0.2, typia stays on 15.2.2, and the generated operation contracts and the built package output are unchanged. — Thanks @imjlk!
+
 ## 0.23.0 — 2026-12-06
 
 ### Fixed

@@ -1,5 +1,19 @@
 # @listmonk-ops/mcp
 
+## 0.23.0 — 2026-12-08
+
+### Fixed
+
+- [01fa646](https://github.com/imjlk/listmonk-ops/commit/01fa646039e46f9ecb3292af84f09c0a381fef31) With a Postgres sequence database, `tx records` (CLI) and `listmonk_transactional_records` (MCP) no longer create or migrate the `listmonk_ops` schema. Inspection opened the sequence claim store, which sets the schema up under its advisory lock before any query, so it created the schema on an empty database, migrated an older one, and failed for a role with the table-wide read grant documented for `ops health`. It now reads through a read view of the claim store that checks the schema the way the sequence read commands do: before anything is stored it lists no records, and on an older, newer or incomplete schema it fails with the `PostgresRuntimeSchemaError` message (`schema_outdated`, `schema_unsupported` or `schema_missing`) and leaves the schema unchanged. An older schema can be inspected again once the next write, such as a keyed send or a sequence worker, migrates it. Sends, reconciliation and workers still create and migrate the schema as before. The file claim store is unchanged: its first inspection may still create `transactional.json` or upgrade a version 1 file so that older releases fail closed, so the operation stays marked as mutating and audited, and its description now says which store it may write. Library callers get the read view from the new optional `forReads()` method of `TransactionalIdempotencyStore`, which the Postgres claim store implements. — Thanks @imjlk!
+
+### Changed
+
+- [b0e8fa9](https://github.com/imjlk/listmonk-ops/commit/b0e8fa9e99b97a7e157942ef6cc84337569b2cd5) Upgrade the Postgres driver, postgres.js, from 3.4.9 to 4.2.0 for the Postgres sequence and webhook stores, the transactional claim store and the read-only reader behind `ops health` and sequence simulation. Connection strings now follow libpq more closely: the `host` and `port` query parameters choose the server (a directory host is a Unix socket, a comma-separated `port` lists one port for each of several hosts, and with `host` in the query the URL's port no longer applies); `sslmode`, `sslrootcert` (`system` trusts the JavaScript runtime's default CAs and forces `verify-full`), `sslcert` and `sslkey` configure TLS, and the certificate files are read when a store's client is created; `PGSSLMODE` applies when the URL sets no `sslmode`; and with no password in the URL or `PGPASSWORD`, a matching `~/.pgpass` (or `PGPASSFILE`) entry is used if the file grants no access to group or others. A user name, password or host that does not percent-decode is still rejected, so write a literal `%` as `%25`. `ops health` now reports the server's idle-in-transaction and transaction timeouts (SQLSTATE 25P03 and 25P04), and postgres.js's own `query_timeout` and `queue_timeout`, as `postgres_timeout`. — Thanks @imjlk!
+
+### Patch changes
+
+- Updated dependencies: abtest@0.10.5, automation@0.14.0, operations@0.23.1
+
 ## 0.22.0 — 2026-12-06
 
 ### Fixed
