@@ -1,17 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createClient, createListmonkClient } from "../index";
-
-function resolveRequestedUrl(input: URL | RequestInfo): string {
-	if (typeof input === "string") {
-		return input;
-	}
-
-	if (input instanceof URL) {
-		return input.toString();
-	}
-
-	return input.url;
-}
+import { mockFetch } from "./support/mock-fetch";
 
 describe("Client Creation", () => {
 	describe("createListmonkClient", () => {
@@ -125,13 +114,13 @@ describe("Client Creation", () => {
 			let requestedUrl = "";
 
 			try {
-				globalThis.fetch = (async (input) => {
-					requestedUrl = resolveRequestedUrl(input);
+				globalThis.fetch = mockFetch(async (request) => {
+					requestedUrl = request.url;
 					return new Response(JSON.stringify({ data: true }), {
 						status: 200,
 						headers: { "Content-Type": "application/json" },
 					});
-				}) as typeof fetch;
+				});
 
 				const client = createListmonkClient({
 					baseUrl: "http://localhost:9000/api",
@@ -154,10 +143,10 @@ describe("Client Creation", () => {
 			let requestedUrl = "";
 
 			try {
-				globalThis.fetch = (async (input) => {
-					requestedUrl = resolveRequestedUrl(input);
+				globalThis.fetch = mockFetch(async (request) => {
+					requestedUrl = request.url;
 					return Response.json({ data: true });
-				}) as typeof fetch;
+				});
 
 				const client = createListmonkClient({
 					baseUrl: "https://example.com/newsletter/api",
@@ -175,8 +164,9 @@ describe("Client Creation", () => {
 			const originalFetch = globalThis.fetch;
 
 			try {
-				globalThis.fetch = (async () =>
-					new Response("healthy", { status: 200 })) as typeof fetch;
+				globalThis.fetch = mockFetch(
+					async () => new Response("healthy", { status: 200 }),
+				);
 
 				const client = createListmonkClient({
 					baseUrl: "http://localhost:9000/api",
@@ -194,8 +184,8 @@ describe("Client Creation", () => {
 			let requestedUrl = "";
 
 			try {
-				globalThis.fetch = (async (input) => {
-					requestedUrl = resolveRequestedUrl(input);
+				globalThis.fetch = mockFetch(async (request) => {
+					requestedUrl = request.url;
 					return new Response(
 						JSON.stringify({ message: "invalid API credentials" }),
 						{
@@ -203,7 +193,7 @@ describe("Client Creation", () => {
 							headers: { "Content-Type": "application/json" },
 						},
 					);
-				}) as typeof fetch;
+				});
 
 				const client = createListmonkClient({
 					baseUrl: "http://localhost:9000/api",

@@ -11,6 +11,7 @@ import {
 	bunCommand,
 	isolatedProcessOptions,
 } from "../support/isolated-process.js";
+import { expectCallToolResult } from "../support/tool-result.js";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -89,7 +90,7 @@ test("MCP observes token-file rotation between calls and does not reuse an old t
 		const metadata = await server.callTool({ method: "tools/call", params: { name: "listmonk_capabilities", arguments: {} } });
 		expect(metadata.isError).not.toBe(true);
 		const config = await server.callTool({ method: "tools/call", params: { name: "listmonk_config", arguments: {} } });
-		expect(config.structuredContent).toEqual(resolved.summary);
+		expect(config.structuredContent).toEqual<typeof resolved.summary>(resolved.summary);
 		expect(JSON.stringify(config)).not.toContain("unused-fallback");
 		const records = await server.callTool({ method: "tools/call", params: { name: "listmonk_transactional_records", arguments: {} } });
 		expect(records.structuredContent).toMatchObject({ records: [], total: 0 });
@@ -205,7 +206,7 @@ describe("MCP over stdio without a usable Listmonk credential", () => {
 		try {
 			const { client, logs } = await connect(home, [], { LISTMONK_API_URL: url, LISTMONK_USERNAME: "api-admin" });
 			try {
-				const status = await client.callTool({ name: "listmonk_status", arguments: {} });
+				const status = expectCallToolResult(await client.callTool({ name: "listmonk_status", arguments: {} }));
 				expect(status.isError).not.toBe(true);
 				expect(status.structuredContent).toMatchObject({
 					target: { auth: "none" },

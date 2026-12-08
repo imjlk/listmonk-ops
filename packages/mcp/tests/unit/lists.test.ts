@@ -2,6 +2,7 @@ import type { ListmonkClient } from "@listmonk-ops/openapi";
 import { describe, expect, test } from "bun:test";
 import { handleListsTools, listsTools } from "../../src/handlers/lists.js";
 import type { CallToolRequest } from "../../src/types/mcp.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 function request(
 	name: string,
@@ -81,7 +82,7 @@ describe("list operation MCP adapter", () => {
 			page: 2,
 			per_page: 5000,
 		});
-		expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual(
+		expect(JSON.parse(expectTextContent(result))).toEqual(
 			result.structuredContent,
 		);
 	});
@@ -104,7 +105,7 @@ describe("list operation MCP adapter", () => {
 			}),
 		);
 
-		expect(result.content[0]?.text).toBe("List updated successfully");
+		expect(expectTextContent(result)).toBe("List updated successfully");
 		expect(result.structuredContent).toEqual({ id: 8, name: "Updates" });
 	});
 
@@ -114,19 +115,23 @@ describe("list operation MCP adapter", () => {
 			clientWithList({}),
 		);
 		expect(missing.isError).toBe(true);
-		expect(missing.content[0]?.text).toContain(
+		expect(expectTextContent(missing)).toContain(
 			"Missing required parameter: name",
 		);
 
 		const apiFailure = await handleListsTools(
 			request("listmonk_update_list", { id: 8, name: "Duplicate" }),
 			clientWithList({
-				getById: async () => ({ data: { id: 8, name: "News", tags: [] } }),
+				getById: async () => ({
+					data: { id: 8, name: "News", tags: [] },
+					request: new Request("https://example.test"),
+					response: new Response(),
+				}),
 				update: async () => ({ error: { error: "conflict" } }),
 			}),
 		);
 		expect(apiFailure.isError).toBe(true);
-		expect(apiFailure.content[0]?.text).toContain(
+		expect(expectTextContent(apiFailure)).toContain(
 			"Failed to update list: conflict",
 		);
 
@@ -135,11 +140,13 @@ describe("list operation MCP adapter", () => {
 			clientWithList({
 				update: async () => ({
 					data: { id: 8, name: "Should not be called" },
+					request: new Request("https://example.test"),
+					response: new Response(),
 				}),
 			}),
 		);
 		expect(emptyUpdate.isError).toBe(true);
-		expect(emptyUpdate.content[0]?.text).toContain(
+		expect(expectTextContent(emptyUpdate)).toContain(
 			"At least one list field must be provided for update",
 		);
 	});

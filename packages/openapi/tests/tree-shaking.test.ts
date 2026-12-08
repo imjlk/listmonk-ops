@@ -48,11 +48,13 @@ async function bundleConsumer(contents: string): Promise<string> {
 }
 
 function generatedEndpointUrls(bundle: string): string[] {
-	return [
-		...new Set(
-			Array.from(bundle.matchAll(/url:"([^"]+)"/g), (match) => match[1]),
-		),
-	].sort();
+	const urls = Array.from(bundle.matchAll(/url:"([^"]+)"/g), (match) => {
+		const url = match[1];
+		// The capture group is not optional, so every match carries a URL.
+		if (url === undefined) throw new Error(`No URL captured: ${match[0]}`);
+		return url;
+	});
+	return [...new Set(urls)].sort();
 }
 
 describe("OpenAPI consumer tree-shaking", () => {

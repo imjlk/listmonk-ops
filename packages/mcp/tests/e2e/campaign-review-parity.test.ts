@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { buildCampaignReview } from "@listmonk-ops/automation";
-type CampaignReviewResult = Awaited<ReturnType<typeof buildCampaignReview>>;
+import type { invokeCampaignReviewOperation } from "@listmonk-ops/automation";
 import { createMCPTestSuite } from "../mcp-helper.js";
 import { buildTestName, createTestClient, TEST_CONFIG } from "../setup.js";
+import { expectData } from "../support/api-result.js";
+
+// Both adapters return the schema-validated operation output.
+type CampaignReviewResult = Awaited<ReturnType<typeof invokeCampaignReviewOperation>>;
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 describe("campaign review real-stack CLI/MCP parity without delivery", () => {
@@ -17,7 +20,7 @@ describe("campaign review real-stack CLI/MCP parity without delivery", () => {
 		let campaignId: number | undefined;
   try {
    const list = await api.list.create({ body: { name: prefix, type: "private", optin: "single" } });
-   if (list.error || !list.data.id) throw new Error("Review list fixture creation failed");
+   if ("error" in list || !list.data.id) throw new Error("Review list fixture creation failed");
    listId = list.data.id;
    const template = utils.assertSuccess<{ template: { id: number } }>(await client.callTool("listmonk_create_template", {
     name: prefix, type: "campaign", subject: prefix,
@@ -29,9 +32,9 @@ describe("campaign review real-stack CLI/MCP parity without delivery", () => {
     content_type: "html", template_id: templateId, messenger: "email", type: "regular",
     body: "<p>Read-only review evidence https://example.test unsubscribe</p>",
    } });
-   if (created.error || !created.data.id) throw new Error("Review campaign fixture creation failed");
+   if ("error" in created || !created.data.id) throw new Error("Review campaign fixture creation failed");
    campaignId = created.data.id;
-   const before = await api.campaign.getById({ path: { id: campaignId } });
+   const before = expectData(await api.campaign.getById({ path: { id: campaignId } }), "Campaign read before review");
    const mcp = utils.assertSuccess<CampaignReviewResult>(await client.callTool("listmonk_ops_campaign_review", { campaign_id: campaignId }));
    const cli = Bun.spawnSync(["bun", resolve(root, "apps/cli/src/index.ts"), "ops", "--format", "json", "campaign-review", "--campaign-id", String(campaignId)], {
     cwd: resolve(root, "apps/cli"), env: { ...process.env, BUN_FORCE_COLOR: "0", LISTMONK_API_URL: TEST_CONFIG.baseUrl,
@@ -56,8 +59,8 @@ describe("campaign review real-stack CLI/MCP parity without delivery", () => {
    expect(cliReport.snapshot.lists).toEqual(mcp.snapshot.lists);
    expect(cliReport.preflight).toEqual(mcp.preflight);
    expect(cliReport.comparison).toEqual(mcp.comparison);
-   const after = await api.campaign.getById({ path: { id: campaignId } });
-   expect(after.data).toEqual(before.data);
+   const after = expectData(await api.campaign.getById({ path: { id: campaignId } }), "Campaign read after review");
+   expect(after).toEqual(before);
   } finally {
    if (campaignId !== undefined) await api.campaign.delete({ path: { id: campaignId } });
    if (templateId !== undefined) await api.template.delete({ path: { id: templateId } });

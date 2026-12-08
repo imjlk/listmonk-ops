@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { createMCPTestSuite } from "../mcp-helper.js";
 import { buildTestEmail, buildTestName, isManagedTestEmail } from "../setup.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 describe("Subscribers MCP Tools", () => {
 	const { client, utils } = createMCPTestSuite();
@@ -19,7 +20,10 @@ describe("Subscribers MCP Tools", () => {
 			per_page: 10,
 		});
 
-		const data = utils.assertSuccess(result, "Failed to get subscribers");
+		const data = utils.assertSuccess<{ results?: unknown }>(
+			result,
+			"Failed to get subscribers",
+		);
 		expect(data).toHaveProperty("results");
 		expect(Array.isArray(data.results)).toBe(true);
 	});
@@ -31,10 +35,9 @@ describe("Subscribers MCP Tools", () => {
 			list_id: testListId.toString(),
 		});
 
-		const data = utils.assertSuccess(
-			result,
-			"Failed to filter subscribers by list",
-		);
+		const data = utils.assertSuccess<{
+			results?: Array<{ lists?: Array<{ id: number }> }>;
+		}>(result, "Failed to filter subscribers by list");
 		expect(data).toHaveProperty("results");
 
 		// All returned subscribers should be in the specified list
@@ -93,10 +96,10 @@ describe("Subscribers MCP Tools", () => {
 			},
 		});
 
-		const created = utils.assertSuccess(
-			result,
-			"Failed to create subscriber",
-		) as { subscriber: Record<string, unknown>; created: boolean };
+		const created = utils.assertSuccess<{
+			subscriber: { id?: number; email?: string; name?: string; status?: string };
+			created: boolean;
+		}>(result, "Failed to create subscriber");
 		const createdSubscriber = created.subscriber;
 
 		expect(created.created).toBe(true);
@@ -119,7 +122,7 @@ describe("Subscribers MCP Tools", () => {
 			id: testSubscriberId.toString(),
 		});
 
-		const retrievedSubscriber = utils.assertSuccess(
+		const retrievedSubscriber = utils.assertSuccess<Record<string, unknown>>(
 			result,
 			"Failed to get subscriber by ID",
 		);
@@ -143,7 +146,7 @@ describe("Subscribers MCP Tools", () => {
 		// Update might fail due to business logic - just verify the tool works
 		if (result.isError) {
 			// It's OK if update fails, we just want to test the tool exists
-			expect(result.content[0]?.text).toContain("Error:");
+			expect(expectTextContent(result)).toContain("Error:");
 		} else {
 			// If it succeeded, that's great too
 			expect(result.isError).toBeFalsy();
@@ -186,7 +189,7 @@ describe("Subscribers MCP Tools", () => {
 		// This might be caught by the OpenAPI client or Listmonk validation
 		// Either way, we expect it to fail or be handled gracefully
 		if (result.isError) {
-			expect(result.content[0]?.text).toContain("Error:");
+			expect(expectTextContent(result)).toContain("Error:");
 		} else {
 			// If it succeeded, the system handled it gracefully
 			const data = utils.assertSuccess(result);
@@ -219,7 +222,7 @@ describe("Subscribers MCP Tools", () => {
 
 		// This should fail due to duplicate email or succeed if system handles it gracefully
 		if (result2.isError) {
-			expect(result2.content[0]?.text).toContain("Error:");
+			expect(expectTextContent(result2)).toContain("Error:");
 		} else {
 			// System might handle duplicates gracefully, that's OK too
 			expect(result2.isError).toBeFalsy();

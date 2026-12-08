@@ -483,7 +483,9 @@ describe("segmentSubscribersForHoldout stratification", () => {
 
 	test("warns and falls back when a member lacks an email", async () => {
 		const audience = makeAudience();
-		audience[0] = { ...audience[0], email: "" };
+		const [first] = audience;
+		if (!first) throw new Error("makeAudience returned no subscribers");
+		audience[0] = { ...first, email: "" };
 		const createdLists: { id: number; tags: string[] }[] = [];
 		const membershipByList = new Map<number, number[]>();
 		let nextListId = 7001;
@@ -732,7 +734,7 @@ describe("segmentSubscribersForHoldout stratification", () => {
 				counts[stratum] = (counts[stratum] ?? 0) + 1;
 			}
 			for (const [stratum, count] of Object.entries(counts)) {
-				expect(count).toBe(quotas[stratum]?.[groupKey]);
+				expect(count).toBe<number | undefined>(quotas[stratum]?.[groupKey]);
 			}
 			const expectedTotal = Object.values(quotas).reduce(
 				(sum, row) => sum + (row[groupKey] ?? 0),

@@ -16,6 +16,7 @@ import {
 	reconcileUserRoleManifest,
 	UserRoleManifestApplyError,
 } from "../src";
+import { listResponse, okResponse } from "./helpers/listmonk-responses";
 
 type UserRoleClient = Pick<ListmonkClient, "userRole">;
 
@@ -36,30 +37,21 @@ acceptUserRolePermission("list:get");
 
 describe("declarative user role reconciliation", () => {
 	test("plans and applies an exact-name least-privilege update", async () => {
-		const list = mock(async () => ({
-			data: {
-				results: [
-					{
-						id: 2,
-						type: "user",
-						name: "Transactional runtime",
-						permissions: ["tx:send"],
-					},
-				],
-				total: 1,
-				per_page: 1,
-				page: 1,
-			},
-		}));
-		const update = mock(
-			async ({ path, body }: { path: { id: number }; body: Record<string, unknown> }) => ({
-				data: { id: path.id, type: "user", ...body },
-			}),
+		const list = mock<UserRoleClient["userRole"]["list"]>(async () =>
+			listResponse([
+				{
+					id: 2,
+					type: "user",
+					name: "Transactional runtime",
+					permissions: ["tx:send"],
+				},
+			]),
 		);
-		const context = userRoleContext({
-			list: list as UserRoleClient["userRole"]["list"],
-			update: update as UserRoleClient["userRole"]["update"],
-		});
+		const update = mock<UserRoleClient["userRole"]["update"]>(
+			async ({ path, body }) =>
+				okResponse({ id: path.id, type: "user", ...body }),
+		);
+		const context = userRoleContext({ list, update });
 		const desired = {
 			name: "Transactional runtime",
 			permissions: ["tx:send", "subscribers:manage", "tx:send"] as const,
@@ -90,16 +82,13 @@ describe("declarative user role reconciliation", () => {
 	});
 
 	test("deduplicates full permission sets within the accepted input limit", async () => {
-		const list = mock(async () => ({
-			data: { results: [], total: 0, per_page: 0, page: 1 },
-		}));
-		const context = userRoleContext({
-			list: list as UserRoleClient["userRole"]["list"],
-		});
+		const list = mock<UserRoleClient["userRole"]["list"]>(async () =>
+			listResponse([]),
+		);
+		const context = userRoleContext({ list });
 		const permissions = [
 			...LISTMONK_USER_ROLE_PERMISSIONS,
-			LISTMONK_USER_ROLE_PERMISSIONS[0],
-			LISTMONK_USER_ROLE_PERMISSIONS[1],
+			...LISTMONK_USER_ROLE_PERMISSIONS.slice(0, 2),
 		];
 
 		expect(permissions).toHaveLength(MAX_USER_ROLE_PERMISSION_ENTRIES);
@@ -115,19 +104,18 @@ describe("declarative user role reconciliation", () => {
 	});
 
 	test("plans a complete manifest once and reports partial remote apply", async () => {
-		const list = mock(async () => ({
-			data: { results: [], total: 0, per_page: 0, page: 1 },
-		}));
-		const create = mock(async ({ body }: { body: { name: string; permissions: string[] } }) => {
-			if (body.name === "Template provisioner") {
-				throw new Error("remote create failed");
-			}
-			return { data: { id: 3, type: "user", ...body } };
-		});
-		const context = userRoleContext({
-			list: list as UserRoleClient["userRole"]["list"],
-			create: create as UserRoleClient["userRole"]["create"],
-		});
+		const list = mock<UserRoleClient["userRole"]["list"]>(async () =>
+			listResponse([]),
+		);
+		const create = mock<UserRoleClient["userRole"]["create"]>(
+			async ({ body }) => {
+				if (body.name === "Template provisioner") {
+					throw new Error("remote create failed");
+				}
+				return okResponse({ id: 3, type: "user", ...body });
+			},
+		);
+		const context = userRoleContext({ list, create });
 		const manifest = {
 			schema_version: 1 as const,
 			roles: [
@@ -171,30 +159,21 @@ describe("declarative user role reconciliation", () => {
 	});
 
 	test("reconciles an empty permission set for a no-access role", async () => {
-		const list = mock(async () => ({
-			data: {
-				results: [
-					{
-						id: 4,
-						type: "user",
-						name: "Suspended integration",
-						permissions: ["tx:send"],
-					},
-				],
-				total: 1,
-				per_page: 1,
-				page: 1,
-			},
-		}));
-		const update = mock(
-			async ({ path, body }: { path: { id: number }; body: Record<string, unknown> }) => ({
-				data: { id: path.id, type: "user", ...body },
-			}),
+		const list = mock<UserRoleClient["userRole"]["list"]>(async () =>
+			listResponse([
+				{
+					id: 4,
+					type: "user",
+					name: "Suspended integration",
+					permissions: ["tx:send"],
+				},
+			]),
 		);
-		const context = userRoleContext({
-			list: list as UserRoleClient["userRole"]["list"],
-			update: update as UserRoleClient["userRole"]["update"],
-		});
+		const update = mock<UserRoleClient["userRole"]["update"]>(
+			async ({ path, body }) =>
+				okResponse({ id: path.id, type: "user", ...body }),
+		);
+		const context = userRoleContext({ list, update });
 
 		await expect(
 			ensureUserRole(context, {
@@ -213,24 +192,17 @@ describe("declarative user role reconciliation", () => {
 	});
 
 	test("fails closed for duplicate names and the protected Super Admin role", async () => {
-		const list = mock(async () => ({
-			data: {
-				results: [
-					{
-						id: 1,
-						type: "user",
-						name: "Super Admin",
-						permissions: [],
-					},
-				],
-				total: 1,
-				per_page: 1,
-				page: 1,
-			},
-		}));
-		const context = userRoleContext({
-			list: list as UserRoleClient["userRole"]["list"],
-		});
+		const list = mock<UserRoleClient["userRole"]["list"]>(async () =>
+			listResponse([
+				{
+					id: 1,
+					type: "user",
+					name: "Super Admin",
+					permissions: [],
+				},
+			]),
+		);
+		const context = userRoleContext({ list });
 
 		await expect(
 			reconcileUserRole(context, {
@@ -300,13 +272,13 @@ describe("declarative user role reconciliation", () => {
 	});
 
 	test("rejects list-role permissions before any remote call", async () => {
-		const list = mock(async () => ({
-			data: { results: [], total: 0, per_page: 0, page: 1 },
-		}));
+		const list = mock<UserRoleClient["userRole"]["list"]>(async () =>
+			listResponse([]),
+		);
 		const create = mock(async () => ({ data: { id: 5 } }));
 		const update = mock(async () => ({ data: { id: 5 } }));
 		const context = userRoleContext({
-			list: list as UserRoleClient["userRole"]["list"],
+			list,
 			create: create as unknown as UserRoleClient["userRole"]["create"],
 			update: update as unknown as UserRoleClient["userRole"]["update"],
 		});

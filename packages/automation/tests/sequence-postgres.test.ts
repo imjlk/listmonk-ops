@@ -657,9 +657,9 @@ describe("Postgres sequence repository", () => {
 				"new",
 				"replay",
 			]);
-			const claimedRecord =
-				claims.find((claim) => claim.kind === "new")?.record ??
-				claims[0]!.record;
+			const newClaim = claims.find((claim) => claim.kind === "new");
+			if (!newClaim) throw new Error("expected a new claim");
+			const claimedRecord = newClaim.record;
 			await firstIdempotency!.commit({
 				key: idempotencyKey,
 				claimToken: claimedRecord.claimToken,

@@ -5,6 +5,7 @@ import {
 	reconcileSubscriberMembership,
 } from "@listmonk-ops/openapi/runtime";
 import { buildTestName, createTestClient, TEST_CONFIG } from "../setup.js";
+import { expectData } from "../support/api-result.js";
 
 /** Test-only HTTPS-to-loopback bridge; production runtime still requires HTTPS. */
 function runtimeClient(hooks: {
@@ -45,7 +46,7 @@ async function withFixture(
 			const response = await api.list.create({
 				body: { name: `${prefix}-${suffix}`, type: "private", optin },
 			});
-			if (response.error || !response.data.id) throw new Error(
+			if ("error" in response || !response.data.id) throw new Error(
 				"List fixture failed",
 			);
 			listIds.push(response.data.id);
@@ -61,7 +62,7 @@ async function withFixture(
 				attribs: { other_app: "preserve" },
 			},
 		});
-		if (response.error || !response.data.id) throw new Error(
+		if ("error" in response || !response.data.id) throw new Error(
 			"Subscriber fixture failed",
 		);
 		cleanupIds.push(response.data.id);
@@ -94,10 +95,10 @@ describe("Subscriber membership runtime against Listmonk 6.2", () => {
 				const repeated = await reconcileSubscriberMembership(input);
 				expect(repeated.provider.membership).toBe("unsubscribed");
 				expect(repeated.deliveryEligible).toBe(false);
-				const stored = await api.subscriber.getById({ path: { id: subscriberId } });
-				expect(stored.data.name).toBe("Shared account");
-				expect(stored.data.attribs).toEqual({ other_app: "preserve" });
-				expect(stored.data.lists?.find((list) => list.id === otherId)?.subscription_status).toBe("confirmed");
+				const stored = expectData(await api.subscriber.getById({ path: { id: subscriberId } }), "Subscriber read");
+				expect(stored.name).toBe("Shared account");
+				expect(stored.attribs).toEqual({ other_app: "preserve" });
+				expect(stored.lists?.find((list) => list.id === otherId)?.subscription_status).toBe("confirmed");
 			});
 		});
 	}
@@ -119,8 +120,8 @@ describe("Subscriber membership runtime against Listmonk 6.2", () => {
 			expect(injected).toBe(true);
 			expect(result.provider.membership).toBe("unsubscribed");
 			expect(result.deliveryEligible).toBe(false);
-			const stored = await api.subscriber.getById({ path: { id: subscriberId } });
-			expect(stored.data.lists?.find((list) => list.id === otherId)?.subscription_status).toBe("confirmed");
+			const stored = expectData(await api.subscriber.getById({ path: { id: subscriberId } }), "Subscriber read");
+			expect(stored.lists?.find((list) => list.id === otherId)?.subscription_status).toBe("confirmed");
 		});
 	});
 
@@ -141,9 +142,9 @@ describe("Subscriber membership runtime against Listmonk 6.2", () => {
 			if (result.subscriberId) cleanupIds.push(result.subscriberId);
 			expect(result.subscriberId).not.toBe(subscriberId);
 			expect(result.subscriberCreated).toBe(true);
-			const previous = await api.subscriber.getById({ path: { id: subscriberId } });
-			expect(previous.data.email).toBe(`changed-${email}`);
-			expect(previous.data.lists?.map((list) => list.id)).toEqual([otherId]);
+			const previous = expectData(await api.subscriber.getById({ path: { id: subscriberId } }), "Subscriber read");
+			expect(previous.email).toBe(`changed-${email}`);
+			expect(previous.lists?.map((list) => list.id)).toEqual([otherId]);
 		});
 	});
 

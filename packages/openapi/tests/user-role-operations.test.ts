@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { createListmonkClient } from "../index";
 import { createUserRoleOperations } from "../src/client/role-operations";
+import { mockFetch } from "./support/mock-fetch";
 
 const originalFetch = globalThis.fetch;
 
@@ -16,8 +17,7 @@ describe("user role operations", () => {
 			authorization: string | null;
 			body?: unknown;
 		}> = [];
-		globalThis.fetch = (async (input, init) => {
-			const request = new Request(input, init);
+		globalThis.fetch = mockFetch(async (request) => {
 			const body = request.method === "GET"
 				? undefined
 				: await request.clone().json();
@@ -48,7 +48,7 @@ describe("user role operations", () => {
 					...inputRole,
 				},
 			});
-		}) as typeof fetch;
+		});
 
 		const client = createListmonkClient({
 			baseUrl: "https://example.com/newsletter/api/",
@@ -109,11 +109,11 @@ describe("user role operations", () => {
 	});
 
 	test("preserves non-success role responses as typed errors", async () => {
-		globalThis.fetch = (async () =>
+		globalThis.fetch = mockFetch(async () =>
 			Response.json(
 				{ message: "permission denied" },
 				{ status: 403 },
-			)) as typeof fetch;
+			));
 		const client = createListmonkClient({
 			baseUrl: "http://localhost:9000/api",
 			headers: { Authorization: "token runtime:test-token" },
@@ -131,9 +131,9 @@ describe("user role operations", () => {
 
 	test("normalizes exhausted transport failures without rejecting", async () => {
 		const transportError = new TypeError("connection refused");
-		globalThis.fetch = (async () => {
+		globalThis.fetch = mockFetch(async () => {
 			throw transportError;
-		}) as typeof fetch;
+		});
 		const client = createListmonkClient({
 			baseUrl: "http://127.0.0.1:9000/api",
 			headers: { Authorization: "token provisioner:test-token" },
@@ -151,11 +151,10 @@ describe("user role operations", () => {
 	});
 
 	test("preserves an intentional empty permission set for no-access roles", async () => {
-		globalThis.fetch = (async (input, init) => {
-			const request = new Request(input, init);
+		globalThis.fetch = mockFetch(async (request) => {
 			const body = await request.json();
 			return Response.json({ data: { id: 4, type: "user", ...body } });
-		}) as typeof fetch;
+		});
 		const client = createListmonkClient({
 			baseUrl: "http://localhost:9000/api",
 			retries: 0,

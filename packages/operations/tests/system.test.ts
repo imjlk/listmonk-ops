@@ -12,6 +12,7 @@ import {
 } from "../src/system";
 import { getOperationExecutionPolicy } from "../src/execution-policy";
 import { OperationExecutionError } from "../src/operation";
+import { okResponse } from "./helpers/listmonk-responses";
 
 type SystemClient = Pick<ListmonkClient, "system">;
 
@@ -79,59 +80,47 @@ describe("shared system operations", () => {
 			dryRunSupported: false,
 		});
 
-		const reload = mock(async () => ({ data: true }));
+		const reload = mock<SystemClient["system"]["reload"]>(async () =>
+			okResponse(true),
+		);
 		await expect(
-			invokeReloadSystemOperation(
-				systemContext({ reload: reload as SystemClient["system"]["reload"] }),
-				{},
-			),
+			invokeReloadSystemOperation(systemContext({ reload }), {}),
 		).resolves.toEqual({ reloaded: true });
 		expect(reload).toHaveBeenCalledTimes(1);
 
-		const refused = mock(async () => ({ data: false }));
+		const refused = mock<SystemClient["system"]["reload"]>(async () =>
+			okResponse(false),
+		);
 		await expect(
-			invokeReloadSystemOperation(
-				systemContext({ reload: refused as SystemClient["system"]["reload"] }),
-				{},
-			),
+			invokeReloadSystemOperation(systemContext({ reload: refused }), {}),
 		).rejects.toThrow(
 			"Failed to request a Listmonk restart: Listmonk returned a negative acknowledgement",
 		);
 	});
 
 	test("reads the build identity as observed", async () => {
-		const getAbout = mock(async () => ({
-			data: {
+		const getAbout = mock<SystemClient["system"]["getAbout"]>(async () =>
+			okResponse({
 				version: "v6.2.0",
 				build: "v6.2.0 (ef0a7587)",
 				go_version: "go1.26.1",
 				go_arch: "arm64",
-			},
-		}));
+			}),
+		);
 
 		await expect(
-			invokeReadSystemAboutOperation(
-				systemContext({
-					getAbout: getAbout as SystemClient["system"]["getAbout"],
-				}),
-				{},
-			),
+			invokeReadSystemAboutOperation(systemContext({ getAbout }), {}),
 		).resolves.toMatchObject({ version: "v6.2.0", go_arch: "arm64" });
 		expect(getAbout).toHaveBeenCalledTimes(1);
 	});
 
 	test("reads server log lines through the shared operation", async () => {
-		const getLogs = mock(async () => ({
-			data: ["line one", "line two"],
-		}));
+		const getLogs = mock<SystemClient["system"]["getLogs"]>(async () =>
+			okResponse(["line one", "line two"]),
+		);
 
 		await expect(
-			invokeReadSystemLogsOperation(
-				systemContext({
-					getLogs: getLogs as SystemClient["system"]["getLogs"],
-				}),
-				{},
-			),
+			invokeReadSystemLogsOperation(systemContext({ getLogs }), {}),
 		).resolves.toEqual({ logs: ["line one", "line two"] });
 	});
 
@@ -148,10 +137,10 @@ describe("shared system operations", () => {
 	});
 
 	test("dispatches MCP names through the named operations", async () => {
-		const getAbout = mock(async () => ({ data: { version: "v6.2.0" } }));
-		const context = systemContext({
-			getAbout: getAbout as SystemClient["system"]["getAbout"],
-		});
+		const getAbout = mock<SystemClient["system"]["getAbout"]>(async () =>
+			okResponse({ version: "v6.2.0" }),
+		);
+		const context = systemContext({ getAbout });
 
 		await expect(
 			invokeSystemOperationByMcpName(context, "listmonk_get_about", {}),

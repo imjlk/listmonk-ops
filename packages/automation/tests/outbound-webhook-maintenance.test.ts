@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import {
 	reconcileOutboundWebhookDeliveries,
 	updateOutboundWebhookEndpoint,
 } from "../src/outbound-webhooks";
+import { fetchStub } from "./support/fetch-stub";
 
 const directories: string[] = [];
 
@@ -104,9 +105,9 @@ describe("outbound webhook repository maintenance", () => {
 			await dispatchOutboundWebhooks({
 				store: { repository },
 				now: new Date("2026-07-29T00:00:03.000Z"),
-				fetcher: mock(
+				fetcher: fetchStub(
 					async () => new Response(null, { status: 204 }),
-				) as typeof fetch,
+				),
 				resolveSecret: () => "secret",
 			}),
 		).toMatchObject({ succeeded: 1 });

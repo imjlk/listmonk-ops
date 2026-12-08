@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createListmonkMCPServer } from "../../src/server";
 import type { CallToolResult } from "../../src/types/mcp";
 import { TEST_CONFIG } from "../setup";
+import { textContent } from "../support/tool-result";
 
 const directory = await mkdtemp(
 	join(tmpdir(), "listmonk-ops-provider-parity-"),
@@ -40,7 +41,7 @@ function credential(): string {
 	return TEST_CONFIG.apiToken || TEST_CONFIG.password;
 }
 
-function parseCliResult<T>(result: ReturnType<typeof Bun.spawnSync>): T {
+function parseCliResult<T>(result: Bun.ReadableSyncSubprocess): T {
 	const stdout = result.stdout.toString().trim();
 	const stderr = result.stderr.toString().trim();
 	if (result.exitCode !== 0) {
@@ -59,7 +60,7 @@ function parseCliResult<T>(result: ReturnType<typeof Bun.spawnSync>): T {
 
 function parseMcpResult<T>(result: CallToolResult): T {
 	if (result.isError) {
-		throw new Error(result.content[0]?.text ?? "Provider MCP call failed");
+		throw new Error(textContent(result) ?? "Provider MCP call failed");
 	}
 	return result.structuredContent as T;
 }

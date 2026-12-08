@@ -45,6 +45,9 @@ function reservePort(): number {
 	});
 	const { port } = server;
 	void server.stop(true);
+	if (port === undefined) {
+		throw new Error("Bun.serve did not report a TCP port to reserve");
+	}
 	return port;
 }
 

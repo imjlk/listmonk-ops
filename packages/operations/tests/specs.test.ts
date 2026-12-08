@@ -141,12 +141,11 @@ export function assertHighRiskOperationSpecContracts(): void {
 		"object",
 	);
 	expect(
-		campaignPreflightOperationSpec.contract.output.schema.properties?.checkedAt,
-	).toEqual({ $ref: "#/components/schemas/IsoDateTime" });
+		campaignPreflightOperationSpec.contract.output.schema.properties,
+	).toHaveProperty("checkedAt", { $ref: "#/components/schemas/IsoDateTime" });
 	expect(
-		campaignPreflightOperationSpec.contract.output.components?.schemas
-			?.IsoDateTime,
-	).toMatchObject({ type: "string", format: "date-time" });
+		campaignPreflightOperationSpec.contract.output.components?.schemas,
+	).toMatchObject({ IsoDateTime: { type: "string", format: "date-time" } });
 }
 
 describe("email operations specification", () => {
@@ -157,7 +156,7 @@ describe("email operations specification", () => {
 	test("publishes the same campaign transitions the runtime validates", () => {
 		// The published resource graph and the runtime state machine are two
 		// declarations; keep them identical so planners see the real edges.
-		const published = Object.fromEntries(
+		const published: Record<string, string[]> = Object.fromEntries(
 			Object.entries(campaignResource.transitions).map(([state, targets]) => [
 				state,
 				[...targets].sort(),
@@ -573,13 +572,14 @@ describe("email operations specification", () => {
 			dryRun: false,
 		});
 		expect(
-			deliverabilityGuardSpec?.contract.input.components?.schemas
-				?.DeliverabilityGuardInput,
+			deliverabilityGuardSpec?.contract.input.components?.schemas,
 		).toMatchObject({
-			properties: {
-				bounce_threshold: { minimum: 0, maximum: 1 },
-				open_threshold: { minimum: 0, maximum: 1 },
-				click_threshold: { minimum: 0, maximum: 1 },
+			DeliverabilityGuardInput: {
+				properties: {
+					bounce_threshold: { minimum: 0, maximum: 1 },
+					open_threshold: { minimum: 0, maximum: 1 },
+					click_threshold: { minimum: 0, maximum: 1 },
+				},
 			},
 		});
 		const subscriberHygieneSpec = emailOperationsSpec.operations.find(
@@ -653,7 +653,7 @@ describe("email operations specification", () => {
 			"subscribers.remove-from-lists",
 			"subscribers.unblocklist",
 			"abtest.tick",
-		]) {
+		] as const) {
 			expect(operationsById.get(operationId)?.policy.dryRun).toBe(
 				true,
 			);
@@ -1746,6 +1746,11 @@ describe("email operations specification", () => {
 	});
 
 	test("rejects invalid state machines and dangling playbook or event references", () => {
+		const scheduleState = campaignScheduleOperationSpec.state;
+		if (scheduleState === undefined) {
+			throw new Error("campaigns.schedule must declare a state transition");
+		}
+
 		expect(() =>
 			defineOperationResourceSpec({
 				id: "campaign",
@@ -1763,7 +1768,7 @@ describe("email operations specification", () => {
 			defineOperationSpec({
 				...campaignScheduleOperationSpec,
 				state: {
-					...campaignScheduleOperationSpec.state,
+					...scheduleState,
 					from: [],
 				},
 			}),
@@ -1796,7 +1801,7 @@ describe("email operations specification", () => {
 			defineOperationSpec({
 				...campaignScheduleOperationSpec,
 				state: {
-					...campaignScheduleOperationSpec.state,
+					...scheduleState,
 					resource: "subscriber",
 				},
 			}),
@@ -1827,7 +1832,7 @@ describe("email operations specification", () => {
 					{
 						...campaignScheduleOperationSpec,
 						state: {
-							...campaignScheduleOperationSpec.state,
+							...scheduleState,
 							from: [],
 						},
 					},
@@ -2116,14 +2121,15 @@ describe("email operations specification", () => {
 			}),
 		).toThrow("title drifted");
 
+		const scheduleRetry = campaignScheduleOperationSpec.retry;
+		if (scheduleRetry.kind !== "reconcile") {
+			throw new Error("campaigns.schedule must retry through reconciliation");
+		}
 		expect(() =>
 			assertRuntimeOperationProjection(
 				{
 					...campaignScheduleOperationSpec,
-					retry: {
-						...campaignScheduleOperationSpec.retry,
-						idempotent: false,
-					},
+					retry: { ...scheduleRetry, idempotent: false },
 				},
 				{
 					id: campaignScheduleOperationSpec.id,

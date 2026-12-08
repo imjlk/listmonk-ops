@@ -12,6 +12,7 @@ import {
 	isolatedProcessOptions,
 	withIsolatedHome,
 } from "../support/isolated-process.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 const MCP_PACKAGE_DIRECTORY = resolve(
 	dirname(fileURLToPath(import.meta.url)),
@@ -165,7 +166,7 @@ describe("agent discovery MCP adapter", () => {
 			healthyClient,
 		);
 		expect(invalid.isError).toBe(true);
-		expect(invalid.content[0]?.text).toContain(
+		expect(expectTextContent(invalid)).toContain(
 			"Missing required parameter: operation",
 		);
 	});

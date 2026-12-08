@@ -11,6 +11,9 @@ describe("Campaigns MCP Tools", () => {
 	beforeEach(async () => {
 		// Create test dependencies
 		const testList = await utils.createTestList();
+		if (typeof testList.id !== "number") {
+			throw new Error("Test list fixture has no numeric id");
+		}
 		testListId = testList.id;
 
 		// Use default template (ID 1) instead of creating a new one
@@ -23,7 +26,10 @@ describe("Campaigns MCP Tools", () => {
 			per_page: 10,
 		});
 
-		const data = utils.assertSuccess(result, "Failed to get campaigns");
+		const data = utils.assertSuccess<{ results?: unknown }>(
+			result,
+			"Failed to get campaigns",
+		);
 		expect(data).toHaveProperty("results");
 		expect(Array.isArray(data.results)).toBe(true);
 	});
@@ -35,10 +41,9 @@ describe("Campaigns MCP Tools", () => {
 			status: "draft",
 		});
 
-		const data = utils.assertSuccess(
-			result,
-			"Failed to filter campaigns by status",
-		);
+		const data = utils.assertSuccess<{
+			results?: Array<{ status?: string }>;
+		}>(result, "Failed to filter campaigns by status");
 		expect(data).toHaveProperty("results");
 
 		// All returned campaigns should have draft status
@@ -105,10 +110,10 @@ describe("Campaigns MCP Tools", () => {
 			id: testCampaignId.toString(),
 		});
 
-		const retrievedCampaign = utils.assertSuccess(
-			result,
-			"Failed to get campaign by ID",
-		);
+		const retrievedCampaign = utils.assertSuccess<{
+			id?: number;
+			name?: string;
+		}>(result, "Failed to get campaign by ID");
 
 		expect(retrievedCampaign.id).toBe(testCampaignId);
 		expect(retrievedCampaign.name).toBe(campaignName);

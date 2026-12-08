@@ -10,6 +10,7 @@ import {
 	providerTools,
 } from "../../src/handlers/providers.js";
 import type { CallToolRequest } from "../../src/types/mcp.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 const validRsaDkimPublicKey =
 	"MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCiRZP7BQUD9YLLLsAGRpKXPw/vidM72qPEBYY7HOv+NJ58tSojO2KTq3tOjWd0XVZA7c4r5k8ZnnIbUIa9fj/5Xkiu7c3mZ0aaJIjJsF1N9G7OYHV/nipUAzGJNDXY4N1MFPBHYwJMbpDRCMtSF7IejXWFm3m586oXZANtNvGw0wIDAQAB";
@@ -180,6 +181,6 @@ describe("MCP provider tools", () => {
 			client,
 		);
 		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text).toContain("Unknown provider profile");
+		expect(expectTextContent(result)).toContain("Unknown provider profile");
 	});
 });

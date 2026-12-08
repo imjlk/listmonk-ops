@@ -1,5 +1,6 @@
 import type { ListmonkClient } from "@listmonk-ops/openapi";
 import { describe, expect, mock, test } from "bun:test";
+import { okResponse } from "./helpers/listmonk-responses";
 import {
 	computeTransactionalTargetHash,
 	getTransactionalOperationByMcpName,
@@ -205,9 +206,9 @@ describe("transactional operations", () => {
 					from_email: fromEmail,
 				}),
 			).rejects.toEqual(
-				expect.objectContaining<Partial<OperationInputError>>({
+				expect.objectContaining({
 					name: "OperationInputError",
-				}),
+				} satisfies Partial<OperationInputError>),
 			);
 		}
 		expect(send).not.toHaveBeenCalled();
@@ -246,11 +247,11 @@ describe("transactional operations", () => {
 		await expect(
 			invokeSendTransactionalOperation(context(send), { template_id: 3 }),
 		).rejects.toEqual(
-			expect.objectContaining<Partial<OperationInputError>>({
+			expect.objectContaining({
 				name: "OperationInputError",
 				message:
 					"Invalid parameter input: Exactly one of subscriber_email or subscriber_id is required (provide one, not both)",
-			}),
+			} satisfies Partial<OperationInputError>),
 		);
 		// Both provided → also rejected.
 		await expect(
@@ -260,11 +261,11 @@ describe("transactional operations", () => {
 				subscriber_id: 42,
 			}),
 		).rejects.toEqual(
-			expect.objectContaining<Partial<OperationInputError>>({
+			expect.objectContaining({
 				name: "OperationInputError",
 				message:
 					"Invalid parameter input: Exactly one of subscriber_email or subscriber_id is required (provide one, not both)",
-			}),
+			} satisfies Partial<OperationInputError>),
 		);
 		expect(send).not.toHaveBeenCalled();
 	});
@@ -288,9 +289,9 @@ describe("transactional operations", () => {
 					headers: [{ "X-Evil": value }],
 				}),
 			).rejects.toEqual(
-				expect.objectContaining<Partial<OperationInputError>>({
+				expect.objectContaining({
 					name: "OperationInputError",
-				}),
+				} satisfies Partial<OperationInputError>),
 			);
 		}
 		expect(send).not.toHaveBeenCalled();
@@ -313,9 +314,9 @@ describe("transactional operations", () => {
 					subject,
 				}),
 			).rejects.toEqual(
-				expect.objectContaining<Partial<OperationInputError>>({
+				expect.objectContaining({
 					name: "OperationInputError",
-				}),
+				} satisfies Partial<OperationInputError>),
 			);
 		}
 		expect(send).not.toHaveBeenCalled();
@@ -357,9 +358,9 @@ describe("transactional operations", () => {
 					headers: [{ [protectedName]: "value" }],
 				}),
 			).rejects.toEqual(
-				expect.objectContaining<Partial<OperationInputError>>({
+				expect.objectContaining({
 					name: "OperationInputError",
-				}),
+				} satisfies Partial<OperationInputError>),
 			);
 		}
 		expect(send).not.toHaveBeenCalled();
@@ -385,9 +386,9 @@ describe("transactional operations", () => {
 					headers: [{ [invalidName]: "value" }],
 				}),
 			).rejects.toEqual(
-				expect.objectContaining<Partial<OperationInputError>>({
+				expect.objectContaining({
 					name: "OperationInputError",
-				}),
+				} satisfies Partial<OperationInputError>),
 			);
 		}
 		expect(send).not.toHaveBeenCalled();
@@ -421,9 +422,9 @@ describe("transactional operations", () => {
 				altbody: "",
 			}),
 		).rejects.toEqual(
-			expect.objectContaining<Partial<OperationInputError>>({
+			expect.objectContaining({
 				name: "OperationInputError",
-			}),
+			} satisfies Partial<OperationInputError>),
 		);
 		expect(send).not.toHaveBeenCalled();
 	});
@@ -437,11 +438,11 @@ describe("transactional operations", () => {
 				subscriber_id: 42,
 			}),
 		).rejects.toEqual(
-			expect.objectContaining<Partial<OperationExecutionError>>({
+			expect.objectContaining({
 				name: "OperationExecutionError",
 				operationId: "transactional.send",
 				message: "Failed to send transactional message: smtp unavailable",
-			}),
+			} satisfies Partial<OperationExecutionError>),
 		);
 	});
 
@@ -515,9 +516,9 @@ describe("transactional operations", () => {
 					idempotency_key: invalidKey,
 				}),
 			).rejects.toEqual(
-				expect.objectContaining<Partial<OperationInputError>>({
+				expect.objectContaining({
 					name: "OperationInputError",
-				}),
+				} satisfies Partial<OperationInputError>),
 			);
 		}
 		expect(send).not.toHaveBeenCalled();
@@ -602,19 +603,21 @@ describe("transactional idempotency wrapper integration", () => {
 				data: { order_id: "OPS-2" },
 			}),
 		).rejects.toEqual(
-			expect.objectContaining<Partial<OperationInputError>>({
+			expect.objectContaining({
 				name: "OperationInputError",
 				message: expect.stringContaining("already associated with a different payload"),
-			}),
+			} satisfies Partial<OperationInputError>),
 		);
 		// Only the first call reached Listmonk.
 		expect(send).toHaveBeenCalledTimes(1);
 	});
 
 	test("records an ambiguous transport failure as unknown and blocks auto-retry", async () => {
-		const send = mock(async () => {
-			throw new Error("fetch failed: ECONNRESET");
-		}) as unknown as TransactionalClient["transactional"]["send"];
+		const send = mock<TransactionalClient["transactional"]["send"]>(
+			async () => {
+				throw new Error("fetch failed: ECONNRESET");
+			},
+		);
 		const ctx = contextWithStore(send);
 
 		await expect(
@@ -632,11 +635,7 @@ describe("transactional idempotency wrapper integration", () => {
 
 		// A second attempt with the same key must NOT auto-retry; it surfaces
 		// a reconcile-required error because the prior record is `unknown`.
-		send.mockImplementation(
-			async () => ({ data: true }) as unknown as Awaited<
-				ReturnType<TransactionalClient["transactional"]["send"]>
-			>,
-		);
+		send.mockImplementation(async () => okResponse(true));
 		await expect(
 			invokeSendTransactionalOperation(ctx, {
 				template_id: 3,
@@ -688,9 +687,11 @@ describe("transactional idempotency wrapper integration", () => {
 		// persist it as `failed` or a retry would replay the stored error and
 		// suppress the message for the TTL window. The claim stays pending
 		// and a retry can dispatch once the outage clears.
-		const send = mock(async () => {
-			throw new Error("connect ECONNREFUSED 127.0.0.1:9000");
-		}) as unknown as TransactionalClient["transactional"]["send"];
+		const send = mock<TransactionalClient["transactional"]["send"]>(
+			async () => {
+				throw new Error("connect ECONNREFUSED 127.0.0.1:9000");
+			},
+		);
 		const ctx = contextWithStore(send);
 
 		await expect(
@@ -702,11 +703,7 @@ describe("transactional idempotency wrapper integration", () => {
 		).rejects.toThrow(/ECONNREFUSED/);
 
 		// A retry after the outage clears must dispatch again (not replay).
-		send.mockImplementation(
-			async () => ({ data: true }) as unknown as Awaited<
-				ReturnType<TransactionalClient["transactional"]["send"]>
-			>,
-		);
+		send.mockImplementation(async () => okResponse(true));
 		const retry = await invokeSendTransactionalOperation(ctx, {
 			template_id: 3,
 			subscriber_id: 42,
@@ -724,9 +721,11 @@ describe("transactional idempotency wrapper integration", () => {
 		// generated client failed to parse it (SyntaxError). The message
 		// may have been delivered, so the wrapper must NOT release the
 		// claim — it records `unknown` so auto-retry stays blocked.
-		const send = mock(async () => {
-			throw new SyntaxError("Unexpected end of JSON input");
-		}) as unknown as TransactionalClient["transactional"]["send"];
+		const send = mock<TransactionalClient["transactional"]["send"]>(
+			async () => {
+				throw new SyntaxError("Unexpected end of JSON input");
+			},
+		);
 		const ctx = contextWithStore(send);
 
 		await expect(
@@ -743,11 +742,7 @@ describe("transactional idempotency wrapper integration", () => {
 		);
 
 		// A retry must NOT re-dispatch; the prior record is `unknown`.
-		send.mockImplementation(
-			async () => ({ data: true }) as unknown as Awaited<
-				ReturnType<TransactionalClient["transactional"]["send"]>
-			>,
-		);
+		send.mockImplementation(async () => okResponse(true));
 		await expect(
 			invokeSendTransactionalOperation(ctx, {
 				template_id: 3,

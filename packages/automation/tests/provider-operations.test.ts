@@ -19,6 +19,7 @@ import {
 	ProviderCredentialLeakError,
 	providerProfileSchema,
 	type ProviderDnsResolver,
+	type ProviderInspectionContext,
 	type ProviderInspector,
 	type ProviderOperationContext,
 	type ProviderProfile,
@@ -115,10 +116,49 @@ const dns: ProviderDnsResolver = {
 	},
 };
 
-function context(
-	overrides: Partial<ProviderOperationContext> = {},
-): ProviderOperationContext {
+type ProviderClient = NonNullable<ProviderOperationContext["client"]>;
+
+/**
+ * Provider diagnostics only read Listmonk settings and bounces, so client
+ * stubs implement `settings.get` and `bounce.list` alone.
+ */
+type ProviderClientStub = {
+	settings: Pick<ProviderClient["settings"], "get">;
+	bounce: Pick<ProviderClient["bounce"], "list">;
+};
+
+type ProviderContextOverrides = Omit<
+	Partial<ProviderOperationContext>,
+	"client"
+> & { client?: ProviderClientStub | undefined };
+
+function unusedClientMethod(name: string): () => never {
+	return () => {
+		throw new Error(`Provider diagnostics must not call ${name}`);
+	};
+}
+
+/** Completes a stub with the methods diagnostics must never call. */
+function providerClient(stub: ProviderClientStub): ProviderClient {
 	return {
+		settings: {
+			update: unusedClientMethod("settings.update"),
+			testSmtp: unusedClientMethod("settings.testSmtp"),
+			...stub.settings,
+		},
+		bounce: {
+			getById: unusedClientMethod("bounce.getById"),
+			delete: unusedClientMethod("bounce.delete"),
+			deleteById: unusedClientMethod("bounce.deleteById"),
+			...stub.bounce,
+		},
+	};
+}
+
+function context(
+	overrides: ProviderContextOverrides = {},
+): ProviderOperationContext {
+	const { client, ...resolved }: ProviderContextOverrides = {
 		profiles: [profile],
 		createInspector: () => inspector(),
 		now: () => fixedNow,
@@ -166,6 +206,7 @@ function context(
 		},
 		...overrides,
 	};
+	return { ...resolved, client: client && providerClient(client) };
 }
 
 /**
@@ -273,7 +314,7 @@ function listmonk62ProviderSettings() {
 
 function contextWithSettings(
 	settings: Readonly<Record<string, unknown>>,
-	overrides: Partial<ProviderOperationContext> = {},
+	overrides: ProviderContextOverrides = {},
 ): ProviderOperationContext {
 	return context({
 		client: {
@@ -286,6 +327,17 @@ function contextWithSettings(
 		},
 		...overrides,
 	});
+}
+
+/**
+ * The resolved context an operation hands to `inspectProviderDns` once it has
+ * selected a profile. DNS inspection reads only `now`, `dns`, and
+ * `dnsInspectionTimeoutMs`.
+ */
+function inspectionContext(
+	overrides: Partial<ProviderInspectionContext> = {},
+): ProviderInspectionContext {
+	return { profiles: [profile], now: () => fixedNow, dns, ...overrides };
 }
 
 describe("provider and deliverability operations", () => {
@@ -2320,7 +2372,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			nestedProfile,
-			context({ profiles: [nestedProfile], dns: nestedDns }),
+			inspectionContext({ profiles: [nestedProfile], dns: nestedDns }),
 			await inspector().inspectIdentity(),
 		);
 		expect(output.checks).toContainEqual(
@@ -2364,7 +2416,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			nestedProfile,
-			context({ profiles: [nestedProfile], dns: nestedDns }),
+			inspectionContext({ profiles: [nestedProfile], dns: nestedDns }),
 			await inspector().inspectIdentity(),
 		);
 		expect(output.checks).toContainEqual(
@@ -2408,7 +2460,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			nestedProfile,
-			context({ profiles: [nestedProfile], dns: nestedDns }),
+			inspectionContext({ profiles: [nestedProfile], dns: nestedDns }),
 			await inspector().inspectIdentity(),
 		);
 		expect(output.checks).toContainEqual(
@@ -2456,7 +2508,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			parentProfile,
-			context({ profiles: [parentProfile], dns: strictDkimDns }),
+			inspectionContext({ profiles: [parentProfile], dns: strictDkimDns }),
 			parentIdentity,
 			"news.example.com",
 		);
@@ -2492,7 +2544,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			profile,
-			context({ dns: noMailFromDns }),
+			inspectionContext({ dns: noMailFromDns }),
 			noMailFromIdentity,
 		);
 		expect(output).not.toHaveProperty("mail_from_domain");
@@ -2559,7 +2611,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			profile,
-			context({ dns: trackingDns }),
+			inspectionContext({ dns: trackingDns }),
 			await inspector().inspectIdentity(),
 			"",
 		);
@@ -2783,7 +2835,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({ profiles: [smtpProfile], dns: genericDns }),
+			inspectionContext({ profiles: [smtpProfile], dns: genericDns }),
 		);
 		expect(output.checks).toContainEqual(
 			expect.objectContaining({ id: "dns.spf", status: "pass" }),
@@ -2857,7 +2909,7 @@ describe("provider and deliverability operations", () => {
 		] as const) {
 			const output = await inspectProviderDns(
 				smtpProfile,
-				context({
+				inspectionContext({
 					profiles: [smtpProfile],
 					dns: { ...baseDns, ...addressResolvers },
 				}),
@@ -2903,7 +2955,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({ profiles: [smtpProfile], dns: danglingSpfDns }),
+			inspectionContext({ profiles: [smtpProfile], dns: danglingSpfDns }),
 		);
 		expect(output.checks).toContainEqual(
 			expect.objectContaining({ id: "dns.spf", status: "fail" }),
@@ -2981,7 +3033,7 @@ describe("provider and deliverability operations", () => {
 			};
 			const output = await inspectProviderDns(
 				smtpProfile,
-				context({
+				inspectionContext({
 					profiles: [smtpProfile],
 					dns: authorizationDns,
 				}),
@@ -3041,7 +3093,7 @@ describe("provider and deliverability operations", () => {
 			};
 			const output = await inspectProviderDns(
 				smtpProfile,
-				context({
+				inspectionContext({
 					profiles: [smtpProfile],
 					dns: budgetDns,
 				}),
@@ -3098,7 +3150,7 @@ describe("provider and deliverability operations", () => {
 			};
 			const output = await inspectProviderDns(
 				smtpProfile,
-				context({
+				inspectionContext({
 					profiles: [smtpProfile],
 					dns: budgetDns,
 				}),
@@ -3162,7 +3214,7 @@ describe("provider and deliverability operations", () => {
 				};
 				const output = await inspectProviderDns(
 					smtpProfile,
-					context({
+					inspectionContext({
 						profiles: [smtpProfile],
 						dns: voidDns,
 					}),
@@ -3221,7 +3273,7 @@ describe("provider and deliverability operations", () => {
 			};
 			const output = await inspectProviderDns(
 				smtpProfile,
-				context({
+				inspectionContext({
 					profiles: [smtpProfile],
 					dns: evidenceDns,
 				}),
@@ -3262,7 +3314,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({ profiles: [smtpProfile], dns: nullMxDns }),
+			inspectionContext({ profiles: [smtpProfile], dns: nullMxDns }),
 		);
 		expect(output.checks).toContainEqual(
 			expect.objectContaining({
@@ -3322,7 +3374,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			chinaProfile,
-			context({ profiles: [chinaProfile], dns: chinaDns }),
+			inspectionContext({ profiles: [chinaProfile], dns: chinaDns }),
 			await inspector().inspectIdentity(),
 		);
 		expect(output.checks).toContainEqual(
@@ -3359,7 +3411,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({ profiles: [smtpProfile], dns: danglingDns }),
+			inspectionContext({ profiles: [smtpProfile], dns: danglingDns }),
 		);
 		expect(output.checks).toContainEqual(
 			expect.objectContaining({ id: "dns.dkim", status: "fail" }),
@@ -3402,7 +3454,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({ profiles: [smtpProfile], dns: directSpfDns }),
+			inspectionContext({ profiles: [smtpProfile], dns: directSpfDns }),
 		);
 		expect(output.checks).toContainEqual(
 			expect.objectContaining({ id: "dns.spf", status: "pass" }),
@@ -3425,7 +3477,7 @@ describe("provider and deliverability operations", () => {
 		) =>
 			inspectProviderDns(
 				makeProfile(expectedRange),
-				context({
+				inspectionContext({
 					profiles: [makeProfile(expectedRange)],
 					dns: {
 						async txt(name) {
@@ -3504,7 +3556,7 @@ describe("provider and deliverability operations", () => {
 		});
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({
+			inspectionContext({
 				profiles: [smtpProfile],
 				dns: {
 					async txt(name) {
@@ -3554,7 +3606,7 @@ describe("provider and deliverability operations", () => {
 		const inspectNested = (nestedRecord: string) =>
 			inspectProviderDns(
 				smtpProfile,
-				context({
+				inspectionContext({
 					profiles: [smtpProfile],
 					dns: {
 						async txt(name) {
@@ -3622,7 +3674,7 @@ describe("provider and deliverability operations", () => {
 		});
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({
+			inspectionContext({
 				profiles: [smtpProfile],
 				dns: {
 					async txt(name) {
@@ -3686,7 +3738,7 @@ describe("provider and deliverability operations", () => {
 		) =>
 			inspectProviderDns(
 				smtpProfile,
-				context({
+				inspectionContext({
 					profiles: [smtpProfile],
 					dns: {
 						async txt(name) {
@@ -3768,7 +3820,7 @@ describe("provider and deliverability operations", () => {
 		});
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({
+			inspectionContext({
 				profiles: [smtpProfile],
 				dns: {
 					async txt(name) {
@@ -3837,7 +3889,7 @@ describe("provider and deliverability operations", () => {
 		});
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({
+			inspectionContext({
 				profiles: [smtpProfile],
 				dns: {
 					async txt(name) {
@@ -3893,7 +3945,7 @@ describe("provider and deliverability operations", () => {
 		});
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({
+			inspectionContext({
 				profiles: [smtpProfile],
 				dns: {
 					async txt(name) {
@@ -3950,7 +4002,7 @@ describe("provider and deliverability operations", () => {
 		let macroQueries = 0;
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({
+			inspectionContext({
 				profiles: [smtpProfile],
 				dns: {
 					async txt(name) {
@@ -4006,7 +4058,7 @@ describe("provider and deliverability operations", () => {
 		});
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({
+			inspectionContext({
 				profiles: [smtpProfile],
 				dns: {
 					async txt(name) {
@@ -4053,7 +4105,7 @@ describe("provider and deliverability operations", () => {
 		});
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({
+			inspectionContext({
 				profiles: [smtpProfile],
 				dns: {
 					async txt(name) {
@@ -4119,7 +4171,7 @@ describe("provider and deliverability operations", () => {
 		};
 		const output = await inspectProviderDns(
 			smtpProfile,
-			context({ profiles: [smtpProfile], dns: unverifiedSpfDns }),
+			inspectionContext({ profiles: [smtpProfile], dns: unverifiedSpfDns }),
 		);
 		expect(output.healthy).toBe(false);
 		expect(output.checks).toContainEqual(
@@ -4332,7 +4384,7 @@ describe("provider profile loader", () => {
 		let cnameLookups = 0;
 		const output = await inspectProviderDns(
 			longDomainProfile,
-			context({
+			inspectionContext({
 				profiles: [longDomainProfile],
 				dns: {
 					async txt(name) {

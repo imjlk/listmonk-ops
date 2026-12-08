@@ -30,7 +30,7 @@ const dryRunOperation = defineOperation({
 		targetPhase: "test-fixture",
 		expiresOn: "2099-12-31",
 	},
-	execute: async () => ({ ok: true }),
+	execute: async () => ({ ok: true as const }),
 });
 
 describe("operation execution policy", () => {

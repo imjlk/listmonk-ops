@@ -79,9 +79,15 @@ type IntegrationLike = {
 	autoDeployWinner: (campaignId: number) => Promise<void>;
 };
 
+// Adoption-rejection tests omit `onCreate`: they must fail before any winner
+// campaign is created, so reaching creation throws instead.
+function unexpectedWinnerCreation(): number {
+	throw new Error("unexpected winner campaign creation");
+}
+
 function integrationWith(
 	tagged: Array<{ id: number; tags: string[]; status?: string }>,
-	onCreate: () => number,
+	onCreate: () => number = unexpectedWinnerCreation,
 ): IntegrationLike {
 	return {
 		findCampaignsByTestTag: async () =>

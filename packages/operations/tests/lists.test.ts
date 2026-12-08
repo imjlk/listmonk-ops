@@ -4,6 +4,7 @@ import type {
 } from "@listmonk-ops/common";
 import type { ListmonkClient } from "@listmonk-ops/openapi";
 import { createInMemoryResourceCreateStore } from "./helpers/resource-create-store.js";
+import { okResponse } from "./helpers/listmonk-responses";
 import { describe, expect, mock, test } from "bun:test";
 import {
 	createListOperation,
@@ -285,9 +286,9 @@ describe("subscriber-list operations", () => {
 		const create = mock(async () => ({
 			data: { id: 31, name: "Keyed" },
 		})) as unknown as ListClient["list"]["create"];
-		const getById = mock(async () => ({
-			data: { id: 31, name: "Keyed" },
-		})) as unknown as ListClient["list"]["getById"];
+		const getById = mock<ListClient["list"]["getById"]>(async () =>
+			okResponse({ id: 31, name: "Keyed" }),
+		);
 		const hash = (value: string) => `hash:${value}`;
 		const ctx = {
 			client: { list: { create, getById } } as unknown as Pick<
@@ -631,11 +632,11 @@ describe("subscriber-list operations", () => {
 		);
 
 		await expect(invocation).rejects.toEqual(
-			expect.objectContaining<Partial<OperationExecutionError>>({
+			expect.objectContaining({
 				name: "OperationExecutionError",
 				operationId: "lists.update",
 				message: "Failed to update list: conflict",
-			}),
+			} satisfies Partial<OperationExecutionError>),
 		);
 	});
 
@@ -738,10 +739,10 @@ describe("subscriber-list operations", () => {
 		await expect(
 			invokeGetListOperation(context({}), {}),
 		).rejects.toEqual(
-			expect.objectContaining<Partial<OperationInputError>>({
+			expect.objectContaining({
 				name: "OperationInputError",
 				message: "Missing required parameter: id",
-			}),
+			} satisfies Partial<OperationInputError>),
 		);
 	});
 });

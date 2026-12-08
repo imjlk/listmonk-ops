@@ -6,9 +6,11 @@ import {
 	createOutboundWebhookEndpoint,
 	dispatchOutboundWebhooks,
 	enqueueOperationLifecycleEvent,
+	type OutboundWebhookMutationOptions,
 	WebhookDispatchFailureError,
 } from "../src/outbound-webhooks";
 import { executeWebhookDispatchOperation } from "../src/webhook-operations";
+import { fetchStub } from "./support/fetch-stub";
 
 const directories: string[] = [];
 
@@ -36,26 +38,35 @@ async function enqueueDueDeliveries(
 	count: number,
 ): Promise<string[]> {
 	const ids: string[] = [];
+	// The lifecycle helper forwards these options to
+	// enqueueOutboundWebhookEvent, which schedules each delivery at `now`.
+	const options: OutboundWebhookMutationOptions = {
+		path,
+		now: new Date("2026-08-01T09:00:00.000Z"),
+	};
 	for (let index = 0; index < count; index += 1) {
 		const event = await enqueueOperationLifecycleEvent(
 			{
 				executionId: `exec-${index}-${Math.random().toString(36).slice(2, 8)}`,
+				surface: "cli",
 				operationId: `lists.list`,
 				event: "succeeded",
+				confirmationRequired: false,
+				confirmed: false,
+				dryRun: false,
 				at: new Date("2026-08-01T09:00:00.000Z").toISOString(),
 			},
-			{ path, now: new Date("2026-08-01T09:00:00.000Z") },
+			options,
 		);
 		ids.push(...event.deliveryIds);
 	}
 	return ids;
 }
 
-const okFetcher = (async () =>
-	new Response("ok", { status: 200 })) as unknown as typeof fetch;
-const refusedFetcher = (async () => {
+const okFetcher = fetchStub(async () => new Response("ok", { status: 200 }));
+const refusedFetcher = fetchStub(async () => {
 	throw new Error("connection refused");
-}) as unknown as typeof fetch;
+});
 
 describe("webhook tick echoed-set recovery", () => {
 	afterEach(async () => {
@@ -142,6 +153,7 @@ describe("webhook tick echoed-set recovery", () => {
 		const path = await createStorePath();
 		await createHookEndpoint(path);
 		const ids = await enqueueDueDeliveries(path, 1);
+		expect(ids).toHaveLength(1);
 		const now = new Date("2026-08-01T09:00:05.000Z");
 
 		await expect(
@@ -151,8 +163,8 @@ describe("webhook tick echoed-set recovery", () => {
 				fetcher: okFetcher,
 				resolveSecret: () => "whsec",
 				recoveryClaims: [
-					{ id: ids[0], attemptCount: 0 },
-					{ id: ids[0], attemptCount: 0 },
+					{ id: ids[0]!, attemptCount: 0 },
+					{ id: ids[0]!, attemptCount: 0 },
 				],
 			}),
 		).rejects.toThrow(/unique delivery ids/);
@@ -162,6 +174,7 @@ describe("webhook tick echoed-set recovery", () => {
 		const path = await createStorePath();
 		await createHookEndpoint(path);
 		const ids = await enqueueDueDeliveries(path, 1);
+		expect(ids).toHaveLength(1);
 		const now = new Date("2026-08-01T09:00:05.000Z");
 
 		// The first attempt fails: the delivery moves to retry at attempt
@@ -181,7 +194,7 @@ describe("webhook tick echoed-set recovery", () => {
 			now,
 			fetcher: okFetcher,
 			resolveSecret: () => "whsec",
-			recoveryClaims: [{ id: ids[0], attemptCount: 1 }],
+			recoveryClaims: [{ id: ids[0]!, attemptCount: 1 }],
 		});
 		expect(pending).toMatchObject({
 			requested: 1,
@@ -226,6 +239,7 @@ describe("webhook tick echoed-set recovery", () => {
 		const path = await createStorePath();
 		await createHookEndpoint(path);
 		const ids = await enqueueDueDeliveries(path, 1);
+		expect(ids).toHaveLength(1);
 		const now = new Date("2026-08-01T09:00:05.000Z");
 
 		let sabotaged = false;
@@ -234,7 +248,7 @@ describe("webhook tick echoed-set recovery", () => {
 			await dispatchOutboundWebhooks({
 				store: { path },
 				now,
-				fetcher: (async () => {
+				fetcher: fetchStub(async () => {
 					if (!sabotaged) {
 						sabotaged = true;
 						// Break the store after the claim but before the
@@ -244,7 +258,7 @@ describe("webhook tick echoed-set recovery", () => {
 						await mkdir(path);
 					}
 					return new Response("ok", { status: 200 });
-				}) as unknown as typeof fetch,
+				}),
 				resolveSecret: () => "whsec",
 			});
 		} catch (error) {
@@ -254,7 +268,7 @@ describe("webhook tick echoed-set recovery", () => {
 		expect(failure).toBeInstanceOf(WebhookDispatchFailureError);
 		const dispatchFailure = failure as WebhookDispatchFailureError;
 		expect(dispatchFailure.claimSteps).toEqual([
-			{ id: ids[0], attemptCount: 1 },
+			{ id: ids[0]!, attemptCount: 1 },
 		]);
 		expect(dispatchFailure.toStructuredDetails()).toEqual({
 			recovery_set: [{ delivery_id: ids[0], attempt_count: 1 }],

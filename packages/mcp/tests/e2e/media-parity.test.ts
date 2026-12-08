@@ -4,6 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createMCPTestSuite } from "../mcp-helper.js";
 import { buildTestName, createTestClient, TEST_CONFIG } from "../setup.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 const TESTS_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(TESTS_DIRECTORY, "../../../..");
@@ -306,7 +307,7 @@ describe("Media CLI and MCP parity", () => {
 				id: mcpFixture.id,
 				deleted: true,
 			});
-			expect(mcpDeletion.content[0]?.text).toBe(
+			expect(expectTextContent(mcpDeletion)).toBe(
 				"Media file deleted successfully",
 			);
 			await assertMediaDeleted(mcpFixture.id);

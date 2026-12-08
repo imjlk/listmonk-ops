@@ -34,6 +34,10 @@ const WRITE_OR_DDL =
 	/\b(insert|update|delete|merge|create|alter|drop|truncate|grant|revoke|lock|pg_advisory\w*|pg_try_advisory\w*)\b/i;
 
 type Rows = Record<string, Record<string, unknown>[]>;
+type SequenceRows = Record<
+	"sequence_definitions" | "sequence_enrollments" | "sequence_workers",
+	Record<string, unknown>[]
+>;
 interface FakeOptions {
 	version?: string | null;
 	missing?: string[];
@@ -42,7 +46,7 @@ interface FakeOptions {
 	fail?: Error;
 }
 
-const sequenceRows = (): Rows => ({
+const sequenceRows = (): SequenceRows => ({
 	sequence_definitions: [{ id: definitionId, status: "active" }],
 	sequence_enrollments: [
 		{
@@ -455,7 +459,7 @@ describe("ops health against a real Postgres database", () => {
 			expect(component).toMatchObject({ backend: "postgres", availability: "unavailable", severity: "unknown" });
 			expect(component.findings[0]?.code).toBe("schema_missing");
 		}
-		expect((await snapshot(direct!)).namespaces).toEqual([]);
+		expect((await snapshot(direct!)).namespaces).toEqual<{ name: string }[]>([]);
 	});
 
 	postgresTest("seeded runtime state is summarized from real tables without changing rows, relations or locks", async () => {

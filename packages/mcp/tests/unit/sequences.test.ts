@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createListmonkMCPServer } from "../../src/server";
 import type { CallToolRequest } from "../../src/types/mcp";
+import { expectTextContent } from "../support/tool-result";
 
 const directories: string[] = [];
 
@@ -183,7 +184,7 @@ describe("MCP sequence tools", () => {
 			request("listmonk_sequences_reconcile"),
 		);
 		expect(blockedReconcile.isError).toBe(true);
-		expect(blockedReconcile.content[0]?.text).toContain(
+		expect(expectTextContent(blockedReconcile)).toContain(
 			"requires explicit confirmation",
 		);
 		const preview = await server.callTool(
@@ -202,7 +203,7 @@ describe("MCP sequence tools", () => {
 			request("listmonk_sequences_delete", { id, confirm: true }),
 		);
 		expect(blockedDelete.isError).toBe(true);
-		expect(blockedDelete.content[0]?.text).toContain(
+		expect(expectTextContent(blockedDelete)).toContain(
 			"non-terminal enrollments",
 		);
 	});

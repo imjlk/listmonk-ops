@@ -19,6 +19,7 @@ import {
 	inspectPostgresRuntimeSchemaForReads,
 	POSTGRES_READ_ONLY_SCHEMAS,
 	PostgresReadOnlyError,
+	type PostgresReadOnlyErrorCode,
 	type PostgresReadOnlySchemaComponent,
 	type PostgresReadOnlyTransactionRunner,
 	PostgresRuntimeSchemaError,
@@ -390,7 +391,7 @@ describe("read-only Postgres client over an injected runner", () => {
 	test("classifies failures into fixed codes without leaking error text", async () => {
 		const secret = "postgres://user:hunter2@db.internal:5432/private";
 		expect(classifyPostgresReadOnlyError("not an error").code).toBe("postgres_read_failed");
-		const cases: Array<[Error, string]> = [
+		const cases: Array<[Error, PostgresReadOnlyErrorCode]> = [
 			[Object.assign(new Error(`canceled ${secret}`), { code: "57014" }), "postgres_timeout"],
 			[Object.assign(new Error(secret), { code: "55P03" }), "postgres_timeout"],
 			// The server ends the session at its idle-in-transaction or transaction timeout.
@@ -744,7 +745,7 @@ describe("read-only Postgres client over an injected runner", () => {
 							: createServer({ allowHalfOpen: true }, (socket) => {
 									held.push(socket);
 									socket.on("error", () => {});
-									socket.once("data", (chunk) => {
+									socket.once("data", (chunk: Buffer) => {
 										received.push(chunk.length >= 8 && chunk.readInt32BE(4) === 80_877_103 ? "sslrequest" : "other");
 										socket.write("S");
 										const secure = new TLSSocket(socket, { ...tls, isServer: true });
@@ -1161,7 +1162,7 @@ describe("read-only Postgres inspection against a real database", () => {
 					callback(async (text, parameters) =>
 						(await transaction.unsafe(text, [...parameters] as never[])) as unknown as Record<string, unknown>[],
 					),
-				) as Promise<never>,
+				) as postgres.Leasing<never>,
 			end: async () => {},
 		});
 		try {

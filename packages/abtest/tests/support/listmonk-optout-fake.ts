@@ -3,6 +3,60 @@ import type { AbTest } from "../../src/types";
 
 export type MembershipStatus = "unconfirmed" | "confirmed" | "unsubscribed";
 
+/** A `lists` entry of a subscriber row the fake serves. */
+export interface FakeMembershipRow {
+	id: number;
+	subscription_status: MembershipStatus;
+	subscription_created_at?: string;
+	subscription_updated_at?: string;
+	name: string;
+}
+
+/** A subscriber row the fake serves. */
+export interface FakeSubscriberRow {
+	id: number;
+	uuid: string;
+	email: string;
+	status: string;
+	lists?: FakeMembershipRow[];
+}
+
+/** The payload of a subscriber page the fake serves. */
+export interface FakeSubscriberPage {
+	results: FakeSubscriberRow[];
+	total: number;
+	page: number;
+	per_page: number;
+}
+
+type RawSubscriberResult = Awaited<
+	ReturnType<NonNullable<ListmonkClient["subscriber"]["listRaw"]>>
+>;
+
+/**
+ * The page of a raw subscriber read the fake answered, or `undefined` for its
+ * error envelope. The client types this payload `unknown`; the fake always
+ * serves a {@link FakeSubscriberPage}.
+ */
+export function fakeSubscriberPage(
+	response: RawSubscriberResult,
+): FakeSubscriberPage | undefined {
+	return "data" in response ? (response.data as FakeSubscriberPage) : undefined;
+}
+
+/**
+ * The payload of a client result; an error envelope fails the test. The error
+ * key decides, because a failed `list` result also carries an empty page.
+ */
+export function expectData<T>(result: { data: T } | { error: unknown }): T {
+	if ("error" in result) {
+		throw new Error(
+			`expected a data response, got error ${JSON.stringify(result.error)}`,
+		);
+	}
+	return result.data;
+}
+
 export interface FakeListmonkOptions {
 	/** An API user without permission on the list: Listmonk drops the filter. */
 	ignoreListFilter?: boolean;
@@ -102,7 +156,7 @@ export function createFakeListmonk(options: FakeListmonkOptions = {}) {
 								memberships.get(id)?.get(listId)?.status === status),
 					)
 					.sort((left, right) => right - left);
-				const results = matched
+				const results: FakeSubscriberRow[] = matched
 					.slice((page - 1) * perPage, page * perPage)
 					.map((id) => ({
 						id,

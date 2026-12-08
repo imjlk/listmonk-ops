@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { loadStoredAbTests } from "@listmonk-ops/abtest";
 import type { ListmonkClient } from "@listmonk-ops/openapi";
 import { handleAbTestTools } from "../../src/handlers/abtest.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 let tempDir: string | undefined;
 let previousStorePath: string | undefined;
@@ -108,7 +109,7 @@ describe("mcp abtest persistence", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		expect(result.content?.[0]?.text).toContain("campaign creation failed");
+		expect(expectTextContent(result)).toContain("campaign creation failed");
 		// Intent-first creation persists the resumable intent (replay key and
 		// payload) even when provisioning fails, so a retry resumes it.
 		expect(existsSync(storePath)).toBe(true);

@@ -92,7 +92,7 @@ async function deleteImportedSubscriber(email: string): Promise<void> {
 		});
 		for (const subscriber of listed.data?.results ?? []) {
 			if (subscriber.email === email) {
-				await createTestClient().subscriber.deleteById({
+				await createTestClient().subscriber.delete({
 					path: { id: subscriber.id as number },
 				});
 			}

@@ -56,7 +56,9 @@ function recorded<T extends object>(
 	names: readonly (keyof T & string)[],
 	calls: string[],
 ): T {
-	const wrapped: Record<string, unknown> = { ...target };
+	// Spread through `object`: a generic `T` has no string index signature.
+	const source: object = target;
+	const wrapped: Record<string, unknown> = { ...source };
 	for (const name of names) {
 		const method = target[name] as (...args: unknown[]) => unknown;
 		wrapped[name] = (...args: unknown[]) => {

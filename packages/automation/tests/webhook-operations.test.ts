@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +34,7 @@ import {
 	enqueueOutboundWebhookEvent,
 	getOutboundWebhookEndpoint,
 } from "../src/outbound-webhooks";
+import { fetchStub } from "./support/fetch-stub";
 
 const directories: string[] = [];
 
@@ -44,8 +45,8 @@ async function createContext() {
 	directories.push(directory);
 	return {
 		store: { path: join(directory, "webhooks.json") },
-		fetcher: mock(async () => new Response(null, { status: 204 })) as typeof fetch,
-		resolveSecret: () => "test-secret",
+		fetcher: fetchStub(async () => new Response(null, { status: 204 })),
+		resolveSecret: (): string | undefined => "test-secret",
 	};
 }
 
@@ -79,7 +80,7 @@ describe("webhook shared operations", () => {
 			"webhooks.circuit.reset",
 		]);
 		for (const operation of webhookOperations) {
-			expect(operation.spec?.id).toBe(operation.id);
+			expect(operation.spec?.id).toBe<string>(operation.id);
 			expect(operation.specMigration).toBeUndefined();
 		}
 		expect(
@@ -121,7 +122,7 @@ describe("webhook shared operations", () => {
 		});
 
 		await invokeWebhookDispatchOperation(
-			{ ...context, fetcher: mock(async () => new Response(null, { status: 400 })) as typeof fetch },
+			{ ...context, fetcher: fetchStub(async () => new Response(null, { status: 400 })) },
 			{ limit: 10 },
 		);
 		const deadLetters = await invokeWebhookDlqListOperation(context, {});
@@ -367,9 +368,9 @@ describe("webhook shared operations", () => {
 		await invokeWebhookDispatchOperation(
 			{
 				...context,
-				fetcher: mock(
+				fetcher: fetchStub(
 					async () => new Response(null, { status: 400 }),
-				) as typeof fetch,
+				),
 			},
 			{ limit: 10 },
 		);
@@ -389,7 +390,7 @@ describe("webhook shared operations", () => {
 			dry_run: true,
 			before,
 		});
-		expect(preview.ids).toEqual([deliveryId]);
+		expect(preview.ids).toEqual([deliveryId!]);
 
 		const deleted = await invokeWebhookPruneOperation(context, {
 			before,
@@ -401,7 +402,7 @@ describe("webhook shared operations", () => {
 			deleted: 1,
 			dry_run: false,
 			before,
-			ids: [deliveryId],
+			ids: [deliveryId!],
 		});
 
 		const retried = await invokeWebhookPruneOperation(context, {
@@ -467,9 +468,9 @@ describe("webhook shared operations", () => {
 		await invokeWebhookDispatchOperation(
 			{
 				...context,
-				fetcher: mock(
+				fetcher: fetchStub(
 					async () => new Response(null, { status: 400 }),
-				) as typeof fetch,
+				),
 			},
 			{ limit: 10 },
 		);

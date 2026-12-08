@@ -54,7 +54,7 @@ async function fixture(lists: Record<string, unknown>[], optin = "double", scope
 				data: { id: path.list_id, optin: state.optin },
 			}),
 		},
-	} as unknown as SequenceExecutionContext["client"];
+	} as unknown as Required<SequenceExecutionContext["client"]>;
 	const now = new Date();
 	const definition = await repository.createDefinition(
 		createSequenceDefinition(

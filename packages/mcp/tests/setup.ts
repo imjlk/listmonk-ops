@@ -339,10 +339,9 @@ export async function cleanupTestData() {
 			}
 		}
 
-		// Clean up tagged test templates.
-		const templates = await client.template.list({
-			query: { page: 1, per_page: CLEANUP_PAGE_SIZE },
-		});
+		// Clean up tagged test templates. Listmonk returns every template in one
+		// unpaginated response and reads no paging parameters for them.
+		const templates = await client.template.list();
 		if (hasResponseError(templates)) {
 			throw new Error(formatError(templates.error));
 		}

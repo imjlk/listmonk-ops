@@ -1089,9 +1089,13 @@ describe("settings get operation", () => {
 
 describe("settings test-smtp operation", () => {
 	test("sends a real test message and returns the log lines", async () => {
-		const testSmtp = mock(async () => ({
-			data: ["line one", "line two"],
-		}));
+		// The client declares a bare boolean, but Listmonk 6.2 answers the test
+		// send with its SMTP log-buffer lines.
+		const testSmtp = mock(
+			async (
+				_options: Parameters<SettingsClient["settings"]["testSmtp"]>[0],
+			) => ({ data: ["line one", "line two"] }),
+		);
 
 		await expect(
 			invokeTestSmtpOperation(
@@ -1105,8 +1109,7 @@ describe("settings test-smtp operation", () => {
 			),
 		).resolves.toEqual({ sent: true, logs: ["line one", "line two"] });
 
-		const body = (testSmtp.mock.calls[0]?.[0] as { body: Record<string, unknown> })
-			.body;
+		const body = testSmtp.mock.calls[0]?.[0].body;
 		// The observed endpoint takes the server fields and the recipient
 		// flattened into one JSON body, with the email normalized.
 		expect(body).toMatchObject({

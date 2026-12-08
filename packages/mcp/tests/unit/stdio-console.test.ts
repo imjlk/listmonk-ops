@@ -17,11 +17,24 @@ function createCollector() {
 	return { stream, text: () => chunks.join("") };
 }
 
+type RoutedConsole = NonNullable<
+	Parameters<typeof routeConsoleStdoutToStderr>[0]
+>;
+
+/**
+ * A node:console instance writing both streams to `stream`. Bun's global
+ * `Console` type adds `write`, which the router never reads, so the instance
+ * is passed as that declared target type.
+ */
+function createTargetConsole(stream: Writable): RoutedConsole {
+	return new Console({ stdout: stream, stderr: stream }) as RoutedConsole;
+}
+
 describe("stdio console routing", () => {
 	test("routes every stdout-bound console method to stderr until restored", () => {
 		const stdout = createCollector();
 		const stderr = createCollector();
-		const target = new Console({ stdout: stdout.stream, stderr: stdout.stream });
+		const target = createTargetConsole(stdout.stream);
 		const original = target.log;
 
 		const restore = routeConsoleStdoutToStderr(target, stderr.stream);
@@ -74,7 +87,7 @@ describe("stdio console routing", () => {
 	test("skips a method the runtime console lacks instead of failing startup", () => {
 		const stdout = createCollector();
 		const stderr = createCollector();
-		const target = new Console({ stdout: stdout.stream, stderr: stdout.stream });
+		const target = createTargetConsole(stdout.stream);
 		const originalDirxml = target.dirxml;
 		const prototype = Console.prototype as unknown as { dirxml?: unknown };
 		const descriptor = Object.getOwnPropertyDescriptor(prototype, "dirxml");

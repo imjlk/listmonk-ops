@@ -6,6 +6,7 @@ import {
 	normalizeListmonkApiBaseUrl,
 	sendExternalTransactionalEmail,
 } from "../runtime";
+import { mockFetch } from "./support/mock-fetch";
 
 describe("Workers-compatible Listmonk runtime", () => {
 	test("normalizes origins and mounted paths to one API suffix", () => {
@@ -100,7 +101,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	test("sends one external message without subscriber persistence", async () => {
 		let captured: Request | undefined;
 		let capturedInit: RequestInit | undefined;
-		const fetch = mock(async (request: Request, init?: RequestInit) => {
+		const fetch = mockFetch(async (request: Request, init?: RequestInit) => {
 			captured = request;
 			capturedInit = init;
 			return Response.json({ data: true });
@@ -148,7 +149,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 
 	test("accepts a quoted display name as one From mailbox", async () => {
 		let captured: Request | undefined;
-		const fetch = mock(async (request: Request) => {
+		const fetch = mockFetch(async (request: Request) => {
 			captured = request;
 			return Response.json({ data: true });
 		});
@@ -173,7 +174,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 
 	test("accepts a compact display-name From mailbox", async () => {
 		let captured: Request | undefined;
-		const fetch = mock(async (request: Request) => {
+		const fetch = mockFetch(async (request: Request) => {
 			captured = request;
 			return Response.json({ data: true });
 		});
@@ -198,7 +199,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 
 	test("accepts quoted local parts and multibyte display names", async () => {
 		const captured: Request[] = [];
-		const fetch = mock(async (request: Request) => {
+		const fetch = mockFetch(async (request: Request) => {
 			captured.push(request);
 			return Response.json({ data: true });
 		});
@@ -240,7 +241,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("allows a single local-domain recipient for private Mailpit stacks", async () => {
-		const fetch = mock(async () => Response.json({ data: true }));
+		const fetch = mockFetch(async () => Response.json({ data: true }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://listmonk.internal",
 			username: "runtime",
@@ -258,7 +259,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("allows shared non-cyclic references in template data", async () => {
-		const fetch = mock(async () => Response.json({ data: true }));
+		const fetch = mockFetch(async () => Response.json({ data: true }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
@@ -280,7 +281,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 
 	test("snapshots top-level fields and validated data before sending", async () => {
 		let captured: Request | undefined;
-		const fetch = mock(async (request: Request) => {
+		const fetch = mockFetch(async (request: Request) => {
 			captured = request;
 			return Response.json({ data: true });
 		});
@@ -349,7 +350,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 
 	test("allows a literal toJSON template field without invoking it", async () => {
 		let captured: Request | undefined;
-		const fetch = mock(async (request: Request) => {
+		const fetch = mockFetch(async (request: Request) => {
 			captured = request;
 			return Response.json({ data: true });
 		});
@@ -373,7 +374,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 
 	test("keeps the generated client and factory fetch behind an opaque handle", async () => {
 		let captured: Request | undefined;
-		const fetch = mock(async (request: Request) => {
+		const fetch = mockFetch(async (request: Request) => {
 			captured = request;
 			return Response.json({ data: true });
 		});
@@ -408,7 +409,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("rejects a counterfeit runtime client before sending", async () => {
-		const fetch = mock(async () => Response.json({ data: true }));
+		const fetch = mockFetch(async () => Response.json({ data: true }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
@@ -428,7 +429,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("rejects invalid message fields before calling Listmonk", async () => {
-		const fetch = mock(async () => Response.json({ data: true }));
+		const fetch = mockFetch(async () => Response.json({ data: true }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
@@ -617,7 +618,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("serializes once and bounds the transactional body", async () => {
-		const fetch = mock(async () => Response.json({ data: true }));
+		const fetch = mockFetch(async () => Response.json({ data: true }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
@@ -712,7 +713,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("projects remote failures to bounded errors without recipient data", async () => {
-		const fetch = mock(async () =>
+		const fetch = mockFetch(async () =>
 			Response.json(
 				{ error: "delivery failed for private@example.com" },
 				{ status: 503 },
@@ -744,7 +745,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 			{ redirected: true, url: "https://evil.example/api/tx" },
 			{ redirected: false, url: "https://mail.example.com/api/other" },
 		]) {
-			const fetch = mock(async () => {
+			const fetch = mockFetch(async () => {
 				const response = Response.json({ data: true });
 				Object.defineProperties(response, {
 					redirected: { value: responseIdentity.redirected },
@@ -775,7 +776,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 
 	test("rejects manual redirect responses without replaying the message", async () => {
 		let capturedInit: RequestInit | undefined;
-		const fetch = mock(async (_request: Request, init?: RequestInit) => {
+		const fetch = mockFetch(async (_request: Request, init?: RequestInit) => {
 			capturedInit = init;
 			return new Response(null, {
 				headers: { Location: "https://evil.example/api/tx" },
@@ -805,7 +806,9 @@ describe("Workers-compatible Listmonk runtime", () => {
 
 	test("does not classify an HTTP error body as a local abort", async () => {
 		for (const name of ["AbortError", "TimeoutError"]) {
-			const fetch = mock(async () => Response.json({ name }, { status: 503 }));
+			const fetch = mockFetch(async () =>
+				Response.json({ name }, { status: 503 }),
+			);
 			const client = createListmonkRuntimeClient({
 				baseUrl: "https://mail.example.com",
 				username: "runtime",
@@ -828,7 +831,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("preserves HTTP status when an error response body cannot be read", async () => {
-		const fetch = mock(
+		const fetch = mockFetch(
 			async () =>
 				new Response(
 					new ReadableStream({
@@ -861,7 +864,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("redacts malformed successful response bodies", async () => {
-		const fetch = mock(async () =>
+		const fetch = mockFetch(async () =>
 			new Response('{"data":"private@example.com"', {
 				status: 200,
 				headers: { "content-type": "application/json" },
@@ -890,7 +893,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("preserves HTTP status when a successful response body cannot be read", async () => {
-		const fetch = mock(
+		const fetch = mockFetch(
 			async () =>
 				new Response(
 					new ReadableStream({
@@ -925,7 +928,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	test("bounds successful acknowledgement bodies before parsing", async () => {
 		let cancelled = false;
 		const chunk = new TextEncoder().encode("x".repeat(40_000));
-		const fetch = mock(
+		const fetch = mockFetch(
 			async () =>
 				new Response(
 					new ReadableStream({
@@ -962,7 +965,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("distinguishes an abort without retrying the request", async () => {
-		const fetch = mock(async () => Response.json({ data: true }));
+		const fetch = mockFetch(async () => Response.json({ data: true }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
@@ -984,7 +987,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("stops when the caller signal changes before dispatch", async () => {
-		const fetch = mock(async () => Response.json({ data: true }));
+		const fetch = mockFetch(async () => Response.json({ data: true }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
@@ -1013,7 +1016,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("stops when signal subscription aborts synchronously", async () => {
-		const fetch = mock(async () => Response.json({ data: true }));
+		const fetch = mockFetch(async () => Response.json({ data: true }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
@@ -1041,7 +1044,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 
 	test("preserves an abort that happens during fetch", async () => {
 		const controller = new AbortController();
-		const fetch = mock(async () => {
+		const fetch = mockFetch(async () => {
 			controller.abort();
 			throw new DOMException("request aborted", "AbortError");
 		});
@@ -1066,7 +1069,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	test("classifies a caller TimeoutError signal as an abort", async () => {
 		const controller = new AbortController();
 		const callerTimeout = new DOMException("caller timeout", "TimeoutError");
-		const fetch = mock(async () => {
+		const fetch = mockFetch(async () => {
 			controller.abort(callerTimeout);
 			throw callerTimeout;
 		});
@@ -1094,7 +1097,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 				throw new Error("private accessor detail");
 			},
 		});
-		const fetch = mock(async () => {
+		const fetch = mockFetch(async () => {
 			throw unsafeError;
 		});
 		const client = createListmonkRuntimeClient({
@@ -1117,7 +1120,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("does not let signal cleanup replace an accepted send", async () => {
-		const fetch = mock(async () => Response.json({ data: true }));
+		const fetch = mockFetch(async () => Response.json({ data: true }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
@@ -1143,7 +1146,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("cleans up when body serialization fails synchronously", async () => {
-		const fetch = mock(async () => Response.json({ data: true }));
+		const fetch = mockFetch(async () => Response.json({ data: true }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
@@ -1169,7 +1172,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("bounds requests with a defaultable timeout", async () => {
-		const fetch = mock(
+		const fetch = mockFetch(
 			async (request: Request) =>
 				new Promise<Response>((_resolve, reject) => {
 					request.signal.addEventListener(
@@ -1198,7 +1201,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("preserves a runtime timeout while reading a successful body", async () => {
-		const fetch = mock(
+		const fetch = mockFetch(
 			async (request: Request) =>
 				new Response(
 					new ReadableStream({
@@ -1238,7 +1241,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 				cancelled = true;
 			},
 		});
-		const fetch = mock(
+		const fetch = mockFetch(
 			async () =>
 				new Response(body, {
 					status: 200,
@@ -1266,7 +1269,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("enforces the runtime timeout when Fetch ignores its signal", async () => {
-		const fetch = mock(async () => {
+		const fetch = mockFetch(async () => {
 			await new Promise((resolve) => setTimeout(resolve, 30));
 			return Response.json({ data: true });
 		});
@@ -1291,7 +1294,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	test(
 		"returns when Fetch ignores its signal and never settles",
 		async () => {
-			const fetch = mock(
+			const fetch = mockFetch(
 				async () => new Promise<Response>(() => undefined),
 			);
 			const client = createListmonkRuntimeClient({
@@ -1315,7 +1318,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	);
 
 	test("treats a missing acknowledgement as a request failure", async () => {
-		const fetch = mock(async () => Response.json({}));
+		const fetch = mockFetch(async () => Response.json({}));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
@@ -1337,7 +1340,7 @@ describe("Workers-compatible Listmonk runtime", () => {
 	});
 
 	test("requires an explicit positive acknowledgement", async () => {
-		const fetch = mock(async () => Response.json({ data: false }));
+		const fetch = mockFetch(async () => Response.json({ data: false }));
 		const client = createListmonkRuntimeClient({
 			baseUrl: "https://mail.example.com",
 			username: "runtime",
