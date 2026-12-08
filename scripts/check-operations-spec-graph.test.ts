@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { graphContractFailureHint } from "./check-graph-architecture";
 import {
 	assertOperationsSpecGraph,
 	highRiskOperationSpecTestEdges,
@@ -39,6 +40,9 @@ describe("operations spec graph contracts", () => {
 				[first],
 			),
 		).toThrow(`${first.operationId} missing ${first.kind} edge`);
+		expect(() =>
+			assertOperationsSpecGraph({ nodes: [], edges: [] }, [first]),
+		).toThrow(graphContractFailureHint);
 	});
 
 	test("requires direct test anchors for every high-risk descriptor", () => {

@@ -38,6 +38,16 @@ const UNGATED_READ_ONLY_TOOLS: ReadonlyMap<string, string> = new Map([
  */
 const UNGATED_MUTATING_TOOLS: ReadonlyMap<string, string> = new Map();
 
+/**
+ * Legacy tools registered before every tool returned structured results.
+ * Remove a name when its tool gains an output schema; never add one.
+ */
+const TOOLS_WITHOUT_OUTPUT_SCHEMA: ReadonlySet<string> = new Set([
+	"listmonk_get_campaign_running_stats",
+	"listmonk_get_server_config",
+	"listmonk_health_check",
+]);
+
 /** Legacy tools removed because they mutated Listmonk without the gate. */
 const REMOVED_UNGATED_TOOLS = [
 	"listmonk_delete_subscribers_by_query",
@@ -112,6 +122,7 @@ describe("MCP tool safety metadata", () => {
 			allTools
 				.filter((tool) => !hasCompleteAnnotations(tool))
 				.map((tool) => tool.name),
+			"Annotate every tool with a title and explicit readOnlyHint, destructiveHint, idempotentHint, and openWorldHint.",
 		).toEqual([]);
 		expect(
 			allTools
@@ -121,7 +132,19 @@ describe("MCP tool safety metadata", () => {
 						tool.annotations.destructiveHint !== false,
 				)
 				.map((tool) => tool.name),
+			"A read-only tool must set destructiveHint: false. Do not make a destructive tool look like a read-only query.",
 		).toEqual([]);
+	});
+
+	test("every tool has a title and an output schema, except listed legacy tools", () => {
+		expect(
+			allTools.filter((tool) => !tool.title?.trim()).map((tool) => tool.name),
+			"Give every tool a human-readable title.",
+		).toEqual([]);
+		expect(
+			sortedNames(allTools.filter((tool) => tool.outputSchema === undefined)),
+			"Give every new tool an outputSchema and structured results. When a legacy tool gains one, remove it from TOOLS_WITHOUT_OUTPUT_SCHEMA; never add a name.",
+		).toEqual([...TOOLS_WITHOUT_OUTPUT_SCHEMA].sort());
 	});
 
 	test("every mutating tool passes the shared policy gate unless allowlisted", () => {
@@ -133,11 +156,13 @@ describe("MCP tool safety metadata", () => {
 			sortedNames(
 				ungated.filter((tool) => tool.annotations?.readOnlyHint !== true),
 			),
+			"Register mutating tools as shared operations so confirmation and audit apply, instead of adding them to UNGATED_MUTATING_TOOLS. Remove entries for tools that are now gated or gone.",
 		).toEqual([...UNGATED_MUTATING_TOOLS.keys()].sort());
 		expect(
 			sortedNames(
 				ungated.filter((tool) => tool.annotations?.readOnlyHint === true),
 			),
+			"A read-only tool outside the shared operation registry needs an entry with a justification in UNGATED_READ_ONLY_TOOLS. Remove entries for tools that are now gated or gone.",
 		).toEqual([...UNGATED_READ_ONLY_TOOLS.keys()].sort());
 		for (const justification of [
 			...UNGATED_READ_ONLY_TOOLS.values(),
@@ -166,7 +191,10 @@ describe("MCP tool safety metadata", () => {
 				mismatched.push(tool.name);
 			}
 		}
-		expect(mismatched).toEqual([]);
+		expect(
+			mismatched,
+			"Make readOnlyHint and destructiveHint match the operation's audit and confirmation policy, and require the confirmation argument when confirmation is required.",
+		).toEqual([]);
 	});
 
 	test("removed ungated legacy tools are rejected before reaching Listmonk", async () => {
