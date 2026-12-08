@@ -24,6 +24,7 @@ import {
 } from "../src/outbound-webhooks";
 import { ingestInboundDeliveryEvent } from "../src/inbound-delivery-events";
 import { postPinnedHttpsWebhookWithFallback } from "../src/webhook-transport";
+import { fetchStub } from "./support/fetch-stub";
 
 const directories: string[] = [];
 
@@ -177,7 +178,7 @@ describe("outbound webhook endpoint registry", () => {
 			store: { path },
 			deliveryIds: event.deliveryIds,
 			now: failureAt,
-			fetcher: async () => new Response(null, { status: 500 }),
+			fetcher: fetchStub(async () => new Response(null, { status: 500 })),
 			resolveSecret: () => "secret",
 		});
 
@@ -397,10 +398,10 @@ describe("outbound webhook event outbox", () => {
 		const bodies: string[] = [];
 		await dispatchOutboundWebhooks({
 			store: { path },
-			fetcher: (async (_url: string | URL | Request, init?: RequestInit) => {
+			fetcher: fetchStub(async (_url: string | URL | Request, init?: RequestInit) => {
 				bodies.push(String(init?.body));
 				return new Response(null, { status: 204 });
-			}) as typeof fetch,
+			}),
 			resolveSecret: () => "test-secret",
 		});
 		expect(bodies).toHaveLength(1);
@@ -436,7 +437,7 @@ describe("outbound webhook event outbox", () => {
 		const bodies: string[] = [];
 		await dispatchOutboundWebhooks({
 			store: { path },
-			fetcher: (async (_url: string | URL | Request, init?: RequestInit) => {
+			fetcher: fetchStub(async (_url: string | URL | Request, init?: RequestInit) => {
 				bodies.push(String(init?.body));
 				const headers = new Headers(init?.headers);
 				expect(
@@ -448,7 +449,7 @@ describe("outbound webhook event outbox", () => {
 					}),
 				).toBe(true);
 				return new Response(null, { status: 204 });
-			}) as typeof fetch,
+			}),
 			resolveSecret: () => "test-secret",
 		});
 
@@ -642,7 +643,7 @@ describe("outbound webhook delivery", () => {
 			},
 			{ path },
 		);
-		const fetcher = mock(async (_url: string | URL | Request, init?: RequestInit) => {
+		const fetcher = fetchStub(async (_url: string | URL | Request, init?: RequestInit) => {
 			const headers = new Headers(init?.headers);
 			const body = String(init?.body);
 			expect(init?.redirect).toBe("error");
@@ -670,7 +671,7 @@ describe("outbound webhook delivery", () => {
 
 		const result = await dispatchOutboundWebhooks({
 			store: { path },
-			fetcher: fetcher as typeof fetch,
+			fetcher,
 			resolveSecret: () => "  test-secret  ",
 		});
 		expect(result).toMatchObject({
@@ -698,12 +699,12 @@ describe("outbound webhook delivery", () => {
 			},
 			{ path },
 		);
-		const fetcher = mock(async () => new Response(null, { status: 204 }));
+		const fetcher = fetchStub(async () => new Response(null, { status: 204 }));
 
 		expect(
 			await dispatchOutboundWebhooks({
 				store: { path },
-				fetcher: fetcher as typeof fetch,
+				fetcher,
 				resolveSecret: () => "test-secret",
 			}),
 		).toMatchObject({ succeeded: 1 });
@@ -761,7 +762,7 @@ describe("outbound webhook delivery", () => {
 		}
 		let active = 0;
 		let maximumActive = 0;
-		const fetcher = mock(async () => {
+		const fetcher = fetchStub(async () => {
 			active += 1;
 			maximumActive = Math.max(maximumActive, active);
 			await new Promise((resolve) => setTimeout(resolve, 10));
@@ -772,7 +773,7 @@ describe("outbound webhook delivery", () => {
 		const result = await dispatchOutboundWebhooks({
 			store: { path },
 			concurrency: 2,
-			fetcher: fetcher as typeof fetch,
+			fetcher,
 			resolveSecret: () => "test-secret",
 		});
 		expect(result).toMatchObject({
@@ -807,15 +808,15 @@ describe("outbound webhook delivery", () => {
 			{ path },
 		);
 		const targetDeliveryId = target.deliveryIds[0]!;
-		let markTargetStarted = () => undefined;
+		let markTargetStarted: () => void = () => undefined;
 		const targetStarted = new Promise<void>((resolve) => {
 			markTargetStarted = resolve;
 		});
-		let releaseTarget = () => undefined;
+		let releaseTarget: () => void = () => undefined;
 		const targetGate = new Promise<void>((resolve) => {
 			releaseTarget = resolve;
 		});
-		const firstFetcher = mock(
+		const firstFetcher = fetchStub(
 			async (_url: string | URL | Request, init?: RequestInit) => {
 				const eventId = new Headers(init?.headers).get(
 					"X-Listmonk-Ops-Event-Id",
@@ -833,7 +834,7 @@ describe("outbound webhook delivery", () => {
 			now: firstAt,
 			leaseMs: 1_000,
 			concurrency: 2,
-			fetcher: firstFetcher as typeof fetch,
+			fetcher: firstFetcher,
 			resolveSecret: () => "test-secret",
 		});
 		await targetStarted;
@@ -864,9 +865,9 @@ describe("outbound webhook delivery", () => {
 				leaseMs: 1_000,
 				concurrency: 1,
 				deliveryIds: [targetDeliveryId],
-				fetcher: mock(
+				fetcher: fetchStub(
 					async () => new Response(null, { status: 204 }),
-				) as typeof fetch,
+				),
 				resolveSecret: () => "test-secret",
 			}),
 		).toMatchObject({ claimed: 1, succeeded: 1, skipped: 0 });
@@ -901,14 +902,16 @@ describe("outbound webhook delivery", () => {
 			},
 			{ path },
 		);
-		const transient = mock(async () => new Response(null, { status: 503 }));
+		const transient = fetchStub(
+			async () => new Response(null, { status: 503 }),
+		);
 		const firstAt = new Date("2099-07-29T00:00:00.000Z");
 		expect(
 			await dispatchOutboundWebhooks({
 				store: { path },
 				now: firstAt,
 				baseRetryDelayMs: 1_000,
-				fetcher: transient as typeof fetch,
+				fetcher: transient,
 				resolveSecret: () => "secret",
 			}),
 		).toMatchObject({ retried: 1 });
@@ -916,13 +919,15 @@ describe("outbound webhook delivery", () => {
 			{ status: "retry", attemptCount: 1 },
 		]);
 
-		const permanent = mock(async () => new Response(null, { status: 400 }));
+		const permanent = fetchStub(
+			async () => new Response(null, { status: 400 }),
+		);
 		expect(
 			await dispatchOutboundWebhooks({
 				store: { path },
 				now: new Date("2099-07-29T00:00:01.000Z"),
 				baseRetryDelayMs: 1_000,
-				fetcher: permanent as typeof fetch,
+				fetcher: permanent,
 				resolveSecret: () => "secret",
 			}),
 		).toMatchObject({ exhausted: 1 });
@@ -975,10 +980,10 @@ describe("outbound webhook delivery", () => {
 			{ enabled: false },
 			{ path },
 		);
-		const fetcher = mock(async () => new Response(null, { status: 204 }));
+		const fetcher = fetchStub(async () => new Response(null, { status: 204 }));
 		const result = await dispatchOutboundWebhooks({
 			store: { path },
-			fetcher: fetcher as typeof fetch,
+			fetcher,
 			resolveSecret: () => undefined,
 		});
 		expect(result).toMatchObject({ claimed: 1, exhausted: 1 });
@@ -1000,7 +1005,7 @@ describe("outbound webhook delivery", () => {
 		);
 		await dispatchOutboundWebhooks({
 			store: { path },
-			fetcher: mock(async () => new Response(null, { status: 400 })) as typeof fetch,
+			fetcher: fetchStub(async () => new Response(null, { status: 400 })),
 			resolveSecret: () => "test-secret",
 		});
 		await updateOutboundWebhookEndpoint(

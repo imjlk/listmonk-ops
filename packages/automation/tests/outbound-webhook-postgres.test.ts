@@ -12,6 +12,7 @@ import {
 	type OutboundWebhookRepository,
 	updateOutboundWebhookEndpoint,
 } from "../src/outbound-webhooks";
+import { fetchStub } from "./support/fetch-stub";
 
 const databaseUrl =
 	process.env.LISTMONK_OPS_TEST_WEBHOOK_DATABASE_URL?.trim();
@@ -397,7 +398,7 @@ describe("Postgres outbound webhook repository", () => {
 					store: { repository: first },
 					deliveryIds: failedCircuitEvent.deliveryIds,
 					now: initialAt,
-					fetcher: async () => new Response(null, { status: 500 }),
+					fetcher: fetchStub(async () => new Response(null, { status: 500 })),
 					resolveSecret: () => "secret",
 				}),
 			).toMatchObject({ exhausted: 0, retried: 1 });
@@ -420,7 +421,7 @@ describe("Postgres outbound webhook repository", () => {
 					store: { repository: first },
 					deliveryIds: probeEvent.deliveryIds,
 					now: initialAt,
-					fetcher: async () => new Response(null, { status: 204 }),
+					fetcher: fetchStub(async () => new Response(null, { status: 204 })),
 					resolveSecret: () => "secret",
 				}),
 			).toMatchObject({ claimed: 0 });
@@ -440,7 +441,7 @@ describe("Postgres outbound webhook repository", () => {
 					deliveryIds: probeEvent.deliveryIds,
 					bypassCircuitBreaker: true,
 					now: initialAt,
-					fetcher: async () => new Response(null, { status: 204 }),
+					fetcher: fetchStub(async () => new Response(null, { status: 204 })),
 					resolveSecret: () => "secret",
 				}),
 			).toMatchObject({ claimed: 1, succeeded: 1 });

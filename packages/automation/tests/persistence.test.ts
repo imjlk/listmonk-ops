@@ -477,7 +477,13 @@ describe("automation persistence", () => {
 		// duplicate: the newest same-key capture wins.
 		expect(staleRun.replaced).toBe(0);
 		const persisted = JSON.parse(await readFile(segmentStorePath, "utf8")) as {
-			snapshots: Array<{ capturedAt: string; sampleKey?: string }>;
+			snapshots: Array<{
+				capturedAt: string;
+				listId: number;
+				listName: string;
+				subscriberCount: number;
+				sampleKey?: string;
+			}>;
 		};
 		expect(
 			persisted.snapshots.filter((s) => s.sampleKey === "race"),
@@ -1647,7 +1653,7 @@ describe("template registry active version", () => {
 		expect(afterSync.activeVersionId).toBe(v2);
 
 		const rolled = await rollbackTemplateVersion(client, 26);
-		expect(rolled.versionId).toBe(v1);
+		expect(rolled.versionId).toBe(v1!);
 		expect(remote.body).toBe("<p>v1</p>");
 	});
 
@@ -2522,7 +2528,7 @@ describe("template registry active version", () => {
 		// Without that sync, the rollback still resolves the live v2 content.
 		await writeFile(templateStorePath, legacyStore, "utf8");
 		const rolled = await rollbackTemplateVersion(client, 28);
-		expect(rolled.versionId).toBe(v1);
+		expect(rolled.versionId).toBe(v1!);
 		expect(remote.body).toBe("<p>v1</p>");
 	});
 

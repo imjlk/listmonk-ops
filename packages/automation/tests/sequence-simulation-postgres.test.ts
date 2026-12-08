@@ -360,7 +360,7 @@ describe("sequence simulation against a real Postgres database", () => {
 		expect(String((error as Error).message)).not.toContain(isolatedUrl);
 		expect(String((error as Error).message)).not.toContain("://");
 		expect(String((error as Error).message)).not.toContain(databaseName);
-		expect((await snapshot(direct!)).namespaces).toEqual([]);
+		expect((await snapshot(direct!)).namespaces).toEqual<{ name: string }[]>([]);
 	});
 
 	postgresTest("seeded runtime state simulates exactly like the file store without writes or advisory locks", async () => {

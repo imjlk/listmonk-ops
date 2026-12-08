@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ListmonkClient } from "@listmonk-ops/openapi";
+import type { ListmonkClient, Subscriber } from "@listmonk-ops/openapi";
 import { runCampaignPreflight } from "../src/campaign";
 import { generateDailyDigest } from "../src/digest";
 import {
@@ -9,36 +9,54 @@ import {
 } from "../src/hygiene";
 import { runSegmentDriftSnapshot } from "../src/segment-drift";
 import { syncTemplateRegistry } from "../src/template-registry";
+import {
+	listErrorResponse,
+	listResponse,
+	missingDataResponse,
+	okResponse,
+	undeclaredErrorResponse,
+} from "./support/listmonk-responses";
 
 // A subscriber whose profile updated_at is far past any inactivity cutoff.
 function staleSubscriber(
 	id: number,
 	lists: Array<Record<string, unknown>>,
-	overrides: Record<string, unknown> = {},
-) {
+	overrides: Partial<Subscriber> = {},
+): Subscriber {
 	return {
 		id,
 		email: `s${id}@old.test`,
 		status: "enabled",
 		updated_at: "2020-01-01T00:00:00Z",
-		lists,
+		// Memberships may carry malformed ids or fields the schema omits,
+		// which hygiene must tolerate at runtime.
+		lists: lists as Subscriber["lists"],
 		...overrides,
 	};
 }
 
 // Listmonk's acknowledgement for list and blocklist mutations.
-const acknowledged = { data: true };
+const acknowledged = okResponse(true);
 
-function createWorkflowClient(
-	overrides: Partial<ListmonkClient>,
-): ListmonkClient {
-	return {
+/** Facade methods a test stubs, typed by the facade's own signatures. */
+type WorkflowClientStub = {
+	[Group in keyof ListmonkClient]?: Partial<ListmonkClient[Group]>;
+};
+
+function workflowClient(stub: WorkflowClientStub): ListmonkClient {
+	// The workflows accept the whole facade but call only stubbed methods;
+	// a call to any other method fails the test with a TypeError.
+	return stub as ListmonkClient;
+}
+
+function createWorkflowClient(overrides: WorkflowClientStub): ListmonkClient {
+	return workflowClient({
 		bounce: {
-			list: async () => ({ data: { results: [] } }),
+			list: async () => listResponse([]),
 		},
 		campaign: {
-			getById: async () => ({
-				data: {
+			getById: async () =>
+				okResponse({
 					id: 1,
 					name: "Campaign",
 					updated_at: "2026-01-01T00:00:00Z",
@@ -46,32 +64,30 @@ function createWorkflowClient(
 					subject: "Subject",
 					body: "<p>Hello</p>",
 					lists: [{ id: 1 }],
-				},
-			}),
-			list: async () => ({ data: { results: [] } }),
+				}),
+			list: async () => listResponse([]),
 		},
 		list: {
-			getById: async () => ({
-				data: { id: 1, name: "List", subscriber_count: 10 },
-			}),
-			list: async () => ({ data: { results: [] } }),
+			getById: async () =>
+				okResponse({ id: 1, name: "List", subscriber_count: 10 }),
+			list: async () => listResponse([]),
 		},
 		subscriber: {
-			list: async () => ({ data: { results: [] } }),
+			list: async () => listResponse([]),
 		},
 		template: {
-			getById: async () => ({ data: { id: 1, name: "Template" } }),
-			list: async () => ({ data: { results: [] } }),
+			getById: async () => okResponse({ id: 1, name: "Template" }),
+			list: async () => listResponse([]),
 		},
 		...overrides,
-	} as unknown as ListmonkClient;
+	});
 }
 
 describe("automation workflows", () => {
 	test("campaign preflight fails loudly when campaign data is missing", async () => {
 		const client = createWorkflowClient({
 			campaign: {
-				getById: async () => ({ data: undefined }),
+				getById: async () => missingDataResponse(),
 			},
 		});
 
@@ -83,7 +99,7 @@ describe("automation workflows", () => {
 	test("daily digest propagates list query failures", async () => {
 		const client = createWorkflowClient({
 			list: {
-				list: async () => ({ error: "boom" }),
+				list: async () => listErrorResponse("boom"),
 			},
 		});
 
@@ -95,7 +111,7 @@ describe("automation workflows", () => {
 	test("segment drift propagates list query failures", async () => {
 		const client = createWorkflowClient({
 			list: {
-				list: async () => ({ error: "segment failure" }),
+				list: async () => listErrorResponse("segment failure"),
 			},
 		});
 
@@ -107,25 +123,22 @@ describe("automation workflows", () => {
 	test("processes exactly the echoed hygiene set and retries as no-ops", async () => {
 		const blocklisted: number[] = [];
 		const confirmed = [{ id: 1, subscription_status: "confirmed" }];
-		const client = {
+		const client = workflowClient({
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							staleSubscriber(101, confirmed),
-							staleSubscriber(102, confirmed),
-							staleSubscriber(103, confirmed, {
-								updated_at: new Date().toISOString(),
-							}),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						staleSubscriber(101, confirmed),
+						staleSubscriber(102, confirmed),
+						staleSubscriber(103, confirmed, {
+							updated_at: new Date().toISOString(),
+						}),
+					]),
 				manageBlocklistById: async ({ path }: { path: { id: number } }) => {
 					blocklisted.push(path.id);
 					return acknowledged;
 				},
 			},
-		} as unknown as import("@listmonk-ops/openapi").ListmonkClient;
+		});
 
 		const { runSubscriberHygiene } = await import("../src/hygiene");
 		const preview = await runSubscriberHygiene(client, {
@@ -160,18 +173,15 @@ describe("automation workflows", () => {
 		const blocklisted: number[] = [];
 		let subscriber101UpdatedAt = "2020-01-01T00:00:00Z";
 		const confirmed = [{ id: 1, subscription_status: "confirmed" }];
-		const client = {
+		const client = workflowClient({
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							staleSubscriber(101, confirmed, {
-								updated_at: subscriber101UpdatedAt,
-							}),
-							staleSubscriber(102, confirmed),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						staleSubscriber(101, confirmed, {
+							updated_at: subscriber101UpdatedAt,
+						}),
+						staleSubscriber(102, confirmed),
+					]),
 				manageBlocklistById: async ({ path }: { path: { id: number } }) => {
 					blocklisted.push(path.id);
 					// Listmonk advances updated_at when it blocklists. The new
@@ -183,7 +193,7 @@ describe("automation workflows", () => {
 					return acknowledged;
 				},
 			},
-		} as unknown as import("@listmonk-ops/openapi").ListmonkClient;
+		});
 
 		const { runSubscriberHygiene } = await import("../src/hygiene");
 		const preview = await runSubscriberHygiene(client, {
@@ -237,17 +247,14 @@ describe("automation workflows", () => {
 			{ id: 5, subscription_status: "confirmed" },
 		];
 		let failBlocklistOnce = true;
-		const client = {
+		const client = workflowClient({
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							staleSubscriber(101, subscriber101Lists, {
-								updated_at: subscriber101UpdatedAt,
-							}),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						staleSubscriber(101, subscriber101Lists, {
+							updated_at: subscriber101UpdatedAt,
+						}),
+					]),
 				manageLists: async ({ body }: { body: { ids: number[] } }) => {
 					listAdds.push(body.ids[0]!);
 					// Listmonk 6.2 adds the membership as unconfirmed and leaves
@@ -262,17 +269,17 @@ describe("automation workflows", () => {
 					if (failBlocklistOnce) {
 						failBlocklistOnce = false;
 						// The client resolves HTTP failures as error envelopes.
-						return {
-							error: { message: "blocklist endpoint failed" },
-							response: { status: 500 },
-						};
+						return undeclaredErrorResponse(
+							{ message: "blocklist endpoint failed" },
+							500,
+						);
 					}
 					blocklisted.push(path.id);
 					subscriber101UpdatedAt = "2020-03-01T00:00:00Z";
 					return acknowledged;
 				},
 			},
-		} as unknown as import("@listmonk-ops/openapi").ListmonkClient;
+		});
 
 		const { runSubscriberHygiene } = await import("../src/hygiene");
 		const preview = await runSubscriberHygiene(client, {
@@ -341,17 +348,14 @@ describe("automation workflows", () => {
 	test("redacts subscriber identifiers and remote mutation errors from hygiene results", async () => {
 		const client = createWorkflowClient({
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							staleSubscriber(
-								999,
-								[{ id: 3, subscription_status: "confirmed" }],
-								{ email: "private@example.com" },
-							),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						staleSubscriber(
+							999,
+							[{ id: 3, subscription_status: "confirmed" }],
+							{ email: "private@example.com" },
+						),
+					]),
 				manageLists: async () => {
 					throw new Error(
 						"remote token=private-subscriber-token https://internal.example",
@@ -400,55 +404,48 @@ describe("automation workflows", () => {
 			list: {
 				list: async (options: unknown) => {
 					listQueries.push(options);
-					return {
-						data: {
-							results: [
-								{ id: 10, optin: "single" },
-								{ id: 20, optin: "double" },
-								{ id: 30, optin: "single" },
-								{ id: 50, optin: "double" },
-							],
-						},
-					};
+					return listResponse([
+						{ id: 10, optin: "single" },
+						{ id: 20, optin: "double" },
+						{ id: 30, optin: "single" },
+						{ id: 50, optin: "double" },
+					]);
 				},
 			},
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							// Unsubscribed from every list: the reviewed repro.
-							staleSubscriber(201, [
-								{ id: 10, subscription_status: "unsubscribed" },
-							]),
-							// Unconfirmed on a double opt-in list.
-							staleSubscriber(202, [
-								{ id: 20, subscription_status: "unconfirmed" },
-							]),
-							// Unconfirmed on a single opt-in list: deliverable.
-							staleSubscriber(203, [
-								{ id: 30, subscription_status: "unconfirmed" },
-							]),
-							// Confirmed on a double opt-in list: deliverable.
-							staleSubscriber(204, [
-								{ id: 20, subscription_status: "confirmed" },
-							]),
-							// No membership at all.
-							staleSubscriber(205, []),
-							// A list the token cannot read: opt-in undeterminable.
-							staleSubscriber(206, [
-								{ id: 40, subscription_status: "unconfirmed" },
-							]),
-							// The embedded list row is not the opt-in authority.
-							staleSubscriber(207, [
-								{ id: 50, subscription_status: "unconfirmed", optin: "single" },
-							]),
-							// An unknown subscription status.
-							staleSubscriber(208, [
-								{ id: 30, subscription_status: "pending" },
-							]),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						// Unsubscribed from every list: the reviewed repro.
+						staleSubscriber(201, [
+							{ id: 10, subscription_status: "unsubscribed" },
+						]),
+						// Unconfirmed on a double opt-in list.
+						staleSubscriber(202, [
+							{ id: 20, subscription_status: "unconfirmed" },
+						]),
+						// Unconfirmed on a single opt-in list: deliverable.
+						staleSubscriber(203, [
+							{ id: 30, subscription_status: "unconfirmed" },
+						]),
+						// Confirmed on a double opt-in list: deliverable.
+						staleSubscriber(204, [
+							{ id: 20, subscription_status: "confirmed" },
+						]),
+						// No membership at all.
+						staleSubscriber(205, []),
+						// A list the token cannot read: opt-in undeterminable.
+						staleSubscriber(206, [
+							{ id: 40, subscription_status: "unconfirmed" },
+						]),
+						// The embedded list row is not the opt-in authority.
+						staleSubscriber(207, [
+							{ id: 50, subscription_status: "unconfirmed", optin: "single" },
+						]),
+						// An unknown subscription status.
+						staleSubscriber(208, [
+							{ id: 30, subscription_status: "pending" },
+						]),
+					]),
 				manageLists: async (options: { body: unknown }) => {
 					listAdds.push({
 						id: (options.body as { ids: number[] }).ids[0]!,
@@ -495,37 +492,32 @@ describe("automation workflows", () => {
 		const listAdds: number[] = [];
 		const client = createWorkflowClient({
 			list: {
-				list: async () => ({
-					data: { results: [{ id: 10, optin: "single" }] },
-				}),
+				list: async () => listResponse([{ id: 10, optin: "single" }]),
 			},
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							// Already holds the winback target membership.
-							staleSubscriber(301, [
-								{ id: 10, subscription_status: "confirmed" },
-								{ id: 99, subscription_status: "unconfirmed" },
-							]),
-							staleSubscriber(302, [
-								{ id: 10, subscription_status: "confirmed" },
-							]),
-							staleSubscriber(303, [
-								{ id: 10, subscription_status: "confirmed" },
-								{ id: 99, subscription_status: "pending" },
-							]),
-							staleSubscriber(304, [
-								{ id: 10, subscription_status: "confirmed" },
-								{ id: 99, subscription_status: "blocklisted" },
-							]),
-							staleSubscriber(305, [
-								{ id: 10, subscription_status: "confirmed" },
-								{ id: 99, subscription_status: "unsubscribed" },
-							]),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						// Already holds the winback target membership.
+						staleSubscriber(301, [
+							{ id: 10, subscription_status: "confirmed" },
+							{ id: 99, subscription_status: "unconfirmed" },
+						]),
+						staleSubscriber(302, [
+							{ id: 10, subscription_status: "confirmed" },
+						]),
+						staleSubscriber(303, [
+							{ id: 10, subscription_status: "confirmed" },
+							{ id: 99, subscription_status: "pending" },
+						]),
+						staleSubscriber(304, [
+							{ id: 10, subscription_status: "confirmed" },
+							{ id: 99, subscription_status: "blocklisted" },
+						]),
+						staleSubscriber(305, [
+							{ id: 10, subscription_status: "confirmed" },
+							{ id: 99, subscription_status: "unsubscribed" },
+						]),
+					]),
 				manageLists: async ({ body }: { body: { ids: number[] } }) => {
 					listAdds.push(body.ids[0]!);
 					return acknowledged;
@@ -565,16 +557,13 @@ describe("automation workflows", () => {
 		let listAdds = 0;
 		const client = createWorkflowClient({
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							staleSubscriber(306, [
-								{ id: 10, subscription_status: "confirmed" },
-								{ id: 99, subscription_status: "unsubscribed" },
-							]),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						staleSubscriber(306, [
+							{ id: 10, subscription_status: "confirmed" },
+							{ id: 99, subscription_status: "unsubscribed" },
+						]),
+					]),
 				manageLists: async () => {
 					listAdds += 1;
 					return acknowledged;
@@ -602,20 +591,17 @@ describe("automation workflows", () => {
 	test("scopes hygiene eligibility to deliverable source-list memberships", async () => {
 		// No unconfirmed membership decides eligibility, so the list
 		// endpoint is never read (this client has none).
-		const client = {
+		const client = workflowClient({
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							staleSubscriber(301, [
-								{ id: 10, subscription_status: "unsubscribed" },
-								{ id: 20, subscription_status: "confirmed" },
-							]),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						staleSubscriber(301, [
+							{ id: 10, subscription_status: "unsubscribed" },
+							{ id: 20, subscription_status: "confirmed" },
+						]),
+					]),
 			},
-		} as unknown as ListmonkClient;
+		});
 
 		const unsubscribedSource = await runSubscriberHygiene(client, {
 			sourceListIds: [10],
@@ -640,24 +626,21 @@ describe("automation workflows", () => {
 			list: {
 				list: async () => {
 					listReads += 1;
-					return { error: "list access is unavailable" };
+					return listErrorResponse("list access is unavailable");
 				},
 			},
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							staleSubscriber(601, [
-								{ id: 10, subscription_status: "confirmed" },
-							]),
-							// This unrelated subscriber must not force the echoed run
-							// to read list metadata or report an opt-in warning.
-							staleSubscriber(602, [
-								{ id: 20, subscription_status: "unconfirmed" },
-							]),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						staleSubscriber(601, [
+							{ id: 10, subscription_status: "confirmed" },
+						]),
+						// This unrelated subscriber must not force the echoed run
+						// to read list metadata or report an opt-in warning.
+						staleSubscriber(602, [
+							{ id: 20, subscription_status: "unconfirmed" },
+						]),
+					]),
 				manageLists: async ({ body }: { body: { action: "add"; ids: number[]; target_list_ids: number[] } }) => {
 					listAdds.push(body);
 					return acknowledged;
@@ -684,22 +667,19 @@ describe("automation workflows", () => {
 	test("ignores confirmed memberships without a valid list ID", async () => {
 		const client = createWorkflowClient({
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							staleSubscriber(701, [
-								{ subscription_status: "confirmed" },
-							]),
-							staleSubscriber(702, [
-								{ id: 0, subscription_status: "confirmed" },
-								{ id: "invalid", subscription_status: "confirmed" },
-							]),
-							staleSubscriber(703, [
-								{ id: 12, subscription_status: "confirmed" },
-							]),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						staleSubscriber(701, [
+							{ subscription_status: "confirmed" },
+						]),
+						staleSubscriber(702, [
+							{ id: 0, subscription_status: "confirmed" },
+							{ id: "invalid", subscription_status: "confirmed" },
+						]),
+						staleSubscriber(703, [
+							{ id: 12, subscription_status: "confirmed" },
+						]),
+					]),
 			},
 		});
 
@@ -713,21 +693,15 @@ describe("automation workflows", () => {
 		let mutations = 0;
 		const client = createWorkflowClient({
 			list: {
-				list: async () => ({
-					error: "lists unavailable",
-					data: { results: [] },
-				}),
+				list: async () => listErrorResponse("lists unavailable"),
 			},
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [
-							staleSubscriber(401, [
-								{ id: 30, subscription_status: "unconfirmed" },
-							]),
-						],
-					},
-				}),
+				list: async () =>
+					listResponse([
+						staleSubscriber(401, [
+							{ id: 30, subscription_status: "unconfirmed" },
+						]),
+					]),
 				manageLists: async () => {
 					mutations += 1;
 					return acknowledged;
@@ -784,49 +758,48 @@ describe("automation workflows", () => {
 	test("counts error envelopes and unacknowledged mutations as hygiene failures", async () => {
 		const blocklisted: number[] = [];
 		const confirmed = [{ id: 1, subscription_status: "confirmed" }];
-		const listAddResponses = new Map<number, unknown>([
+		const listAddResponses = new Map<number, typeof acknowledged>([
 			[501, acknowledged],
 			[
 				502,
-				{
-					error: { message: "remote-secret permission denied" },
-					response: { status: 403 },
-				},
+				undeclaredErrorResponse(
+					{ message: "remote-secret permission denied" },
+					403,
+				),
 			],
 			[503, acknowledged],
-			[504, { data: false }],
+			[504, okResponse(false)],
 			[
 				505,
-				{
-					error: { message: "remote-secret permission denied" },
-					response: { status: 403 },
-				},
+				undeclaredErrorResponse(
+					{ message: "remote-secret permission denied" },
+					403,
+				),
 			],
 			[
 				506,
-				{
-					error: new TypeError("fetch failed remote-secret"),
-					response: undefined,
-				},
+				undeclaredErrorResponse(new TypeError("fetch failed remote-secret")),
 			],
 		]);
 		const client = createWorkflowClient({
 			subscriber: {
-				list: async () => ({
-					data: {
-						results: [...listAddResponses.keys()].map((id) =>
+				list: async () =>
+					listResponse(
+						[...listAddResponses.keys()].map((id) =>
 							staleSubscriber(id, confirmed),
 						),
-					},
-				}),
-				manageLists: async ({ body }: { body: { ids: number[] } }) =>
-					listAddResponses.get(body.ids[0]!),
+					),
+				manageLists: async ({ body }: { body: { ids: number[] } }) => {
+					const response = listAddResponses.get(body.ids[0]!);
+					if (response === undefined) throw new Error("Unexpected list add");
+					return response;
+				},
 				manageBlocklistById: async ({ path }: { path: { id: number } }) => {
 					if (path.id === 503) {
-						return {
-							error: { message: "remote-secret database error" },
-							response: { status: 500 },
-						};
+						return undeclaredErrorResponse(
+							{ message: "remote-secret database error" },
+							500,
+						);
 					}
 					blocklisted.push(path.id);
 					return acknowledged;
@@ -857,7 +830,7 @@ describe("automation workflows", () => {
 	test("template registry sync propagates template query failures", async () => {
 		const client = createWorkflowClient({
 			template: {
-				list: async () => ({ error: "template failure" }),
+				list: async () => listErrorResponse("template failure"),
 			},
 		});
 

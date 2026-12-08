@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { ListmonkClient } from "@listmonk-ops/openapi";
-import { runCampaignPreflight } from "../src/campaign";
+import {
+	type CampaignPreflightCheck,
+	runCampaignPreflight,
+} from "../src/campaign";
 import {
 	buildCampaignReview,
 	campaignReviewInputSchema,
@@ -12,6 +15,7 @@ import {
 	invokeCampaignReviewOperation,
 	invokeOpsOperationByMcpName,
 } from "../src/ops-operations";
+import { okResponse } from "./support/listmonk-responses";
 
 function fixture(overrides: Record<string, unknown> = {}) {
 	const campaign = {
@@ -183,7 +187,7 @@ describe("campaign review package", () => {
 	test("oversized or empty previews are unavailable and remain fail findings", async () => {
 		for (const rendered of ["", "x".repeat(2_000_001)]) {
 			const { client } = fixture();
-			client.campaign.preview = async () => ({ data: rendered });
+			client.campaign.preview = async () => okResponse(rendered);
 			const result = await buildCampaignReview(client, input);
 			expect(result.preview.html).toBeNull();
 			expect(result.preflight.summary.fail).toBeGreaterThan(0);
@@ -224,7 +228,7 @@ describe("campaign review package", () => {
 	test("raw HTML remains an explicitly untrusted JSON string, never an active HTML report", async () => {
 		const { client } = fixture();
 		const malicious = '<script>alert("x")</script><img src="https://tracker.test/pixel">';
-		client.campaign.preview = async () => ({ data: malicious });
+		client.campaign.preview = async () => okResponse(malicious);
 		const result = await buildCampaignReview(client, input);
 		expect(result.preview.trusted).toBe(false);
 		expect(JSON.parse(JSON.stringify(result)).preview.html).toBe(malicious);
@@ -311,7 +315,7 @@ describe("campaign review package", () => {
 		});
 		client.list.getById = async () => ({ data: { id: 7, subscriber_count: undefined } }) as Awaited<ReturnType<typeof client.list.getById>>;
 		const result = await buildCampaignReview(client, input);
-		const unnamed = {
+		const unnamed: CampaignPreflightCheck = {
 			id: "review_deleted_list",
 			level: "warn",
 			message: "A deleted target list (name unavailable) is excluded from the audience estimate",

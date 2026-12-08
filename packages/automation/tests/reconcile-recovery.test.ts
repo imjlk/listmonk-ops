@@ -7,6 +7,7 @@ import {
 	createOutboundWebhookEndpoint,
 	enqueueOperationLifecycleEvent,
 	reconcileOutboundWebhookDeliveries,
+	type OutboundWebhookMutationOptions,
 	type OutboundWebhookRepository,
 } from "../src/outbound-webhooks";
 
@@ -41,16 +42,23 @@ describe("webhook reconcile echoed-set recovery", () => {
 			{ repository },
 		);
 		const now = new Date("2026-08-01T09:00:00.000Z");
+		// The lifecycle helper forwards these options to
+		// enqueueOutboundWebhookEvent, which schedules each delivery at `now`.
+		const options: OutboundWebhookMutationOptions = { repository, now };
 		const ids: string[] = [];
 		for (let index = 0; index < 3; index += 1) {
 			const event = await enqueueOperationLifecycleEvent(
 				{
 					executionId: `exec-l${index}-${Math.random().toString(36).slice(2, 8)}`,
+					surface: "cli",
 					operationId: "lists.list",
 					event: "succeeded",
+					confirmationRequired: false,
+					confirmed: false,
+					dryRun: false,
 					at: now.toISOString(),
 				},
-				{ repository, now },
+				options,
 			);
 			ids.push(...event.deliveryIds);
 			await repository.claimDeliveries({
@@ -100,14 +108,21 @@ describe("webhook reconcile echoed-set recovery", () => {
 			{ repository },
 		);
 		const now = new Date("2026-08-01T09:00:00.000Z");
+		// The lifecycle helper forwards these options to
+		// enqueueOutboundWebhookEvent, which schedules each delivery at `now`.
+		const options: OutboundWebhookMutationOptions = { repository, now };
 		const event = await enqueueOperationLifecycleEvent(
 			{
 				executionId: `exec-${Math.random().toString(36).slice(2, 8)}`,
+				surface: "cli",
 				operationId: "lists.list",
 				event: "succeeded",
+				confirmationRequired: false,
+				confirmed: false,
+				dryRun: false,
 				at: now.toISOString(),
 			},
-			{ repository, now },
+			options,
 		);
 
 		// A live worker claim whose lease later expires (the crash window).
@@ -125,7 +140,7 @@ describe("webhook reconcile echoed-set recovery", () => {
 			limit: 100,
 		});
 		expect(first).toMatchObject({ scanned: 1, recovered: 1 });
-		expect([...first.scannedIds]).toEqual(event.deliveryIds);
+		expect([...first.scannedIds]).toEqual([...event.deliveryIds]);
 
 		// A bounded retry over the echoed set: the lease is already
 		// recovered, so nothing is delivering — one retry converges.
@@ -146,11 +161,15 @@ describe("webhook reconcile echoed-set recovery", () => {
 		const secondEvent = await enqueueOperationLifecycleEvent(
 			{
 				executionId: `exec2-${Math.random().toString(36).slice(2, 8)}`,
+				surface: "cli",
 				operationId: "lists.list",
 				event: "succeeded",
+				confirmationRequired: false,
+				confirmed: false,
+				dryRun: false,
 				at: now.toISOString(),
 			},
-			{ repository, now },
+			options,
 		);
 		await repository.claimDeliveries({
 			limit: 1,

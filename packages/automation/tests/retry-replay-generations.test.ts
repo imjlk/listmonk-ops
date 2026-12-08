@@ -8,8 +8,10 @@ import {
 	enqueueOperationLifecycleEvent,
 	replayOutboundWebhookDeadLetters,
 	retryOutboundWebhookDelivery,
+	type OutboundWebhookMutationOptions,
 	type OutboundWebhookRepository,
 } from "../src/outbound-webhooks";
+import { fetchStub } from "./support/fetch-stub";
 
 const directories: string[] = [];
 
@@ -21,12 +23,11 @@ async function createRepository(): Promise<OutboundWebhookRepository> {
 	});
 }
 
-const refusedFetcher = (async () => {
+const refusedFetcher = fetchStub(async () => {
 	throw new Error("connection refused");
-}) as unknown as typeof fetch;
+});
 
-const okFetcher = (async () =>
-	new Response("ok", { status: 200 })) as unknown as typeof fetch;
+const okFetcher = fetchStub(async () => new Response("ok", { status: 200 }));
 
 describe("webhook delivery retry generation binding", () => {
 	afterEach(async () => {
@@ -50,14 +51,21 @@ describe("webhook delivery retry generation binding", () => {
 			{ repository },
 		);
 		const now = new Date("2026-08-01T09:00:00.000Z");
+		// The lifecycle helper forwards these options to
+		// enqueueOutboundWebhookEvent, which schedules each delivery at `now`.
+		const options: OutboundWebhookMutationOptions = { repository, now };
 		const event = await enqueueOperationLifecycleEvent(
 			{
 				executionId: `exec-g-${Math.random().toString(36).slice(2, 8)}`,
+				surface: "cli",
 				operationId: "lists.list",
 				event: "succeeded",
+				confirmationRequired: false,
+				confirmed: false,
+				dryRun: false,
 				at: now.toISOString(),
 			},
-			{ repository, now },
+			options,
 		);
 		const id = event.deliveryIds[0]!;
 
@@ -149,14 +157,21 @@ describe("webhook dlq replay generation binding", () => {
 			{ repository },
 		);
 		const now = new Date("2026-08-01T09:00:00.000Z");
+		// The lifecycle helper forwards these options to
+		// enqueueOutboundWebhookEvent, which schedules each delivery at `now`.
+		const options: OutboundWebhookMutationOptions = { repository, now };
 		const event = await enqueueOperationLifecycleEvent(
 			{
 				executionId: `exec-d-${Math.random().toString(36).slice(2, 8)}`,
+				surface: "cli",
 				operationId: "lists.list",
 				event: "succeeded",
+				confirmationRequired: false,
+				confirmed: false,
+				dryRun: false,
 				at: now.toISOString(),
 			},
-			{ repository, now },
+			options,
 		);
 		const id = event.deliveryIds[0]!;
 		const { dispatchOutboundWebhooks } = await import(
