@@ -688,6 +688,25 @@ describe("translated documentation", () => {
 	});
 });
 
+describe("user documentation", () => {
+	test("README.md and README_ko.md name every campaign review warning", () => {
+		const source = read("packages/automation/src/campaign-review.ts");
+		const ids = [...new Set([...source.matchAll(/["'`](review_[A-Za-z0-9_]+)["'`]/g)].map((match) => match[1]))].sort();
+		expect(
+			ids.length,
+			"This test finds campaign review warning IDs as quoted string literals (review_<name>) in packages/automation/src/campaign-review.ts. If the IDs moved or are now built at runtime, point this test at their new source.",
+		).toBeGreaterThan(0);
+		const missing = ["README.md", "README_ko.md"].flatMap((file) => {
+			const text = read(file);
+			return ids.filter((id) => !text.includes(`\`${id}\``)).map((id) => `${file}: ${id}`);
+		});
+		expect(
+			missing,
+			"Users see these warning IDs in ops campaign-review and listmonk_ops_campaign_review output. Describe each one, in backticks, where both READMEs document the review (next to review_deleted_list), in English and in Korean.",
+		).toEqual([]);
+	});
+});
+
 describe("compiler graph", () => {
 	test("the main graph keeps the generated OpenAPI SDK out of its roots", () => {
 		const config = Bun.JSONC.parse(read("tsconfig.graph.json")) as {
