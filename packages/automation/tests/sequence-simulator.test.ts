@@ -334,6 +334,14 @@ describe("fixed-clock no-send sequence simulator", () => {
 		for (let level = 0; level < 33; level += 1) context = { a: context };
 		await expect(simulateSequenceSnapshot({ steps: [stop] }, options({ context }))).rejects.toThrow("depth");
 	});
+	test("a stored snapshot is bounded as a whole, not part by part", async () => {
+		// The selected revision's steps and the enrollment's stored context are each
+		// under 256 KiB, but the snapshot selected from them is not. The operation
+		// input is small, so only the snapshot bound can reject this.
+		const blob = "x".repeat(150_000);
+		const { value } = repository(definition([{ ...send, data: { blob } }]), enrollment({ context: { blob } }));
+		await expect(invokeSequenceSimulateOperation({ repository: value }, { id, enrollment_id: enrollmentId, at, subscriber })).rejects.toThrow("256 KiB");
+	});
  test("conflicting inputs and missing fixed clock fail before any repository read", async () => {
   const { value, calls } = repository(definition([stop]));
   for (const input of [{ id }, { at }, { at, id, steps: [{ id: "stop", type: "stop" }] }, { at, steps: [{ id: "stop", type: "stop" }], enrollment_id: enrollmentId }, { at, id, enrollment_id: enrollmentId, context: {} }]) {
