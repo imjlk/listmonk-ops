@@ -151,6 +151,10 @@ bun run check
 연결하고 모노리포를 하나의 프로그램으로 검사합니다. 따라서 깨끗한
 체크아웃에서도 `dist/*.d.ts`를 미리 빌드하지 않고 `bun run typecheck`를
 실행할 수 있습니다.
+이 프로그램은 워크스페이스 소스, CLI와 패키지 테스트, 타입 테스트, 저장소
+스크립트를 포함합니다. `bun test`는 타입을 검사하지 않고 제거만 하므로
+테스트의 타입 오류는 `bun run typecheck`(그리고 `bun run check`)가 보고하며,
+테스트 파일이 이 프로그램에서 빠지면 `bun run graph:check`가 실패합니다.
 
 워크스페이스 컴파일과 선언 파일 빌드는 `ttsc`를 사용합니다. Bun으로
 번들링하는 CLI의 최상위 빌드는 번들링 전에 `ttsc --noEmit`을 실행하며,
@@ -242,7 +246,7 @@ bun run graph:coverage
 # 생성 OpenAPI SDK 파일을 명시적 debug root로 포함
 bun run graph:openapi:dump
 
-# graph root와 CLI/MCP -> operation -> OpenAPI 호출 계약 검증
+# graph·typecheck root와 CLI/MCP -> operation -> OpenAPI 호출 계약 검증
 bun run graph:check
 ```
 

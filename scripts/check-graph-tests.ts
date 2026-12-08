@@ -4,6 +4,9 @@ import { $ } from "bun";
 const projectRoot = resolve(import.meta.dir, "..");
 const mainGraphConfig = "tsconfig.graph.json";
 const openapiGraphConfig = "tsconfig.graph.openapi.json";
+// `bun test` strips types without checking them, so a test file outside this
+// program can carry type errors that no repository check reports.
+const typecheckConfig = "tsconfig.typecheck.json";
 const testPatterns = [
 	"apps/*/tests/**/*.ts",
 	"packages/*/tests/**/*.ts",
@@ -18,7 +21,7 @@ const openapiGraphAnchors = [
 	"packages/openapi/tests/service-operations.test.ts",
 ];
 
-async function readGraphRoots(tsconfig: string): Promise<Set<string>> {
+async function readRootFiles(tsconfig: string): Promise<Set<string>> {
 	const { stdout, stderr, exitCode } =
 		await $`bun x tsc --showConfig -p ${tsconfig}`
 			.cwd(projectRoot)
@@ -80,13 +83,19 @@ function formatRelativePaths(fileNames: string[]): string {
 		.join("\n");
 }
 
-const [mainGraphRoots, openapiGraphRoots, testFiles, generatedOpenapiFiles] =
-	await Promise.all([
-		readGraphRoots(mainGraphConfig),
-		readGraphRoots(openapiGraphConfig),
-		scanFiles(testPatterns),
-		scanFiles([generatedOpenapiPattern]),
-	]);
+const [
+	mainGraphRoots,
+	openapiGraphRoots,
+	typecheckRoots,
+	testFiles,
+	generatedOpenapiFiles,
+] = await Promise.all([
+	readRootFiles(mainGraphConfig),
+	readRootFiles(openapiGraphConfig),
+	readRootFiles(typecheckConfig),
+	scanFiles(testPatterns),
+	scanFiles([generatedOpenapiPattern]),
+]);
 
 if (testFiles.size === 0) {
 	throw new Error(
@@ -107,6 +116,16 @@ const missingTests = [...testFiles]
 if (missingTests.length > 0) {
 	throw new Error(
 		`${mainGraphConfig} excludes TypeScript test files:\n${formatRelativePaths(missingTests)}`,
+	);
+}
+
+const uncheckedTests = [...testFiles]
+	.filter((fileName) => !typecheckRoots.has(fileName))
+	.sort();
+
+if (uncheckedTests.length > 0) {
+	throw new Error(
+		`${typecheckConfig} excludes TypeScript test files, so bun run typecheck skips them:\n${formatRelativePaths(uncheckedTests)}`,
 	);
 }
 
@@ -143,6 +162,9 @@ if (missingOpenapiAnchors.length > 0) {
 
 console.log(
 	`Main graph roots include all ${testFiles.size} TypeScript test/support files and no generated OpenAPI roots.`,
+);
+console.log(
+	`Type-check roots include all ${testFiles.size} TypeScript test/support files.`,
 );
 console.log(
 	`OpenAPI debug graph roots include ${generatedOpenapiFiles.size} generated SDK files and ${openapiGraphAnchors.length} named anchors.`,

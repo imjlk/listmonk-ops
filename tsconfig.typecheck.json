@@ -8,6 +8,8 @@
 	"include": [
 		"apps/cli/**/*.ts",
 		"packages/*/src/**/*.ts",
+		// bun test does not type-check; scripts/check-graph-tests.ts keeps every test here.
+		"packages/*/tests/**/*.ts",
 		"packages/*/type-tests/**/*.ts",
 		"packages/openapi/generated/**/*.ts",
 		"packages/openapi/index.ts",

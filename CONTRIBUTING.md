@@ -152,6 +152,10 @@ running `bun run check`.
 `tsconfig.typecheck.json` maps internal workspace packages to their source
 entry points and checks the monorepo as one program. A clean checkout therefore
 does not need prebuilt `dist/*.d.ts` files before `bun run typecheck`.
+The program covers workspace sources, CLI and package tests, type tests, and
+repository scripts. `bun test` strips types without checking them, so a type
+error in a test is reported by `bun run typecheck` (and `bun run check`), and
+`bun run graph:check` fails when a test file falls outside the program.
 
 Workspace compiler and declaration builds invoke `ttsc`. The Bun-bundled CLI's
 top-level build runs `ttsc --noEmit` before bundling, and the native release
@@ -244,7 +248,7 @@ bun run graph:coverage
 # Include generated OpenAPI SDK files as explicit debugging roots
 bun run graph:openapi:dump
 
-# Verify graph roots and the CLI/MCP -> operation -> OpenAPI call contract
+# Verify graph and type-check roots and the CLI/MCP -> operation -> OpenAPI call contract
 bun run graph:check
 ```
 
