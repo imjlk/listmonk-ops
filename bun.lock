@@ -16,7 +16,7 @@
     },
     "apps/cli": {
       "name": "@listmonk-ops/cli",
-      "version": "0.22.1",
+      "version": "0.23.0",
       "bin": {
         "listmonk-cli": "dist/js/index.js",
       },
@@ -24,11 +24,11 @@
         "@clack/prompts": "1.9.0",
         "@gunshi/plugin-completion": "0.37.3",
         "@gunshi/plugin-i18n": "0.37.3",
-        "@listmonk-ops/abtest": "workspace:^0.10.4",
-        "@listmonk-ops/automation": "workspace:^0.13.1",
+        "@listmonk-ops/abtest": "workspace:^0.10.5",
+        "@listmonk-ops/automation": "workspace:^0.14.0",
         "@listmonk-ops/common": "workspace:^0.8.0",
         "@listmonk-ops/openapi": "workspace:^0.11.2",
-        "@listmonk-ops/operations": "workspace:^0.23.0",
+        "@listmonk-ops/operations": "workspace:^0.23.1",
         "gunshi": "0.37.3",
         "postgres": "4.2.0",
         "zod": "4.6.7",
@@ -40,11 +40,11 @@
     },
     "packages/abtest": {
       "name": "@listmonk-ops/abtest",
-      "version": "0.10.4",
+      "version": "0.10.5",
       "dependencies": {
         "@listmonk-ops/common": "workspace:^0.8.0",
         "@listmonk-ops/openapi": "workspace:^0.11.2",
-        "@listmonk-ops/operations": "workspace:^0.23.0",
+        "@listmonk-ops/operations": "workspace:^0.23.1",
         "zod": "4.6.7",
       },
       "devDependencies": {
@@ -55,13 +55,13 @@
     },
     "packages/automation": {
       "name": "@listmonk-ops/automation",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "dependencies": {
         "@aws-sdk/client-sesv2": "3.1185.0",
         "@aws-sdk/credential-providers": "3.1185.0",
         "@listmonk-ops/common": "workspace:^0.8.0",
         "@listmonk-ops/openapi": "workspace:^0.11.2",
-        "@listmonk-ops/operations": "workspace:^0.23.0",
+        "@listmonk-ops/operations": "workspace:^0.23.1",
         "parse5": "8.1.1",
         "postgres": "4.2.0",
         "zod": "4.6.7",
@@ -83,16 +83,16 @@
     },
     "packages/mcp": {
       "name": "@listmonk-ops/mcp",
-      "version": "0.22.0",
+      "version": "0.23.0",
       "bin": {
         "listmonk-mcp": "bin/listmonk-mcp.js",
       },
       "dependencies": {
-        "@listmonk-ops/abtest": "workspace:^0.10.4",
-        "@listmonk-ops/automation": "workspace:^0.13.1",
+        "@listmonk-ops/abtest": "workspace:^0.10.5",
+        "@listmonk-ops/automation": "workspace:^0.14.0",
         "@listmonk-ops/common": "workspace:^0.8.0",
         "@listmonk-ops/openapi": "workspace:^0.11.2",
-        "@listmonk-ops/operations": "workspace:^0.23.0",
+        "@listmonk-ops/operations": "workspace:^0.23.1",
         "@modelcontextprotocol/sdk": "1.32.2",
         "hono": "4.13.23",
       },
@@ -114,7 +114,7 @@
     },
     "packages/operations": {
       "name": "@listmonk-ops/operations",
-      "version": "0.23.0",
+      "version": "0.23.1",
       "dependencies": {
         "@listmonk-ops/common": "workspace:^0.8.0",
         "@listmonk-ops/openapi": "workspace:^0.11.2",
@@ -526,7 +526,7 @@
 
     "jiti": ["jiti@2.7.0", "", { "bin": { "jiti": "lib/jiti-cli.mjs" } }, "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ=="],
 
-    "jose": ["jose@6.3.0", "", {}, "sha512-LlJZRLi7aBKfJWPFaikQ28HrxWWDU6a0j6zW0L/N+4rpZ5zdTWuf6QlBwGlsJufZuh/rajqt1Hx4JIZ6LaSqFg=="],
+    "jose": ["jose@6.3.1", "", {}, "sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg=="],
 
     "js-yaml": ["js-yaml@4.3.2", "", { "dependencies": { "argparse": "^2.0.1" }, "bin": { "js-yaml": "bin/js-yaml.js" } }, "sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA=="],
 
@@ -659,6 +659,8 @@
     "zod-to-json-schema": ["zod-to-json-schema@3.25.2", "", { "peerDependencies": { "zod": "^3.25.28 || ^4" } }, "sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA=="],
 
     "@listmonk-ops/openapi/typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
+
+    "@modelcontextprotocol/sdk/hono": ["hono@4.13.24", "", {}, "sha512-p981GJXImXdtToFBi2P9SiopUeDDqGiFYj/J29F0bNw9QiiTS/pyU5MwA2VhJCOdg0BD9rCamVrxVSv23PxPeg=="],
 
     "@ttsc/graph/typia": ["typia@15.5.0", "", { "dependencies": { "@typia/interface": "^15.5.0", "@typia/utils": "^15.5.0", "randexp": "^0.5.3" }, "peerDependencies": { "ttsc": ">=0.38.0" }, "optionalPeers": ["ttsc"] }, "sha512-ZiwOS2p6kDpS3LjEXmx4Kj5o17ly12MWmvkHPC1/8wXQCEYP8nxBXYToL/OC5ZNaD8+iWxcLVmhVv/a5WDRM3g=="],
 
