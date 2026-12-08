@@ -30,6 +30,7 @@ import {
 } from "../src/unsubscribe-propagation";
 import {
 	createFakeListmonk,
+	fakeSubscriberPage,
 	makeTest,
 	SOURCE_A,
 	SOURCE_B,
@@ -632,7 +633,8 @@ describe("repeated propagation carries each opt-out once", () => {
 				return original({ ...options, query });
 			}
 			const response = await original(options);
-			const data = response.data as { total: number; results: Array<{ id: number; lists?: unknown[] }> };
+			const data = fakeSubscriberPage(response);
+			if (!data) throw new Error("expected the fake's subscriber page");
 			if (kind === "missing") { data.results.pop(); data.total -= 1; }
 			if (kind === "duplicate") data.results[1] = data.results[0]!;
 			if (kind === "wrong recipient") data.results[0]!.id = 999;
@@ -656,6 +658,7 @@ describe("repeated propagation carries each opt-out once", () => {
 				if (kind === "exception") throw new Error("sensitive-query private@example.test");
 				fake.options.failOptOutRead = true;
 				const response = await original(options);
+				if (!("error" in response)) throw new Error("expected the fake's error envelope");
 				(response.error as { message: string }).message = "sensitive-query private@example.test";
 				return response;
 			}
@@ -748,7 +751,7 @@ describe("repeated propagation carries each opt-out once", () => {
 	test("retains earlier confirmed chunks when a later confirmation read fails", async () => {
 		const fake = createFakeListmonk();
 		for (let id = 1; id <= 3; id += 1) fake.addSubscriber(id, { [SOURCE_A]: "confirmed", 200: "unsubscribed" });
-		const original = fake.client.subscriber.listRaw;
+		const original = fake.client.subscriber.listRaw!;
 		let reads = 0;
 		const reader = spyOn(fake.client.subscriber, "listRaw").mockImplementation(async (...args) => {
 			if (++reads === 3) throw new Error("confirmation unavailable");

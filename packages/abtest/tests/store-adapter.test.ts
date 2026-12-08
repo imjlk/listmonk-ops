@@ -153,6 +153,6 @@ describe("InMemoryAbTestStore", () => {
 		expect(results).toEqual(["A", "B"]);
 		// The last writer wins.
 		const test = await store.get("t1");
-		expect(["A", "B"]).toContain(test?.name);
+		expect(["A", "B"]).toContain<Array<string | undefined>>(test?.name);
 	});
 });

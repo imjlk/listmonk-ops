@@ -171,7 +171,7 @@ describe("isNotFoundError", () => {
 
 describe("executeCancelPlan", () => {
 	function makeClient(overrides: {
-		updateStatus?: (...args: unknown[]) => Promise<unknown>;
+		updateStatus?: (input: { path: { id: number } }) => Promise<unknown>;
 		deleteCampaign?: (...args: unknown[]) => Promise<unknown>;
 		deleteList?: (...args: unknown[]) => Promise<unknown>;
 	} = {}): ListmonkClient {

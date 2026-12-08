@@ -242,9 +242,11 @@ describe("SimulatedMetricsCollector", () => {
 		const map = new Map([["test-1", fixture]]);
 		const collector = new SimulatedMetricsCollector(map);
 		const results = await collector.collect(makeTest());
-		results[0].clicks = 999;
-		expect(fixture[0].clicks).toBe(10);
-		expect(map.get("test-1")?.[0].clicks).toBe(10);
+		const [collected] = results;
+		if (!collected) throw new Error("collector returned no results");
+		collected.clicks = 999;
+		expect(fixture[0]?.clicks).toBe(10);
+		expect(map.get("test-1")?.[0]?.clicks).toBe(10);
 	});
 
 	it("throws when no fixture is registered for the test", async () => {

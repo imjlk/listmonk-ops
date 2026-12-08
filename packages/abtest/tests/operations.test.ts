@@ -523,7 +523,7 @@ test("repeats recorded launches and completed stops as no-ops", async () => {
 		test_id: fixture.id,
 	});
 	expect(relaunched.test.status).toBe("scheduled");
-	expect(relaunched.test.started_at).toBe(launched.test.started_at);
+	expect(relaunched.test.startedAt).toBe(launched.test.startedAt);
 
 	const stopped = await invokeStopAbTestOperation(context, {
 		test_id: fixture.id,

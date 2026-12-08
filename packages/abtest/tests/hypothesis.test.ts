@@ -478,9 +478,7 @@ describe("lockHypothesis", () => {
 
 	it("validates strictly before locking", () => {
 		expect(() =>
-			lockHypothesis(
-				makeHypothesis({ objective: undefined } as HypothesisMetadata),
-			),
+			lockHypothesis(makeHypothesis({ objective: undefined })),
 		).toThrow(HypothesisValidationError);
 	});
 

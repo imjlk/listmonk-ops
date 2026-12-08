@@ -29,7 +29,9 @@ import {
 import type { AbTest } from "../src/types";
 import {
 	createFakeListmonk,
+	expectData,
 	type FakeListmonk,
+	fakeSubscriberPage,
 	makeTest,
 	SOURCE_A,
 	SOURCE_B,
@@ -133,11 +135,12 @@ describe("syncAbTestOptOuts on kept temporary lists", () => {
 			const fake = createFakeListmonk();
 			seedAbTestAudience(fake);
 			fake.unsubscribeViaCampaign(100, 11);
-			const read = fake.client.subscriber.listRaw.bind(fake.client.subscriber);
+			const read = fake.client.subscriber.listRaw!.bind(fake.client.subscriber);
 			fake.client.subscriber.listRaw = async (input) => {
 				const response = await read(input);
-				if (response.data) {
-					for (const subscriber of response.data.results) {
+				const page = fakeSubscriberPage(response);
+				if (page) {
+					for (const subscriber of page.results) {
 						for (const membership of subscriber.lists ?? []) {
 							if (membership.id === SOURCE_A) {
 								membership.subscription_created_at = createdAt;
@@ -494,7 +497,7 @@ describe("shared-source opt-out chronology", () => {
 		await expect(cleanup()).rejects.toThrow(/opt-outs must be reconciled/);
 		expect(fake.membership(777, SOURCE_A)).toBe("unconfirmed");
 		expect(fake.membership(777, SOURCE_B)).toBe("confirmed");
-		expect((await fake.client.campaign.getById({ path: { id: 100 } })).data?.status).toBe("running");
+		expect(expectData(await fake.client.campaign.getById({ path: { id: 100 } })).status).toBe("running");
 		expect(fake.hasList(200)).toBe(true);
 		const [saved] = await loadStoredAbTests(storePath);
 		expect(saved?.status).toBe("running");
@@ -511,10 +514,11 @@ describe("shared-source opt-out chronology", () => {
   a.optOutSync = (await syncAbTestOptOuts(fake.client, a)).state;
   a.optOutSync!.sourceSettlements![0]!.through = "2026-09-01T00:00:01.000001Z";
   fake.resubscribeViaForm(777, SOURCE_A);
-  const read = fake.client.subscriber.listRaw.bind(fake.client.subscriber);
+  const read = fake.client.subscriber.listRaw!.bind(fake.client.subscriber);
   fake.client.subscriber.listRaw = async (input) => {
    const response = await read(input);
-   if (response.data) for (const subscriber of response.data.results) {
+   const page = fakeSubscriberPage(response);
+   if (page) for (const subscriber of page.results) {
     for (const membership of subscriber.lists ?? []) {
      if (membership.id === 201) membership.subscription_updated_at = newer ? "2026-09-01T00:00:01.000002Z" : "2026-09-01T00:00:01.000000Z";
     }

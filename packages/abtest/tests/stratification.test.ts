@@ -70,7 +70,7 @@ describe("computeStratifiedQuotas", () => {
 		});
 		for (const [stratumKey, row] of Object.entries(result.quotas)) {
 			const rowSum = Object.values(row).reduce((s, n) => s + n, 0);
-			expect(rowSum).toBe(
+			expect(rowSum).toBe<number | undefined>(
 				result.stratumSizes[stratumKey as keyof typeof result.stratumSizes],
 			);
 		}
@@ -185,7 +185,7 @@ describe("computeStratifiedQuotas", () => {
 		});
 		for (const [sk, row] of Object.entries(result.quotas)) {
 			const rowSum = Object.values(row).reduce((s, n) => s + n, 0);
-			expect(rowSum).toBe(
+			expect(rowSum).toBe<number | undefined>(
 				({ s0: 116, s1: 105, s2: 74, s3: 47 } as Record<string, number>)[sk],
 			);
 		}
@@ -194,7 +194,7 @@ describe("computeStratifiedQuotas", () => {
 				(s, row) => s + (row[gk] ?? 0),
 				0,
 			);
-			expect(colSum).toBe(
+			expect(colSum).toBe<number | undefined>(
 				({ g0: 37, g1: 216, g2: 63, g3: 26 } as Record<string, number>)[gk],
 			);
 		}
