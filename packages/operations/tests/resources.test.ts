@@ -1,5 +1,12 @@
-import type { ListmonkClient } from "@listmonk-ops/openapi";
+import type { ListmonkClient, Subscriber } from "@listmonk-ops/openapi";
 import { describe, expect, mock, test } from "bun:test";
+import {
+	listResponse,
+	okResponse,
+	responseWithoutData,
+	undeclaredErrorResponse,
+	unnormalizedListResponse,
+} from "./helpers/listmonk-responses";
 import {
 	buildCampaignUpdateBody,
 	campaignOperations,
@@ -95,38 +102,31 @@ function mediaContext(methods: Partial<MediaClient["media"]>): {
 
 describe("shared CRUD resource operations", () => {
 	test("plans then applies an exact-name template update", async () => {
-		const list = mock(async () => ({
-			data: {
-				results: [
-					{
-						id: 9,
-						name: "Account sign-in code",
-						type: "tx",
-						subject: "Sign-in code",
-						body: "<p>Old</p>",
-					},
-				],
-				total: 1,
-			},
-		}));
-		const getById = mock(async () => ({
-			data: {
+		const list = mock<TemplateClient["template"]["list"]>(async () =>
+			listResponse([
+				{
+					id: 9,
+					name: "Account sign-in code",
+					type: "tx",
+					subject: "Sign-in code",
+					body: "<p>Old</p>",
+				},
+			]),
+		);
+		const getById = mock<TemplateClient["template"]["getById"]>(async () =>
+			okResponse({
 				id: 9,
 				name: "Account sign-in code",
 				type: "tx",
 				subject: "Sign-in code",
 				body: "<p>Old</p>",
-			},
-		}));
-		const update = mock(async ({ body }: { body: Record<string, unknown> }) => ({
-			data: { id: 9, ...body },
-		}));
-		const result = await reconcileTemplate(
-			templateContext({
-				list: list as TemplateClient["template"]["list"],
-				getById: getById as TemplateClient["template"]["getById"],
-				update: update as TemplateClient["template"]["update"],
 			}),
+		);
+		const update = mock<TemplateClient["template"]["update"]>(
+			async ({ body }) => okResponse({ id: 9, ...body }),
+		);
+		const result = await reconcileTemplate(
+			templateContext({ list, getById, update }),
 			{
 				name: "Account sign-in code",
 				type: "tx",
@@ -144,11 +144,7 @@ describe("shared CRUD resource operations", () => {
 
 		await expect(
 			ensureTemplate(
-				templateContext({
-					list: list as TemplateClient["template"]["list"],
-					getById: getById as TemplateClient["template"]["getById"],
-					update: update as TemplateClient["template"]["update"],
-				}),
+				templateContext({ list, getById, update }),
 				{
 					name: "Account sign-in code",
 					type: "tx",
@@ -165,16 +161,15 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("plans a missing template, then ensures it and preserves exact matches", async () => {
-		const create = mock(async ({ body }: { body: Record<string, unknown> }) => ({
-			data: { id: 12, ...body },
-		}));
-		const missing = mock(async () => ({ data: { results: [], total: 0 } }));
+		const create = mock<TemplateClient["template"]["create"]>(
+			async ({ body }) => okResponse({ id: 12, ...body }),
+		);
+		const missing = mock<TemplateClient["template"]["list"]>(async () =>
+			listResponse([]),
+		);
 		await expect(
 			reconcileTemplate(
-				templateContext({
-					list: missing as TemplateClient["template"]["list"],
-					create: create as TemplateClient["template"]["create"],
-				}),
+				templateContext({ list: missing, create }),
 				{ name: "Account sign-in code", type: "tx", subject: "Your sign-in code", body: "<p>OTP</p>" },
 			),
 		).resolves.toEqual({
@@ -186,10 +181,7 @@ describe("shared CRUD resource operations", () => {
 
 		await expect(
 			ensureTemplate(
-				templateContext({
-					list: missing as TemplateClient["template"]["list"],
-					create: create as TemplateClient["template"]["create"],
-				}),
+				templateContext({ list: missing, create }),
 				{ name: "Account sign-in code", type: "tx", subject: "Your sign-in code", body: "<p>OTP</p>" },
 			),
 		).resolves.toMatchObject({
@@ -198,33 +190,27 @@ describe("shared CRUD resource operations", () => {
 			template: { id: 12 },
 		});
 
-		const matching = mock(async () => ({
-			data: {
-				results: [
-					{
-						id: 12,
-						name: "Account sign-in code",
-					},
-				],
-				total: 1,
-			},
-		}));
-		const getById = mock(async () => ({
-			data: {
+		const matching = mock<TemplateClient["template"]["list"]>(async () =>
+			listResponse([
+				{
+					id: 12,
+					name: "Account sign-in code",
+				},
+			]),
+		);
+		const getById = mock<TemplateClient["template"]["getById"]>(async () =>
+			okResponse({
 				id: 12,
 				name: "Account sign-in code",
 				type: "tx",
 				subject: "Your sign-in code",
 				body: "<p>OTP</p>",
 				body_source: "preserved remote source",
-			},
-		}));
+			}),
+		);
 		await expect(
 			reconcileTemplate(
-				templateContext({
-					list: matching as TemplateClient["template"]["list"],
-					getById: getById as TemplateClient["template"]["getById"],
-				}),
+				templateContext({ list: matching, getById }),
 				{ name: "Account sign-in code", type: "tx", subject: "Your sign-in code", body: "<p>OTP</p>" },
 			),
 		).resolves.toMatchObject({
@@ -234,10 +220,7 @@ describe("shared CRUD resource operations", () => {
 		});
 		await expect(
 			reconcileTemplate(
-				templateContext({
-					list: matching as TemplateClient["template"]["list"],
-					getById: getById as TemplateClient["template"]["getById"],
-				}),
+				templateContext({ list: matching, getById }),
 				{
 					name: "Account sign-in code",
 					type: "tx",
@@ -254,14 +237,13 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("plans a complete versioned manifest before applying mutations", async () => {
-		const list = mock(async () => ({ data: { results: [], total: 0 } }));
-		const create = mock(async ({ body }: { body: Record<string, unknown> }) => ({
-			data: { id: 20, ...body },
-		}));
-		const context = templateContext({
-			list: list as TemplateClient["template"]["list"],
-			create: create as TemplateClient["template"]["create"],
-		});
+		const list = mock<TemplateClient["template"]["list"]>(async () =>
+			listResponse([]),
+		);
+		const create = mock<TemplateClient["template"]["create"]>(
+			async ({ body }) => okResponse({ id: 20, ...body }),
+		);
+		const context = templateContext({ list, create });
 		const manifest = {
 			schema_version: 1 as const,
 			templates: [
@@ -293,20 +275,21 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("reports partial manifest results when a remote apply fails", async () => {
-		const list = mock(async () => ({ data: { results: [], total: 0 } }));
-		const create = mock(async ({ body }: { body: Record<string, unknown> }) => {
-			if (body.name === "Password reset code") {
-				throw new Error("remote create failed");
-			}
-			return { data: { id: 20, ...body } };
-		});
+		const list = mock<TemplateClient["template"]["list"]>(async () =>
+			listResponse([]),
+		);
+		const create = mock<TemplateClient["template"]["create"]>(
+			async ({ body }) => {
+				if (body.name === "Password reset code") {
+					throw new Error("remote create failed");
+				}
+				return okResponse({ id: 20, ...body });
+			},
+		);
 		let failure: unknown;
 		try {
 			await reconcileTemplateManifest(
-				templateContext({
-					list: list as TemplateClient["template"]["list"],
-					create: create as TemplateClient["template"]["create"],
-				}),
+				templateContext({ list, create }),
 				{
 					schema_version: 1,
 					templates: [
@@ -334,11 +317,11 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("normalizes template manifest reconciliation for shared surfaces", async () => {
-		const list = mock(async () => ({ data: { results: [], total: 0 } }));
+		const list = mock<TemplateClient["template"]["list"]>(async () =>
+			listResponse([]),
+		);
 		const output = await invokeReconcileTemplateManifestOperation(
-			templateContext({
-				list: list as TemplateClient["template"]["list"],
-			}),
+			templateContext({ list }),
 			{
 				schema_version: 1,
 				templates: [
@@ -360,9 +343,7 @@ describe("shared CRUD resource operations", () => {
 		});
 		await expect(
 			invokeReconcileTemplateManifestOperation(
-				templateContext({
-					list: list as TemplateClient["template"]["list"],
-				}),
+				templateContext({ list }),
 				{
 					schema_version: 1,
 					templates: [
@@ -376,10 +357,10 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("rejects oversized shared template manifests before remote reads", async () => {
-		const list = mock(async () => ({ data: { results: [], total: 0 } }));
-		const context = templateContext({
-			list: list as TemplateClient["template"]["list"],
-		});
+		const list = mock<TemplateClient["template"]["list"]>(async () =>
+			listResponse([]),
+		);
+		const context = templateContext({ list });
 		await expect(
 			invokeReconcileTemplateManifestOperation(
 				context,
@@ -424,17 +405,18 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("projects body-free partial apply details through shared surfaces", async () => {
-		const list = mock(async () => ({ data: { results: [], total: 0 } }));
-		const create = mock(async ({ body }: { body: Record<string, unknown> }) => {
-			if (body.name === "Password reset code") {
-				throw new Error("remote create failed");
-			}
-			return { data: { id: 20, ...body } };
-		});
-		const context = templateContext({
-			list: list as TemplateClient["template"]["list"],
-			create: create as TemplateClient["template"]["create"],
-		});
+		const list = mock<TemplateClient["template"]["list"]>(async () =>
+			listResponse([]),
+		);
+		const create = mock<TemplateClient["template"]["create"]>(
+			async ({ body }) => {
+				if (body.name === "Password reset code") {
+					throw new Error("remote create failed");
+				}
+				return okResponse({ id: 20, ...body });
+			},
+		);
+		const context = templateContext({ list, create });
 		const input = {
 			schema_version: 1,
 			templates: [
@@ -474,20 +456,15 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("fails closed when exact-name template reconciliation is ambiguous", async () => {
-		const list = mock(async () => ({
-			data: {
-				results: [
-					{ id: 9, name: "Account sign-in code" },
-					{ id: 10, name: "Account sign-in code" },
-				],
-				total: 2,
-			},
-		}));
+		const list = mock<TemplateClient["template"]["list"]>(async () =>
+			listResponse([
+				{ id: 9, name: "Account sign-in code" },
+				{ id: 10, name: "Account sign-in code" },
+			]),
+		);
 		await expect(
 			reconcileTemplate(
-				templateContext({
-					list: list as TemplateClient["template"]["list"],
-				}),
+				templateContext({ list }),
 				{ name: "Account sign-in code", type: "tx", subject: "Your sign-in code", body: "<p>OTP</p>" },
 			),
 		).rejects.toThrow("ambiguous");
@@ -545,11 +522,16 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("dispatches campaign list inputs through the named operation", async () => {
-		const list = mock(async () => ({
-			data: { results: [{ id: 7, name: "Newsletter" }], total: 1 },
-		}));
+		// The payload omits per_page and page, so the output must report the
+		// requested window.
+		const list = mock<CampaignClient["campaign"]["list"]>(async () =>
+			unnormalizedListResponse({
+				results: [{ id: 7, name: "Newsletter" }],
+				total: 1,
+			}),
+		);
 		const invocation = await invokeCampaignOperationByMcpName(
-			campaignContext({ list: list as CampaignClient["campaign"]["list"] }),
+			campaignContext({ list }),
 			"listmonk_get_campaigns",
 			{ status: "scheduled", page: "2", per_page: "10" },
 		);
@@ -562,22 +544,18 @@ describe("shared CRUD resource operations", () => {
 		expect(list).toHaveBeenCalledWith({
 			query: { page: 2, per_page: 10, status: ["scheduled"] },
 		});
-		await invokeGetCampaignsOperation(
-			campaignContext({ list: list as CampaignClient["campaign"]["list"] }),
-			{ page: 1 },
-		);
+		await invokeGetCampaignsOperation(campaignContext({ list }), { page: 1 });
 	});
 
 	test("resolves campaigns and subscribers when create responses omit data", async () => {
-		const createCampaign = mock(async () => ({ data: undefined }));
-		const listCampaigns = mock(async () => ({
-			data: { results: [{ id: 9, name: "Created campaign" }], total: 1 },
-		}));
+		const createCampaign = mock<CampaignClient["campaign"]["create"]>(
+			async () => responseWithoutData(),
+		);
+		const listCampaigns = mock<CampaignClient["campaign"]["list"]>(async () =>
+			listResponse([{ id: 9, name: "Created campaign" }]),
+		);
 		const campaign = await invokeCampaignOperationByMcpName(
-			campaignContext({
-				create: createCampaign as CampaignClient["campaign"]["create"],
-				list: listCampaigns as CampaignClient["campaign"]["list"],
-			}),
+			campaignContext({ create: createCampaign, list: listCampaigns }),
 			"listmonk_create_campaign",
 			{
 				name: "Created campaign",
@@ -588,20 +566,19 @@ describe("shared CRUD resource operations", () => {
 				lists: ["4"],
 			},
 		);
-		expect(campaign.output).toMatchObject({
+		expect(campaign?.output).toMatchObject({
 			campaign: { id: 9, name: "Created campaign" },
 			created: true,
 		});
 
-		const createSubscriber = mock(async () => ({ data: undefined }));
-		const listSubscribers = mock(async () => ({
-			data: { results: [{ id: 11, email: "created@example.com" }], total: 1 },
-		}));
+		const createSubscriber = mock<SubscriberClient["subscriber"]["create"]>(
+			async () => responseWithoutData(),
+		);
+		const listSubscribers = mock<SubscriberClient["subscriber"]["list"]>(
+			async () => listResponse([{ id: 11, email: "created@example.com" }]),
+		);
 		const subscriber = await invokeCreateSubscriberOperation(
-			subscriberContext({
-				create: createSubscriber as SubscriberClient["subscriber"]["create"],
-				list: listSubscribers as SubscriberClient["subscriber"]["list"],
-			}),
+			subscriberContext({ create: createSubscriber, list: listSubscribers }),
 			{ email: "created@example.com", name: "Created" },
 		);
 		expect(subscriber).toMatchObject({
@@ -611,11 +588,11 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("declines replays with unsubscribed memberships and tolerates bigint attributes", async () => {
-		const conflictResponse = {
-			error: { message: "E-mail already exists." },
-			response: { status: 409 },
-		};
-		let persisted: Record<string, unknown> = {
+		const conflictResponse = undeclaredErrorResponse(
+			{ message: "E-mail already exists." },
+			409,
+		);
+		let persisted: Subscriber = {
 			id: 44,
 			email: "lists@example.com",
 			name: "Lists",
@@ -623,13 +600,15 @@ describe("shared CRUD resource operations", () => {
 			attribs: { count: "7" },
 			lists: [{ id: 5, subscription_status: "unsubscribed" }],
 		};
-		const createSubscriber = mock(async () => conflictResponse);
-		const listSubscribers = mock(async () => ({
-			data: { results: [persisted], total: 1 },
-		}));
+		const createSubscriber = mock<SubscriberClient["subscriber"]["create"]>(
+			async () => conflictResponse,
+		);
+		const listSubscribers = mock<SubscriberClient["subscriber"]["list"]>(
+			async () => listResponse([persisted]),
+		);
 		const context = subscriberContext({
-			create: createSubscriber as SubscriberClient["subscriber"]["create"],
-			list: listSubscribers as SubscriberClient["subscriber"]["list"],
+			create: createSubscriber,
+			list: listSubscribers,
 		});
 
 		// An unsubscribed membership is not the subscription the retry asked
@@ -660,27 +639,27 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("does not replay when the request carries unverifiable effects", async () => {
-		const conflictResponse = {
-			error: { message: "E-mail already exists." },
-			response: { status: 409 },
-		};
-		const createSubscriber = mock(async () => conflictResponse);
-		const listSubscribers = mock(async () => ({
-			data: {
-				results: [
+		const conflictResponse = undeclaredErrorResponse(
+			{ message: "E-mail already exists." },
+			409,
+		);
+		const createSubscriber = mock<SubscriberClient["subscriber"]["create"]>(
+			async () => conflictResponse,
+		);
+		const listSubscribers = mock<SubscriberClient["subscriber"]["list"]>(
+			async () =>
+				listResponse([
 					{
 						id: 43,
 						email: "preconfirm@example.com",
 						name: "Pre",
 						status: "enabled",
 					},
-				],
-				total: 1,
-			},
-		}));
+				]),
+		);
 		const context = subscriberContext({
-			create: createSubscriber as SubscriberClient["subscriber"]["create"],
-			list: listSubscribers as SubscriberClient["subscriber"]["list"],
+			create: createSubscriber,
+			list: listSubscribers,
 		});
 
 		// preconfirm_subscriptions mutates per-list confirmation state the
@@ -696,27 +675,27 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("replays an identical subscriber create through its email conflict", async () => {
-		const conflictResponse = {
-			error: { message: "E-mail already exists." },
-			response: { status: 409 },
-		};
-		const createSubscriber = mock(async () => conflictResponse);
-		const listSubscribers = mock(async () => ({
-			data: {
-				results: [
+		const conflictResponse = undeclaredErrorResponse(
+			{ message: "E-mail already exists." },
+			409,
+		);
+		const createSubscriber = mock<SubscriberClient["subscriber"]["create"]>(
+			async () => conflictResponse,
+		);
+		const listSubscribers = mock<SubscriberClient["subscriber"]["list"]>(
+			async () =>
+				listResponse([
 					{
 						id: 42,
 						email: "replay@example.com",
 						name: "Replay",
 						status: "enabled",
 					},
-				],
-				total: 1,
-			},
-		}));
+				]),
+		);
 		const context = subscriberContext({
-			create: createSubscriber as SubscriberClient["subscriber"]["create"],
-			list: listSubscribers as SubscriberClient["subscriber"]["list"],
+			create: createSubscriber,
+			list: listSubscribers,
 		});
 
 		const replayed = await invokeCreateSubscriberOperation(context, {
@@ -740,19 +719,22 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("searches later pages when resolving created subscribers and templates", async () => {
-		const createSubscriber = mock(async () => ({ data: undefined }));
-		const listSubscribers = mock(async ({ query }: { query?: Record<string, unknown> }) => ({
-			data:
+		const createSubscriber = mock<SubscriberClient["subscriber"]["create"]>(
+			async () => responseWithoutData(),
+		);
+		const listSubscribers = mock<SubscriberClient["subscriber"]["list"]>(
+			async ({ query } = {}) =>
 				query?.page === 2
-					? { results: [{ id: 11, email: "created@example.com" }], total: 101, per_page: 100, page: 2 }
-					: { results: [], total: 101, per_page: 100, page: 1 },
-		}));
+					? listResponse([{ id: 11, email: "created@example.com" }], {
+							total: 101,
+							per_page: 100,
+							page: 2,
+						})
+					: listResponse([], { total: 101, per_page: 100, page: 1 }),
+		);
 		await expect(
 			invokeCreateSubscriberOperation(
-				subscriberContext({
-					create: createSubscriber as SubscriberClient["subscriber"]["create"],
-					list: listSubscribers as SubscriberClient["subscriber"]["list"],
-				}),
+				subscriberContext({ create: createSubscriber, list: listSubscribers }),
 				{ email: "created@example.com", name: "Created" },
 			),
 		).resolves.toMatchObject({ created: true, subscriber: { id: 11 } });
@@ -772,19 +754,24 @@ describe("shared CRUD resource operations", () => {
 			},
 		});
 
-		const createTemplate = mock(async () => ({ data: undefined }));
-		const listTemplates = mock(async ({ query }: { query?: Record<string, unknown> } = {}) => ({
-			data:
+		const createTemplate = mock<TemplateClient["template"]["create"]>(
+			async () => responseWithoutData(),
+		);
+		// The created-template lookup pages with query fields that the
+		// generated template list query does not declare.
+		const listTemplates = mock(
+			async ({ query }: { query?: Record<string, unknown> } = {}) =>
 				query?.page === 2
-					? { results: [{ id: 12, name: "Created template" }], total: 2, per_page: 1, page: 2 }
-					: { results: [], total: 2, per_page: 1, page: 1 },
-		}));
+					? listResponse([{ id: 12, name: "Created template" }], {
+							total: 2,
+							per_page: 1,
+							page: 2,
+						})
+					: listResponse([], { total: 2, per_page: 1, page: 1 }),
+		);
 		await expect(
 			invokeCreateTemplateOperation(
-				templateContext({
-					create: createTemplate as TemplateClient["template"]["create"],
-					list: listTemplates as TemplateClient["template"]["list"],
-				}),
+				templateContext({ create: createTemplate, list: listTemplates }),
 				{ name: "Created template", type: "campaign", body: "<p>Created</p>" },
 			),
 		).resolves.toMatchObject({
@@ -795,24 +782,17 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("applies template pagination locally for the normalized response", async () => {
-		const list = mock(async () => ({
-			data: {
-				results: [
-					{ id: 1, name: "First" },
-					{ id: 2, name: "Second" },
-					{ id: 3, name: "Third" },
-				],
-				total: 3,
-				per_page: 3,
-				page: 1,
-			},
-		}));
+		const list = mock<TemplateClient["template"]["list"]>(async () =>
+			listResponse([
+				{ id: 1, name: "First" },
+				{ id: 2, name: "Second" },
+				{ id: 3, name: "Third" },
+			]),
+		);
 
 		await expect(
 			invokeGetTemplatesOperation(
-				templateContext({
-					list: list as TemplateClient["template"]["list"],
-				}),
+				templateContext({ list }),
 				{ page: "2", per_page: "1" },
 			),
 		).resolves.toEqual({
@@ -826,18 +806,17 @@ describe("shared CRUD resource operations", () => {
 	test("forwards media pagination to Listmonk and invokes named media operations", async () => {
 		// Listmonk 6.2 paginates media server-side; the page it answers is
 		// returned with the server's own pagination metadata.
-		const list = mock(async () => ({
-			data: {
-				results: [{ id: 2, filename: "second.png" }],
+		const list = mock<MediaClient["media"]["list"]>(async () =>
+			listResponse([{ id: 2, filename: "second.png" }], {
 				total: 3,
 				per_page: 1,
 				page: 2,
-			},
-		}));
+			}),
+		);
 
 		await expect(
 			invokeGetMediaOperation(
-				mediaContext({ list: list as MediaClient["media"]["list"] }),
+				mediaContext({ list }),
 				{ page: "2", per_page: "1" },
 			),
 		).resolves.toEqual({
@@ -849,25 +828,23 @@ describe("shared CRUD resource operations", () => {
 		expect(list).toHaveBeenCalledTimes(1);
 		expect(list).toHaveBeenCalledWith({ query: { page: 2, per_page: 1 } });
 
-		const getById = mock(async () => ({
-			data: { id: 12, filename: "selected.png" },
-		}));
+		const getById = mock<MediaClient["media"]["getById"]>(async () =>
+			okResponse({ id: 12, filename: "selected.png" }),
+		);
 		await expect(
 			invokeGetMediaFileOperation(
-				mediaContext({
-					getById: getById as MediaClient["media"]["getById"],
-				}),
+				mediaContext({ getById }),
 				{ id: "12" },
 			),
 		).resolves.toMatchObject({ id: 12, filename: "selected.png" });
 		expect(getById).toHaveBeenCalledWith({ path: { id: 12 } });
 
-		const deleteById = mock(async () => ({ data: true }));
+		const deleteById = mock<MediaClient["media"]["deleteById"]>(async () =>
+			okResponse(true),
+		);
 		await expect(
 			invokeDeleteMediaOperation(
-				mediaContext({
-					deleteById: deleteById as MediaClient["media"]["deleteById"],
-				}),
+				mediaContext({ deleteById }),
 				{ id: "12" },
 			),
 		).resolves.toEqual({ id: 12, deleted: true });
@@ -875,12 +852,11 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("rejects empty subscriber and campaign updates before API calls", async () => {
-		const campaignUpdate = mock(async () => ({ data: {} }));
+		// An empty record fits both the campaign and the subscriber update.
+		const campaignUpdate = mock(async () => okResponse({}));
 		await expect(
 			invokeUpdateCampaignOperation(
-				campaignContext({
-					update: campaignUpdate as CampaignClient["campaign"]["update"],
-				}),
+				campaignContext({ update: campaignUpdate }),
 				{ id: 5 },
 			),
 		).rejects.toBeInstanceOf(OperationInputError);
@@ -888,9 +864,7 @@ describe("shared CRUD resource operations", () => {
 
 		await expect(
 			invokeUpdateSubscriberOperation(
-				subscriberContext({
-					update: campaignUpdate as SubscriberClient["subscriber"]["update"],
-				}),
+				subscriberContext({ update: campaignUpdate }),
 				{ id: 5 },
 			),
 		).rejects.toBeInstanceOf(OperationInputError);
@@ -930,24 +904,26 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("merges current template fields before updating", async () => {
-		const getById = mock(async () => ({
-			data: {
+		const getById = mock<TemplateClient["template"]["getById"]>(async () =>
+			okResponse({
 				id: 12,
 				name: "Existing",
 				type: "campaign",
 				body: "<p>Old</p>",
 				subject: "Old subject",
-			},
-		}));
-		const update = mock(async () => ({
-			data: { id: 12, name: "Existing", type: "campaign", body: "<p>New</p>" },
-		}));
+			}),
+		);
+		const update = mock<TemplateClient["template"]["update"]>(async () =>
+			okResponse({
+				id: 12,
+				name: "Existing",
+				type: "campaign",
+				body: "<p>New</p>",
+			}),
+		);
 
 		const output = await invokeUpdateTemplateOperation(
-			templateContext({
-				getById: getById as TemplateClient["template"]["getById"],
-				update: update as TemplateClient["template"]["update"],
-			}),
+			templateContext({ getById, update }),
 			{ id: "12", body: "<p>New</p>" },
 		);
 
@@ -965,15 +941,13 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("sets a default template through the named shared operation", async () => {
-		const setAsDefault = mock(async () => ({
-			data: [],
-		}));
+		const setAsDefault = mock<TemplateClient["template"]["setAsDefault"]>(
+			async () => okResponse([]),
+		);
 
 		await expect(
 			invokeSetDefaultTemplateOperation(
-				templateContext({
-					setAsDefault: setAsDefault as TemplateClient["template"]["setAsDefault"],
-				}),
+				templateContext({ setAsDefault }),
 				{ id: "12" },
 			),
 		).resolves.toEqual({ id: 12, set_default: true });
@@ -1289,9 +1263,9 @@ describe("shared CRUD resource operations", () => {
 					{ id: 10, send_at: malformed },
 				),
 			).rejects.toEqual(
-				expect.objectContaining<Partial<OperationInputError>>({
+				expect.objectContaining({
 					name: "OperationInputError",
-				}),
+				} satisfies Partial<OperationInputError>),
 			);
 		}
 		expect(update).not.toHaveBeenCalled();
@@ -1939,13 +1913,13 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("replays a nameless create against the name Listmonk derived", async () => {
-		const createSubscriber = mock(async () => ({
-			error: { message: "E-mail already exists." },
-			response: { status: 409 },
-		}));
-		const listSubscribers = mock(async () => ({
-			data: {
-				results: [
+		const createSubscriber = mock<SubscriberClient["subscriber"]["create"]>(
+			async () =>
+				undeclaredErrorResponse({ message: "E-mail already exists." }, 409),
+		);
+		const listSubscribers = mock<SubscriberClient["subscriber"]["list"]>(
+			async () =>
+				listResponse([
 					{
 						id: 45,
 						email: "john.doe@example.com",
@@ -1954,16 +1928,11 @@ describe("shared CRUD resource operations", () => {
 						lists: [],
 						attribs: {},
 					},
-				],
-				total: 1,
-			},
-		}));
+				]),
+		);
 
 		const replayed = await invokeCreateSubscriberOperation(
-			subscriberContext({
-				create: createSubscriber as SubscriberClient["subscriber"]["create"],
-				list: listSubscribers as SubscriberClient["subscriber"]["list"],
-			}),
+			subscriberContext({ create: createSubscriber, list: listSubscribers }),
 			{ email: "john.doe@example.com" },
 		);
 
@@ -1971,13 +1940,13 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("declines a nameless replay when the stored name is not the derived one", async () => {
-		const createSubscriber = mock(async () => ({
-			error: { message: "E-mail already exists." },
-			response: { status: 409 },
-		}));
-		const listSubscribers = mock(async () => ({
-			data: {
-				results: [
+		const createSubscriber = mock<SubscriberClient["subscriber"]["create"]>(
+			async () =>
+				undeclaredErrorResponse({ message: "E-mail already exists." }, 409),
+		);
+		const listSubscribers = mock<SubscriberClient["subscriber"]["list"]>(
+			async () =>
+				listResponse([
 					{
 						id: 46,
 						email: "john.doe@example.com",
@@ -1986,17 +1955,12 @@ describe("shared CRUD resource operations", () => {
 						lists: [],
 						attribs: {},
 					},
-				],
-				total: 1,
-			},
-		}));
+				]),
+		);
 
 		await expect(
 			invokeCreateSubscriberOperation(
-				subscriberContext({
-					create: createSubscriber as SubscriberClient["subscriber"]["create"],
-					list: listSubscribers as SubscriberClient["subscriber"]["list"],
-				}),
+				subscriberContext({ create: createSubscriber, list: listSubscribers }),
 				{ email: "john.doe@example.com" },
 			),
 		).rejects.toThrow(/already exists/i);
@@ -2183,9 +2147,9 @@ describe("shared CRUD resource operations", () => {
 				{ base64: oversized, filename: "huge.bin" },
 			),
 		).rejects.toEqual(
-			expect.objectContaining<Partial<OperationInputError>>({
+			expect.objectContaining({
 				name: "OperationInputError",
-			}),
+			} satisfies Partial<OperationInputError>),
 		);
 
 		// Disallowed MIME type.
@@ -2201,9 +2165,9 @@ describe("shared CRUD resource operations", () => {
 				},
 			),
 		).rejects.toEqual(
-			expect.objectContaining<Partial<OperationInputError>>({
+			expect.objectContaining({
 				name: "OperationInputError",
-			}),
+			} satisfies Partial<OperationInputError>),
 		);
 
 		expect(upload).not.toHaveBeenCalled();
@@ -2212,13 +2176,11 @@ describe("shared CRUD resource operations", () => {
 
 describe("user role manifest reconciliation", () => {
 	test("normalizes a user-role manifest for shared surfaces", async () => {
-		const list = mock(async () => ({
-			data: { results: [], total: 0, per_page: 0, page: 1 },
-		}));
+		const list = mock<UserRoleClient["userRole"]["list"]>(async () =>
+			listResponse([]),
+		);
 		const output = await invokeReconcileUserRoleManifestOperation(
-			userRoleContext({
-				list: list as UserRoleClient["userRole"]["list"],
-			}),
+			userRoleContext({ list }),
 			{
 				schema_version: 1,
 				roles: [
@@ -2245,14 +2207,12 @@ describe("user role manifest reconciliation", () => {
 	});
 
 	test("rejects duplicate names and oversized manifests before remote reads", async () => {
-		const list = mock(async () => ({
-			data: { results: [], total: 0, per_page: 0, page: 1 },
-		}));
+		const list = mock<UserRoleClient["userRole"]["list"]>(async () =>
+			listResponse([]),
+		);
 		await expect(
 			invokeReconcileUserRoleManifestOperation(
-				userRoleContext({
-					list: list as UserRoleClient["userRole"]["list"],
-				}),
+				userRoleContext({ list }),
 				{
 					schema_version: 1,
 					roles: [
@@ -2265,9 +2225,7 @@ describe("user role manifest reconciliation", () => {
 
 		await expect(
 			invokeReconcileUserRoleManifestOperation(
-				userRoleContext({
-					list: list as UserRoleClient["userRole"]["list"],
-				}),
+				userRoleContext({ list }),
 				{
 					schema_version: 1,
 					roles: Array.from(
@@ -2281,9 +2239,7 @@ describe("user role manifest reconciliation", () => {
 			),
 		).rejects.toThrow(/role limit|<=500 items/i);
 
-		const context = userRoleContext({
-			list: list as UserRoleClient["userRole"]["list"],
-		});
+		const context = userRoleContext({ list });
 		const oversizedUnknownInput = {
 			schema_version: 1,
 			roles: [{ name: "Bounded role", permissions: ["tx:send"] }],
@@ -2299,26 +2255,19 @@ describe("user role manifest reconciliation", () => {
 	});
 
 	test("refuses to manage the protected Super Admin role", async () => {
-		const list = mock(async () => ({
-			data: {
-				results: [
-					{
-						id: 1,
-						type: "user",
-						name: "Super Admin",
-						permissions: ["*"],
-					},
-				],
-				total: 1,
-				per_page: 1,
-				page: 1,
-			},
-		}));
+		const list = mock<UserRoleClient["userRole"]["list"]>(async () =>
+			listResponse([
+				{
+					id: 1,
+					type: "user",
+					name: "Super Admin",
+					permissions: ["*"],
+				},
+			]),
+		);
 		await expect(
 			invokeReconcileUserRoleManifestOperation(
-				userRoleContext({
-					list: list as UserRoleClient["userRole"]["list"],
-				}),
+				userRoleContext({ list }),
 				{
 					schema_version: 1,
 					roles: [
@@ -2333,21 +2282,18 @@ describe("user role manifest reconciliation", () => {
 	});
 
 	test("projects body-free partial apply details through shared surfaces", async () => {
-		const list = mock(async () => ({
-			data: { results: [], total: 0, per_page: 0, page: 1 },
-		}));
-		const create = mock(
-			async ({ body }: { body: { name: string; permissions: string[] } }) => {
+		const list = mock<UserRoleClient["userRole"]["list"]>(async () =>
+			listResponse([]),
+		);
+		const create = mock<UserRoleClient["userRole"]["create"]>(
+			async ({ body }) => {
 				if (body.name === "Password reset runtime") {
 					throw new Error("remote create failed");
 				}
-				return { data: { id: 12, type: "user", ...body } };
+				return okResponse({ id: 12, type: "user", ...body });
 			},
 		);
-		const context = userRoleContext({
-			list: list as UserRoleClient["userRole"]["list"],
-			create: create as UserRoleClient["userRole"]["create"],
-		});
+		const context = userRoleContext({ list, create });
 		const input = {
 			schema_version: 1,
 			roles: [

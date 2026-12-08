@@ -18,8 +18,16 @@ import {
 	isResourceMissingError,
 	ResourceResponseError,
 } from "../src/resource-helpers";
+import {
+	listResponse,
+	okResponse,
+	unnormalizedListResponse,
+} from "./helpers/listmonk-responses";
 
 type BounceClient = Pick<ListmonkClient, "bounce" | "subscriber">;
+type GeneratedBounce = Awaited<
+	ReturnType<BounceClient["bounce"]["list"]>
+>["data"]["results"][number];
 
 function bounceContext(methods: Partial<BounceClient["bounce"]>): {
 	client: BounceClient;
@@ -50,6 +58,14 @@ const bounceRecord = {
 	subscriber_status: "enabled",
 	campaign: { id: 1, name: "Test campaign" },
 };
+
+/**
+ * Listmonk 6.2 serves bounce records flat, while the generated `Bounce` type
+ * models the upstream `{ results: [...] }` collection wrapper instead.
+ */
+function asGeneratedBounce(record: typeof bounceRecord): GeneratedBounce {
+	return record as GeneratedBounce;
+}
 
 describe("shared bounce operations", () => {
 	test("exposes a registry with per-operation safety metadata", () => {
@@ -183,18 +199,17 @@ describe("shared bounce operations", () => {
 	});
 
 	test("lists bounces through the normalized page contract", async () => {
-		const list = mock(async () => ({
-			data: {
-				results: [bounceRecord],
+		const list = mock<BounceClient["bounce"]["list"]>(async () =>
+			listResponse([asGeneratedBounce(bounceRecord)], {
 				total: 1,
 				per_page: 50,
 				page: 2,
-			},
-		}));
+			}),
+		);
 
 		await expect(
 			invokeListBouncesOperation(
-				bounceContext({ list: list as BounceClient["bounce"]["list"] }),
+				bounceContext({ list }),
 				{
 					page: "2",
 					per_page: "50",
@@ -221,63 +236,53 @@ describe("shared bounce operations", () => {
 	});
 
 	test("omits absent filters instead of sending undefined values", async () => {
-		const list = mock(async () => ({
-			data: { results: [], total: 0, per_page: 20, page: 1 },
-		}));
-
-		await invokeListBouncesOperation(
-			bounceContext({ list: list as BounceClient["bounce"]["list"] }),
-			{},
+		const list = mock<BounceClient["bounce"]["list"]>(async () =>
+			listResponse([], { per_page: 20 }),
 		);
+
+		await invokeListBouncesOperation(bounceContext({ list }), {});
 
 		expect(list).toHaveBeenCalledWith({ page: 1, per_page: 20 });
 	});
 
 	test("rejects an unsupported ordering field before the API call", async () => {
-		const list = mock(async () => ({ data: { results: [] } }));
+		const list = mock<BounceClient["bounce"]["list"]>(async () =>
+			listResponse([]),
+		);
 		await expect(
-			invokeListBouncesOperation(
-				bounceContext({ list: list as BounceClient["bounce"]["list"] }),
-				{ order_by: "total" },
-			),
+			invokeListBouncesOperation(bounceContext({ list }), {
+				order_by: "total",
+			}),
 		).rejects.toThrow();
 		expect(list).not.toHaveBeenCalled();
 	});
 
 	test("gets a bounce from the observed flat response shape", async () => {
-		const getById = mock(async () => ({ data: bounceRecord }));
+		const getById = mock<BounceClient["bounce"]["getById"]>(async () =>
+			okResponse(asGeneratedBounce(bounceRecord)),
+		);
 
 		await expect(
-			invokeGetBounceOperation(
-				bounceContext({
-					getById: getById as BounceClient["bounce"]["getById"],
-				}),
-				{ id: "1" },
-			),
+			invokeGetBounceOperation(bounceContext({ getById }), { id: "1" }),
 		).resolves.toEqual(bounceRecord);
 		expect(getById).toHaveBeenCalledWith({ path: { id: 1 } });
 	});
 
 	test("tolerates the documented collection-shaped single-bounce response", async () => {
-		const getById = mock(async () => ({
-			data: { results: [bounceRecord] },
-		}));
+		const getById = mock<BounceClient["bounce"]["getById"]>(async () =>
+			okResponse({ results: [bounceRecord] }),
+		);
 
 		await expect(
-			invokeGetBounceOperation(
-				bounceContext({
-					getById: getById as BounceClient["bounce"]["getById"],
-				}),
-				{ id: 1 },
-			),
+			invokeGetBounceOperation(bounceContext({ getById }), { id: 1 }),
 		).resolves.toEqual(bounceRecord);
 	});
 
 	test("fails a wrapped single-bounce response without a record", async () => {
-		const getById = mock(async () => ({ data: { results: [] } }));
-		const context = bounceContext({
-			getById: getById as BounceClient["bounce"]["getById"],
-		});
+		const getById = mock<BounceClient["bounce"]["getById"]>(async () =>
+			okResponse({ results: [] }),
+		);
+		const context = bounceContext({ getById });
 
 		// The executor classifies the missing record so direct callers can
 		// use isResourceMissingError on both transport-404 and wrapped-empty
@@ -296,15 +301,15 @@ describe("shared bounce operations", () => {
 	});
 
 	test("falls back to the caller's page window when the envelope omits it", async () => {
-		const list = mock(async () => ({
-			data: { results: [bounceRecord] },
-		}));
+		const list = mock<BounceClient["bounce"]["list"]>(async () =>
+			unnormalizedListResponse({ results: [asGeneratedBounce(bounceRecord)] }),
+		);
 
 		await expect(
-			invokeListBouncesOperation(
-				bounceContext({ list: list as BounceClient["bounce"]["list"] }),
-				{ page: 3, per_page: 50 },
-			),
+			invokeListBouncesOperation(bounceContext({ list }), {
+				page: 3,
+				per_page: 50,
+			}),
 		).resolves.toMatchObject({
 			results: [bounceRecord],
 			total: 1,
@@ -332,47 +337,41 @@ describe("shared bounce operations", () => {
 	});
 
 	test("deletes a bounce and reports the documented no-op acknowledgement", async () => {
-		const deleteById = mock(async () => ({ data: true }));
+		const deleteById = mock<BounceClient["bounce"]["deleteById"]>(async () =>
+			okResponse(true),
+		);
 
 		await expect(
-			invokeDeleteBounceOperation(
-				bounceContext({
-					deleteById: deleteById as BounceClient["bounce"]["deleteById"],
-				}),
-				{ id: "12" },
-			),
+			invokeDeleteBounceOperation(bounceContext({ deleteById }), {
+				id: "12",
+			}),
 		).resolves.toEqual({ id: 12, deleted: true });
 		expect(deleteById).toHaveBeenCalledWith({ path: { id: 12 } });
 	});
 
 	test("rejects a negative delete acknowledgement", async () => {
-		const deleteById = mock(async () => ({ data: false }));
+		const deleteById = mock<BounceClient["bounce"]["deleteById"]>(async () =>
+			okResponse(false),
+		);
 
 		await expect(
-			invokeDeleteBounceOperation(
-				bounceContext({
-					deleteById: deleteById as BounceClient["bounce"]["deleteById"],
-				}),
-				{ id: 12 },
-			),
+			invokeDeleteBounceOperation(bounceContext({ deleteById }), { id: 12 }),
 		).rejects.toThrow("negative acknowledgement");
 	});
 
 	test("previews and prunes bounce batches through the echoed id set", async () => {
-		const list = mock(async () => ({
-			data: {
-				results: [bounceRecord, { ...bounceRecord, id: 2 }],
-				total: 2,
-				per_page: 100,
-				page: 1,
-			},
-		}));
+		const list = mock<BounceClient["bounce"]["list"]>(async () =>
+			listResponse(
+				[
+					asGeneratedBounce(bounceRecord),
+					asGeneratedBounce({ ...bounceRecord, id: 2 }),
+				],
+				{ per_page: 100 },
+			),
+		);
 
 		await expect(
-			invokePruneBouncesOperation(
-				bounceContext({ list: list as BounceClient["bounce"]["list"] }),
-				{},
-			),
+			invokePruneBouncesOperation(bounceContext({ list }), {}),
 		).resolves.toEqual({
 			dry_run: true,
 			bounce_ids: [1, 2],
@@ -381,14 +380,14 @@ describe("shared bounce operations", () => {
 			per_page: 100,
 		});
 
-		const deleteById = mock(async () => ({ data: true }));
+		const deleteById = mock<BounceClient["bounce"]["deleteById"]>(async () =>
+			okResponse(true),
+		);
 		await expect(
-			invokePruneBouncesOperation(
-				bounceContext({
-					deleteById: deleteById as BounceClient["bounce"]["deleteById"],
-				}),
-				{ dry_run: false, bounce_ids: ["2", "1", "1"] },
-			),
+			invokePruneBouncesOperation(bounceContext({ deleteById }), {
+				dry_run: false,
+				bounce_ids: ["2", "1", "1"],
+			}),
 		).resolves.toEqual({
 			dry_run: false,
 			bounce_ids: [1, 2],
@@ -398,14 +397,14 @@ describe("shared bounce operations", () => {
 	});
 
 	test("converges a destructive prune that echoes an empty selection", async () => {
-		const deleteById = mock(async () => ({ data: true }));
+		const deleteById = mock<BounceClient["bounce"]["deleteById"]>(async () =>
+			okResponse(true),
+		);
 		await expect(
-			invokePruneBouncesOperation(
-				bounceContext({
-					deleteById: deleteById as BounceClient["bounce"]["deleteById"],
-				}),
-				{ dry_run: false, bounce_ids: [] },
-			),
+			invokePruneBouncesOperation(bounceContext({ deleteById }), {
+				dry_run: false,
+				bounce_ids: [],
+			}),
 		).resolves.toEqual({
 			dry_run: false,
 			bounce_ids: [],
@@ -415,14 +414,13 @@ describe("shared bounce operations", () => {
 	});
 
 	test("rejects a destructive prune without the echoed id set", async () => {
-		const deleteById = mock(async () => ({ data: true }));
+		const deleteById = mock<BounceClient["bounce"]["deleteById"]>(async () =>
+			okResponse(true),
+		);
 		await expect(
-			invokePruneBouncesOperation(
-				bounceContext({
-					deleteById: deleteById as BounceClient["bounce"]["deleteById"],
-				}),
-				{ dry_run: false },
-			),
+			invokePruneBouncesOperation(bounceContext({ deleteById }), {
+				dry_run: false,
+			}),
 		).rejects.toThrow("bounce_ids");
 		expect(deleteById).not.toHaveBeenCalled();
 	});
@@ -442,12 +440,10 @@ describe("shared bounce operations", () => {
 	});
 
 	test("dispatches MCP names through the named operations", async () => {
-		const list = mock(async () => ({
-			data: { results: [bounceRecord], total: 1, per_page: 20, page: 1 },
-		}));
-		const context = bounceContext({
-			list: list as BounceClient["bounce"]["list"],
-		});
+		const list = mock<BounceClient["bounce"]["list"]>(async () =>
+			listResponse([asGeneratedBounce(bounceRecord)], { per_page: 20 }),
+		);
+		const context = bounceContext({ list });
 
 		await expect(
 			invokeBouncesOperationByMcpName(

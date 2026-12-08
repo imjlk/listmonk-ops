@@ -9,8 +9,12 @@ import {
 	invokeGetDashboardCountsOperation,
 } from "../src/dashboard";
 import { OperationExecutionError } from "../src/operation";
+import { okResponse } from "./helpers/listmonk-responses";
 
 type DashboardClient = Pick<ListmonkClient, "dashboard">;
+type DashboardCount = Awaited<
+	ReturnType<DashboardClient["dashboard"]["getCounts"]>
+>["data"];
 
 function dashboardContext(
 	methods: Partial<DashboardClient["dashboard"]>,
@@ -34,6 +38,14 @@ const countsPayload = {
 	messages: 0,
 };
 
+/**
+ * The client flattens Listmonk's `data` envelope, but the generated
+ * `DashboardCount` type still models the counters nested inside it.
+ */
+function observedCounts(counts: typeof countsPayload): DashboardCount {
+	return counts as DashboardCount;
+}
+
 describe("shared dashboard operations", () => {
 	test("exposes a read-only registry with safety metadata", () => {
 		expect(dashboardOperations).toHaveLength(2);
@@ -53,34 +65,27 @@ describe("shared dashboard operations", () => {
 	});
 
 	test("reads the aggregate counters as observed", async () => {
-		const getCounts = mock(async () => ({ data: countsPayload }));
+		const getCounts = mock<DashboardClient["dashboard"]["getCounts"]>(
+			async () => okResponse(observedCounts(countsPayload)),
+		);
 
 		await expect(
-			invokeGetDashboardCountsOperation(
-				dashboardContext({
-					getCounts: getCounts as DashboardClient["dashboard"]["getCounts"],
-				}),
-				{},
-			),
+			invokeGetDashboardCountsOperation(dashboardContext({ getCounts }), {}),
 		).resolves.toEqual(countsPayload);
 		expect(getCounts).toHaveBeenCalledTimes(1);
 	});
 
 	test("reads the daily chart series as observed", async () => {
-		const getCharts = mock(async () => ({
-			data: {
-				link_clicks: [{ count: 1, date: "2026-09-03" }],
-				campaign_views: [{ count: 2, date: "2026-09-03" }],
-			},
-		}));
+		const getCharts = mock<DashboardClient["dashboard"]["getCharts"]>(
+			async () =>
+				okResponse({
+					link_clicks: [{ count: 1, date: "2026-09-03" }],
+					campaign_views: [{ count: 2, date: "2026-09-03" }],
+				}),
+		);
 
 		await expect(
-			invokeGetDashboardChartsOperation(
-				dashboardContext({
-					getCharts: getCharts as DashboardClient["dashboard"]["getCharts"],
-				}),
-				{},
-			),
+			invokeGetDashboardChartsOperation(dashboardContext({ getCharts }), {}),
 		).resolves.toEqual({
 			link_clicks: [{ count: 1, date: "2026-09-03" }],
 			campaign_views: [{ count: 2, date: "2026-09-03" }],
@@ -105,10 +110,10 @@ describe("shared dashboard operations", () => {
 	});
 
 	test("dispatches MCP names through the named operations", async () => {
-		const getCounts = mock(async () => ({ data: countsPayload }));
-		const context = dashboardContext({
-			getCounts: getCounts as DashboardClient["dashboard"]["getCounts"],
-		});
+		const getCounts = mock<DashboardClient["dashboard"]["getCounts"]>(
+			async () => okResponse(observedCounts(countsPayload)),
+		);
+		const context = dashboardContext({ getCounts });
 
 		await expect(
 			invokeDashboardOperationByMcpName(

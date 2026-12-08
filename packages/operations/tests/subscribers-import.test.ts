@@ -23,13 +23,28 @@ import {
 	toListmonkImportSubscriptionStatus,
 } from "../src/subscriber-import-bound";
 import { OperationExecutionError } from "../src/operation";
+import { okResponse } from "./helpers/listmonk-responses";
 
 type ImportClient = Pick<ListmonkClient, "import">;
+type ImportStatus = Awaited<ReturnType<ImportClient["import"]["get"]>>["data"];
 
 function importContext(
 	methods: Partial<ImportClient["import"]>,
 ): { client: ImportClient } {
 	return { client: { import: methods } as ImportClient };
+}
+
+/**
+ * The client flattens Listmonk's `data` envelope, but the generated
+ * `ImportStatus` type still models the status nested inside it.
+ */
+function observedImportStatus(status: {
+	name: string;
+	total: number;
+	imported: number;
+	status: string;
+}): ImportStatus {
+	return status as ImportStatus;
 }
 
 describe("subscriber import operations", () => {
@@ -53,15 +68,20 @@ describe("subscriber import operations", () => {
 	});
 
 	test("starts an import through the multipart wrapper", async () => {
-		const start = mock(async () => ({
-			data: { name: "import.csv", total: 0, imported: 0, status: "importing" },
-		}));
+		const start = mock<ImportClient["import"]["start"]>(async () =>
+			okResponse(
+				observedImportStatus({
+					name: "import.csv",
+					total: 0,
+					imported: 0,
+					status: "importing",
+				}),
+			),
+		);
 
 		await expect(
 			invokeStartSubscriberImportOperation(
-				importContext({
-					start: start as unknown as ImportClient["import"]["start"],
-				}),
+				importContext({ start }),
 				{
 					mode: "subscribe",
 					delim: ",",
@@ -78,11 +98,11 @@ describe("subscriber import operations", () => {
 			status: "importing",
 		});
 
-		const params = (start.mock.calls[0]?.[0] ?? {}) as Record<string, unknown>;
-		expect(params.mode).toBe("subscribe");
-		expect(params.lists).toEqual([1, 2]);
-		expect(params.subscription_status).toBe("confirmed");
-		expect(params.file).toBeInstanceOf(File);
+		const params = start.mock.calls[0]?.[0];
+		expect(params?.mode).toBe("subscribe");
+		expect(params?.lists).toEqual([1, 2]);
+		expect(params?.subscription_status).toBe("confirmed");
+		expect(params?.file).toBeInstanceOf(File);
 	});
 
 	test("sends the subscription statuses Listmonk 6.2 validates", async () => {
@@ -94,12 +114,17 @@ describe("subscriber import operations", () => {
 				?.subscription_status,
 		).toMatchObject({ enum: [...SUBSCRIBER_IMPORT_SUBSCRIPTION_STATUSES] });
 
-		const start = mock(async () => ({
-			data: { name: "import.csv", total: 0, imported: 0, status: "importing" },
-		}));
-		const context = importContext({
-			start: start as unknown as ImportClient["import"]["start"],
-		});
+		const start = mock<ImportClient["import"]["start"]>(async () =>
+			okResponse(
+				observedImportStatus({
+					name: "import.csv",
+					total: 0,
+					imported: 0,
+					status: "importing",
+				}),
+			),
+		);
+		const context = importContext({ start });
 		const sent: unknown[] = [];
 		for (const subscription_status of [
 			"pending",
@@ -115,11 +140,7 @@ describe("subscriber import operations", () => {
 				subscription_status,
 				csv: "email,name\na@example.com,A\n",
 			});
-			const params = (start.mock.calls.at(-1)?.[0] ?? {}) as Record<
-				string,
-				unknown
-			>;
-			sent.push(params.subscription_status);
+			sent.push(start.mock.calls.at(-1)?.[0].subscription_status);
 		}
 		expect(sent).toEqual([
 			"unconfirmed",
@@ -142,16 +163,27 @@ describe("subscriber import operations", () => {
 	});
 
 	test("reads and stops the import session", async () => {
-		const get = mock(async () => ({
-			data: { name: "import.csv", total: 3, imported: 3, status: "finished" },
-		}));
-		const stop = mock(async () => ({
-			data: { name: "", total: 0, imported: 0, status: "none" },
-		}));
-		const context = importContext({
-			get: get as ImportClient["import"]["get"],
-			stop: stop as ImportClient["import"]["stop"],
-		});
+		const get = mock<ImportClient["import"]["get"]>(async () =>
+			okResponse(
+				observedImportStatus({
+					name: "import.csv",
+					total: 3,
+					imported: 3,
+					status: "finished",
+				}),
+			),
+		);
+		const stop = mock<ImportClient["import"]["stop"]>(async () =>
+			okResponse(
+				observedImportStatus({
+					name: "",
+					total: 0,
+					imported: 0,
+					status: "none",
+				}),
+			),
+		);
+		const context = importContext({ get, stop });
 
 		await expect(
 			invokeGetSubscriberImportStatusOperation(context, {}),

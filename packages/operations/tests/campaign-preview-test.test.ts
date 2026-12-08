@@ -1,4 +1,4 @@
-import type { ListmonkClient } from "@listmonk-ops/openapi";
+import type { Campaign, ListmonkClient } from "@listmonk-ops/openapi";
 import { describe, expect, mock, test } from "bun:test";
 import {
 	invokeArchiveCampaignOperation,
@@ -8,8 +8,10 @@ import {
 } from "../src/campaigns";
 import { campaignAnalyticsRangeEnd } from "../src/campaign-analytics-date";
 import { OperationExecutionError } from "../src/operation";
+import { okResponse } from "./helpers/listmonk-responses";
 
 type CampaignClient = Pick<ListmonkClient, "campaign">;
+type CampaignMedia = NonNullable<Campaign["media"]>[number];
 
 function campaignContext(
 	methods: Partial<CampaignClient["campaign"]>,
@@ -17,19 +19,26 @@ function campaignContext(
 	return { client: { campaign: methods } as CampaignClient };
 }
 
+/**
+ * Listmonk 6.2 keeps a deleted attachment on a campaign with a null id,
+ * which the generated media type does not allow.
+ */
+function observedMedia(
+	media: Omit<CampaignMedia, "id"> & { id: number | null },
+): CampaignMedia {
+	return media as CampaignMedia;
+}
+
 describe("campaign preview and test operations", () => {
 	test("renders the stored campaign body through the preview operation", async () => {
-		const preview = mock(async () => ({
-			data: "<p>Hello {{ .Subscriber.Name }}</p>",
-		}));
+		const preview = mock<CampaignClient["campaign"]["preview"]>(async () =>
+			okResponse("<p>Hello {{ .Subscriber.Name }}</p>"),
+		);
 
 		await expect(
-			invokePreviewCampaignOperation(
-				campaignContext({
-					preview: preview as CampaignClient["campaign"]["preview"],
-				}),
-				{ id: "1" },
-			),
+			invokePreviewCampaignOperation(campaignContext({ preview }), {
+				id: "1",
+			}),
 		).resolves.toEqual({ html: "<p>Hello {{ .Subscriber.Name }}</p>" });
 		expect(preview).toHaveBeenCalledWith({ path: { id: 1 } });
 	});
@@ -47,8 +56,8 @@ describe("campaign preview and test operations", () => {
 	});
 
 	test("derives the campaign form and sends the test message", async () => {
-		const getById = mock(async () => ({
-			data: {
+		const getById = mock<CampaignClient["campaign"]["getById"]>(async () =>
+			okResponse({
 				id: 1,
 				name: "Test campaign",
 				subject: "Welcome",
@@ -63,18 +72,17 @@ describe("campaign preview and test operations", () => {
 				// Listmonk 6.2 keeps a deleted attachment with a null id.
 				media: [
 					{ id: 3, filename: "brochure.pdf" },
-					{ id: null, filename: "deleted.png" },
+					observedMedia({ id: null, filename: "deleted.png" }),
 				],
-			},
-		}));
-		const test = mock(async () => ({ data: true }));
+			}),
+		);
+		const test = mock<CampaignClient["campaign"]["test"]>(async () =>
+			okResponse(true),
+		);
 
 		await expect(
 			invokeTestCampaignOperation(
-				campaignContext({
-					getById: getById as CampaignClient["campaign"]["getById"],
-					test: test as unknown as CampaignClient["campaign"]["test"],
-				}),
+				campaignContext({ getById, test }),
 				{
 					id: 1,
 					subscribers: ["Reader@Example.com"],
@@ -88,11 +96,8 @@ describe("campaign preview and test operations", () => {
 		});
 
 		expect(test).toHaveBeenCalledTimes(1);
-		const request = test.mock.calls[0]?.[0] as {
-			body: Record<string, unknown>;
-			query?: unknown;
-		};
-		const form = request.body;
+		const request = test.mock.calls[0]?.[0];
+		const form = request?.body;
 		// The stored campaign supplies the required form fields; the caller
 		// only overrides the subject, and the recipients ride the observed
 		// `subscribers` key the upstream schema does not model.
@@ -118,25 +123,25 @@ describe("campaign preview and test operations", () => {
 	});
 
 	test("sends a template override as the query parameter 6.2 reads", async () => {
-		const getById = mock(async () => ({
-			data: {
+		const getById = mock<CampaignClient["campaign"]["getById"]>(async () =>
+			okResponse({
 				id: 1,
 				name: "Test campaign",
 				subject: "Welcome",
 				lists: [{ id: 1 }],
 				template_id: 1,
 				body: "<p>Stored body</p>",
-			},
-		}));
-		const test = mock(async () => ({ data: true }));
-
-		await invokeTestCampaignOperation(
-			campaignContext({
-				getById: getById as CampaignClient["campaign"]["getById"],
-				test: test as unknown as CampaignClient["campaign"]["test"],
 			}),
-			{ id: 1, subscribers: ["reader@example.com"], template_id: 9 },
 		);
+		const test = mock<CampaignClient["campaign"]["test"]>(async () =>
+			okResponse(true),
+		);
+
+		await invokeTestCampaignOperation(campaignContext({ getById, test }), {
+			id: 1,
+			subscribers: ["reader@example.com"],
+			template_id: 9,
+		});
 
 		// c.FormValue("template_id") sees only the query string of a JSON
 		// request, so the body copy alone would render template 1.
@@ -152,48 +157,45 @@ describe("campaign preview and test operations", () => {
 	});
 
 	test("rejects invalid recipients before any request is issued", async () => {
-		const getById = mock(async () => ({ data: {} }));
-		const test = mock(async () => ({ data: true }));
+		const getById = mock<CampaignClient["campaign"]["getById"]>(async () =>
+			okResponse({}),
+		);
+		const test = mock<CampaignClient["campaign"]["test"]>(async () =>
+			okResponse(true),
+		);
 		await expect(
-			invokeTestCampaignOperation(
-				campaignContext({
-					getById: getById as CampaignClient["campaign"]["getById"],
-					test: test as unknown as CampaignClient["campaign"]["test"],
-				}),
-				{ id: 1, subscribers: ["not-an-email"] },
-			),
+			invokeTestCampaignOperation(campaignContext({ getById, test }), {
+				id: 1,
+				subscribers: ["not-an-email"],
+			}),
 		).rejects.toThrow();
 		expect(test).not.toHaveBeenCalled();
 
 		const tooMany = Array.from({ length: 11 }, (_, i) => `r${i}@example.com`);
 		await expect(
-			invokeTestCampaignOperation(
-				campaignContext({
-					getById: getById as CampaignClient["campaign"]["getById"],
-					test: test as unknown as CampaignClient["campaign"]["test"],
-				}),
-				{ id: 1, subscribers: tooMany },
-			),
+			invokeTestCampaignOperation(campaignContext({ getById, test }), {
+				id: 1,
+				subscribers: tooMany,
+			}),
 		).rejects.toThrow();
 		expect(test).not.toHaveBeenCalled();
 	});
 
 	test("surfaces a negative test-send acknowledgement", async () => {
-		const getById = mock(async () => ({
-			data: {
+		const getById = mock<CampaignClient["campaign"]["getById"]>(async () =>
+			okResponse({
 				id: 1,
 				name: "N",
 				subject: "S",
 				lists: [{ id: 1 }],
 				body: "b",
-			},
-		}));
-		const test = mock(async () => ({ data: false }));
-		const error = await invokeTestCampaignOperation(
-			campaignContext({
-				getById: getById as CampaignClient["campaign"]["getById"],
-				test: test as unknown as CampaignClient["campaign"]["test"],
 			}),
+		);
+		const test = mock<CampaignClient["campaign"]["test"]>(async () =>
+			okResponse(false),
+		);
+		const error = await invokeTestCampaignOperation(
+			campaignContext({ getById, test }),
 			{ id: 1, subscribers: ["reader@example.com"] },
 		).catch((failure: unknown) => failure);
 		expect(error).toBeInstanceOf(OperationExecutionError);

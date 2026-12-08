@@ -225,7 +225,7 @@ describe("template manifest reconciliation against Listmonk 6.2 persistence", ()
 			list: list as unknown as TemplateClient["template"]["list"],
 		});
 		const cases = [
-			{ subject: undefined, expected: true },
+			{ type: undefined, subject: undefined, expected: true },
 			{ type: "campaign", subject: "", expected: true },
 			{ type: "campaign", subject: "   ", expected: false },
 			{ type: "campaign", subject: "Monthly newsletter", expected: false },
