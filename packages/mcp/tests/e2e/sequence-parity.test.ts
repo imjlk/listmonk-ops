@@ -12,6 +12,7 @@ import {
 	MCP_TEST_TRANSACTIONAL_STORE_PATH,
 	TEST_CONFIG,
 } from "../setup";
+import { textContent } from "../support/tool-result";
 
 const directory = await mkdtemp(
 	join(tmpdir(), "listmonk-ops-sequence-parity-"),
@@ -77,14 +78,12 @@ function parseCliResult<T>(result: CliResult): T {
 
 function parseMcpResult<T>(result: CallToolResult): T {
 	if (result.isError) {
-		throw new Error(
-			result.content?.[0]?.text ?? "MCP sequence operation failed",
-		);
+		throw new Error(textContent(result) ?? "MCP sequence operation failed");
 	}
 	if (result.structuredContent) {
 		return result.structuredContent as T;
 	}
-	const text = result.content?.[0]?.text;
+	const text = textContent(result);
 	if (!text) {
 		throw new Error("MCP sequence operation returned no structured content");
 	}

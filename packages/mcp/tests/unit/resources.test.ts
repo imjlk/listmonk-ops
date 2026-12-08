@@ -18,6 +18,7 @@ import {
 	userRolesTools,
 } from "../../src/handlers/user-roles.js";
 import type { CallToolRequest } from "../../src/types/mcp.js";
+import { expectTextContent } from "../support/tool-result.js";
 import { MAX_TEMPLATE_MANIFEST_BYTES } from "@listmonk-ops/operations";
 
 function request(
@@ -106,7 +107,7 @@ describe("campaign, subscriber, template, and media operation adapters", () => {
 			page: 2,
 			per_page: 10,
 		});
-		expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual(
+		expect(JSON.parse(expectTextContent(result))).toEqual(
 			result.structuredContent,
 		);
 	});
@@ -128,7 +129,7 @@ describe("campaign, subscriber, template, and media operation adapters", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text).toContain(
+		expect(expectTextContent(result)).toContain(
 			"At least one subscriber field must be provided",
 		);
 		expect(called).toBe(false);
@@ -175,7 +176,7 @@ describe("campaign, subscriber, template, and media operation adapters", () => {
 
 		expect(result.isError).toBeFalsy();
 		expect(result.structuredContent).toEqual({ id: 12, set_default: true });
-		expect(result.content[0]?.text).toBe("Default template set successfully");
+		expect(expectTextContent(result)).toBe("Default template set successfully");
 	});
 
 	test("routes bounded template manifest plans through the shared operation", async () => {
@@ -204,7 +205,7 @@ describe("campaign, subscriber, template, and media operation adapters", () => {
 				{ name: "Sign-in code", action: "create", applied: false },
 			],
 		});
-		expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual(
+		expect(JSON.parse(expectTextContent(result))).toEqual(
 			result.structuredContent,
 		);
 	});
@@ -224,7 +225,7 @@ describe("campaign, subscriber, template, and media operation adapters", () => {
 			{ template: { list } } as unknown as ListmonkClient,
 		);
 		expect(oversized.isError).toBe(true);
-		expect(oversized.content[0]?.text).toContain("byte limit");
+		expect(expectTextContent(oversized)).toContain("byte limit");
 
 		const create = async ({ body }: { body: Record<string, unknown> }) => {
 			if (body.name === "Password reset code") {
@@ -244,9 +245,9 @@ describe("campaign, subscriber, template, and media operation adapters", () => {
 			{ template: { list, create } } as unknown as ListmonkClient,
 		);
 		expect(partial.isError).toBe(true);
-		expect(partial.content[0]?.text).toContain("Account sign-in code");
-		expect(partial.content[0]?.text).not.toContain("<p>OTP</p>");
-		expect(partial.content[0]?.text).not.toContain("<p>Reset</p>");
+		expect(expectTextContent(partial)).toContain("Account sign-in code");
+		expect(expectTextContent(partial)).not.toContain("<p>OTP</p>");
+		expect(expectTextContent(partial)).not.toContain("<p>Reset</p>");
 	});
 
 	test("routes media reads through the shared operation result adapter", async () => {
@@ -291,7 +292,7 @@ describe("campaign, subscriber, template, and media operation adapters", () => {
 			per_page: 1,
 			page: 2,
 		});
-		expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual(
+		expect(JSON.parse(expectTextContent(result))).toEqual(
 			result.structuredContent,
 		);
 	});
@@ -401,7 +402,7 @@ describe("user-role operation adapter", () => {
 				},
 			],
 		});
-		expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual(
+		expect(JSON.parse(expectTextContent(result))).toEqual(
 			result.structuredContent,
 		);
 	});
@@ -427,6 +428,6 @@ describe("user-role operation adapter", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text ?? "").toMatch(/role limit|<=500 items/i);
+		expect(expectTextContent(result)).toMatch(/role limit|<=500 items/i);
 	});
 });

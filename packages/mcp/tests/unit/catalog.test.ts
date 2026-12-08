@@ -20,6 +20,10 @@ import {
 	isolatedProcessOptions,
 	withIsolatedHome,
 } from "../support/isolated-process.js";
+import {
+	expectCallToolResult,
+	expectTextContent,
+} from "../support/tool-result.js";
 
 const MCP_PACKAGE_DIRECTORY = resolve(
 	dirname(fileURLToPath(import.meta.url)),
@@ -103,18 +107,20 @@ async function callMcpOperationCatalog(family: string): Promise<CatalogOutput> {
 
 	try {
 		await client.connect(clientTransport);
-		const result = await client.callTool({
-			name: "listmonk_list_operations",
-			arguments: { family },
-		});
+		const result = expectCallToolResult(
+			await client.callTool({
+				name: "listmonk_list_operations",
+				arguments: { family },
+			}),
+		);
 		if (result.isError) {
-			throw new Error(`Catalog MCP call failed: ${result.content[0]?.text}`);
+			throw new Error(`Catalog MCP call failed: ${expectTextContent(result)}`);
 		}
 		const structuredContent = result.structuredContent as CatalogOutput | undefined;
 		if (!structuredContent) {
 			throw new Error("Catalog MCP call did not return structured content");
 		}
-		expect(parseCatalogOutput(result.content[0]?.text ?? "")).toEqual(
+		expect(parseCatalogOutput(expectTextContent(result))).toEqual(
 			structuredContent,
 		);
 		return structuredContent;
@@ -223,7 +229,7 @@ describe("operation catalog MCP adapter", () => {
 				}),
 			]),
 		);
-		expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual(
+		expect(JSON.parse(expectTextContent(result))).toEqual(
 			result.structuredContent,
 		);
 	});
@@ -234,7 +240,7 @@ describe("operation catalog MCP adapter", () => {
 			{} as never,
 		);
 		expect(invalid.isError).toBe(true);
-		expect(invalid.content[0]?.text).toContain("Invalid parameter family");
+		expect(expectTextContent(invalid)).toContain("Invalid parameter family");
 
 		const unknown = await handleOperationCatalogTools(
 			{
@@ -244,17 +250,17 @@ describe("operation catalog MCP adapter", () => {
 			{} as never,
 		);
 		expect(unknown.isError).toBe(true);
-		expect(unknown.content[0]?.text).toContain("Unknown tool");
+		expect(expectTextContent(unknown)).toContain("Unknown tool");
 
 		const unknownFamily = await handleOperationCatalogTools(
 			request({ family: "campaign" }),
 			{} as never,
 		);
 		expect(unknownFamily.isError).toBe(true);
-		expect(unknownFamily.content[0]?.text).toContain(
+		expect(expectTextContent(unknownFamily)).toContain(
 			'Unknown operation family "campaign"',
 		);
-		expect(unknownFamily.content[0]?.text).toContain("user-roles");
+		expect(expectTextContent(unknownFamily)).toContain("user-roles");
 	});
 
 	test("describes every catalog family in the discovery input schema", () => {

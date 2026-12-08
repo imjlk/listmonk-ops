@@ -9,6 +9,7 @@ import {
 } from "../../src/protocol.js";
 import type { ListToolsRequest } from "../../src/types/mcp.js";
 import { createListmonkMCPServer } from "../../src/server.js";
+import { expectCallToolResult } from "../support/tool-result.js";
 
 describe("standard MCP protocol adapter", () => {
 	test("initializes and exposes the existing tool registry", async () => {
@@ -37,10 +38,12 @@ describe("standard MCP protocol adapter", () => {
 			expect(result.tools.map((tool) => tool.name)).toContain(
 				"listmonk_ops_preflight",
 			);
-			const catalogResult = await client.callTool({
-				name: "listmonk_list_operations",
-				arguments: { family: "campaigns" },
-			});
+			const catalogResult = expectCallToolResult(
+				await client.callTool({
+					name: "listmonk_list_operations",
+					arguments: { family: "campaigns" },
+				}),
+			);
 			expect(catalogResult.structuredContent?.operations).toEqual(
 				expect.arrayContaining([
 					expect.objectContaining({

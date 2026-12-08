@@ -44,6 +44,16 @@ function runCliCampaignCommand(args: string[]): CliResult {
 
 type CampaignPage = { results: Array<{ id: number; tags: string[] }>; total: number };
 
+/** Ascending ids of campaign rows; the direct API types `id` as optional. */
+function sortedCampaignIds(rows: ReadonlyArray<{ id?: number }>): number[] {
+	return rows
+		.map(({ id }) => {
+			if (id === undefined) throw new Error("Campaign row has no id");
+			return id;
+		})
+		.sort((a, b) => a - b);
+}
+
 describe("Campaign tag filter CLI/MCP parity", () => {
 	const { client, utils } = createMCPTestSuite();
 
@@ -59,7 +69,7 @@ describe("Campaign tag filter CLI/MCP parity", () => {
 					content_type: "html", template_id: 1, messenger: "email",
 					type: "regular", body: "<p>Filter fixture</p>", tags: campaignTags,
 				} });
-				if (response.error || !response.data?.id) throw new Error("Campaign fixture creation failed");
+				if ("error" in response || !response.data?.id) throw new Error("Campaign fixture creation failed");
 				ids.push(response.data.id);
 			}
 			for (const [filter, expected] of [
@@ -68,7 +78,7 @@ describe("Campaign tag filter CLI/MCP parity", () => {
 				[[`${prefix}-missing`], []],
 			] as Array<[string[], number[]]>) {
 				const direct = await api.campaign.list({ query: { tags: filter, per_page: 20 } });
-				if (direct.error) throw new Error("Direct campaign filter failed");
+				if ("error" in direct) throw new Error("Direct campaign filter failed");
 				const mcp = utils.assertSuccess<CampaignPage>(await client.callTool("listmonk_get_campaigns", {
 					tags: filter, page: 1, per_page: 20,
 				}));
@@ -80,8 +90,8 @@ describe("Campaign tag filter CLI/MCP parity", () => {
 				expect(cliRows.map((row) => row.id).sort((a, b) => a - b)).toEqual(expected.sort((a, b) => a - b));
 				for (const result of [direct.data, mcp]) {
 					expect(result.total).toBe(expected.length);
-					expect(result.results.map((row) => row.id).sort((a, b) => a - b)).toEqual(expected.sort((a, b) => a - b));
-					for (const row of result.results) expect(filter.every((tag) => row.tags.includes(tag))).toBe(true);
+					expect(sortedCampaignIds(result.results)).toEqual(expected.sort((a, b) => a - b));
+					for (const row of result.results) expect(filter.every((tag) => row.tags?.includes(tag))).toBe(true);
 				}
 			}
 		} finally {

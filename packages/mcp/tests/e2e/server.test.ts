@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { createMCPTestSuite } from "../mcp-helper.js";
 import { buildTestName } from "../setup.js";
+import { expectTextContent } from "../support/tool-result.js";
+
+type ListPage = {
+	results: Array<{ id: number }>;
+	total: number;
+	page: number;
+	per_page: number;
+};
 
 describe("MCP Server Integration", () => {
 	const { client, utils } = createMCPTestSuite();
@@ -173,7 +181,7 @@ describe("MCP Server Integration", () => {
 			id: listId.toString(),
 		});
 
-		const updatedList = utils.assertSuccess(
+		const updatedList = utils.assertSuccess<{ name?: string }>(
 			getResult,
 			"Failed to get updated list",
 		);
@@ -241,7 +249,10 @@ describe("MCP Server Integration", () => {
 			per_page: 1,
 		});
 
-		const page1Data = utils.assertSuccess(page1Result, "Failed to get page 1");
+		const page1Data = utils.assertSuccess<ListPage>(
+			page1Result,
+			"Failed to get page 1",
+		);
 		expect(page1Data).toHaveProperty("results");
 		expect(page1Data).toHaveProperty("total");
 		expect(page1Data).toHaveProperty("page");
@@ -253,7 +264,7 @@ describe("MCP Server Integration", () => {
 				per_page: 1,
 			});
 
-			const page2Data = utils.assertSuccess(
+			const page2Data = utils.assertSuccess<ListPage>(
 				page2Result,
 				"Failed to get page 2",
 			);
@@ -261,7 +272,7 @@ describe("MCP Server Integration", () => {
 
 			// Results should be different (assuming we have more than 1 list)
 			if (page1Data.results.length > 0 && page2Data.results.length > 0) {
-				expect(page1Data.results[0].id).not.toBe(page2Data.results[0].id);
+				expect(page1Data.results[0]?.id).not.toBe(page2Data.results[0]?.id);
 			}
 		}
 	});
@@ -276,6 +287,6 @@ describe("MCP Server Integration", () => {
 		expect(result.isError).toBe(true);
 		expect(result.content).toBeDefined();
 		expect(result.content.length).toBeGreaterThan(0);
-		expect(result.content[0]?.text).toContain("Error:");
+		expect(expectTextContent(result)).toContain("Error:");
 	});
 });

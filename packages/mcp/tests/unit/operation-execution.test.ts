@@ -15,6 +15,7 @@ import {
 } from "../../src/operation-execution.js";
 import { createListmonkMCPServer } from "../../src/server.js";
 import type { CallToolRequest } from "../../src/types/mcp.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 const tempDirectories: string[] = [];
 
@@ -157,7 +158,7 @@ describe("MCP operation execution safety", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text).toContain(
+		expect(expectTextContent(result)).toContain(
 			"Operation lists.delete requires explicit confirmation",
 		);
 		expect(deleteCalled).toBe(false);
@@ -318,7 +319,7 @@ describe("MCP operation execution safety", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text).toContain(
+		expect(expectTextContent(result)).toContain(
 			"Operation lists.delete does not support dry_run",
 		);
 		expect(deleteCalled).toBe(false);
@@ -354,7 +355,7 @@ describe("MCP operation execution safety", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text).toContain(
+		expect(expectTextContent(result)).toContain(
 			"Unable to start audit for operation lists.delete",
 		);
 		expect(deleteCalled).toBe(false);
@@ -380,7 +381,7 @@ describe("MCP operation execution safety", () => {
 		);
 
 		expect(result.isError).not.toBe(true);
-		expect(result.content[0]?.text).toBe("List deleted successfully");
+		expect(expectTextContent(result)).toBe("List deleted successfully");
 		expect(deleteInput).toEqual({ path: { list_id: 8 } });
 
 		const entries = await listOperationAuditEntries({ path: auditStorePath });

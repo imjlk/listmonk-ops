@@ -12,7 +12,10 @@ describe("Lists MCP Tools", () => {
 			per_page: 10,
 		});
 
-		const data = utils.assertSuccess(result, "Failed to get lists");
+		const data = utils.assertSuccess<{ results?: unknown }>(
+			result,
+			"Failed to get lists",
+		);
 		expect(data).toHaveProperty("results");
 		expect(Array.isArray(data.results)).toBe(true);
 		expect(result.structuredContent).toEqual(data);
@@ -92,7 +95,7 @@ describe("Lists MCP Tools", () => {
 			id: testListId.toString(),
 		});
 
-		const retrievedList = utils.assertSuccess(
+		const retrievedList = utils.assertSuccess<Record<string, unknown>>(
 			result,
 			"Failed to get list by ID",
 		);
@@ -127,7 +130,9 @@ describe("Lists MCP Tools", () => {
 			id: testListId.toString(),
 		});
 
-		const updatedList = utils.assertSuccess(getResult);
+		const updatedList = utils.assertSuccess<{ name?: string; type?: string }>(
+			getResult,
+		);
 		expect(updatedList.name).toBe(updatedName);
 		expect(updatedList.type).toBe("public");
 	});

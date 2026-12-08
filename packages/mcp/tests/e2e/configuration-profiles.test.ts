@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TEST_CONFIG } from "../setup";
+import { expectCallToolResult } from "../support/tool-result";
 
 const projectRoot = resolve(
 	dirname(fileURLToPath(import.meta.url)),
@@ -60,7 +61,7 @@ test("CLI and MCP authenticate to local Listmonk with the same token-file profil
 		expect(stderr).toBe("");
 		const cli = JSON.parse(stdout);
 		await client.connect(transport);
-		const result = await client.callTool({ name: "listmonk_status", arguments: { permissions: ["lists", "subscribers", "campaigns"] } });
+		const result = expectCallToolResult(await client.callTool({ name: "listmonk_status", arguments: { permissions: ["lists", "subscribers", "campaigns"] } }));
 		expect(result.isError).not.toBe(true);
 		expect(result.structuredContent?.listmonk).toEqual(cli.listmonk);
 		expect(result.structuredContent?.readiness).toEqual(cli.readiness);

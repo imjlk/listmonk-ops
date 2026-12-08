@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { abtestTools, handleAbTestTools } from "../../src/handlers/abtest.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 let tempDir: string | undefined;
 let previousStorePath: string | undefined;
@@ -124,7 +125,7 @@ describe("MCP A/B test operation adapter", () => {
 
 		expect(result.isError).not.toBe(true);
 		expect(result.structuredContent).toEqual({ tests: [] });
-		expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual([]);
+		expect(JSON.parse(expectTextContent(result))).toEqual([]);
 	});
 
 	test("returns shared validation errors for invalid status", async () => {
@@ -140,6 +141,6 @@ describe("MCP A/B test operation adapter", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text).toContain("Invalid parameter status");
+		expect(expectTextContent(result)).toContain("Invalid parameter status");
 	});
 });

@@ -14,16 +14,16 @@ test("A/B chunk confirmation SQL selects only requested recipients against Listm
 	try {
 		for (const suffix of ["source", "temporary"]) {
 			const response = await api.list.create({ body: { name: `${prefix}-${suffix}`, type: "private", optin: "single" } });
-			if (response.error || !response.data.id) throw new Error("List fixture failed");
+			if ("error" in response || !response.data.id) throw new Error("List fixture failed");
 			lists.push(response.data.id);
 		}
 		for (let i = 0; i < 3; i += 1) {
 			const response = await api.subscriber.create({ body: { email: `${prefix}-${i}@example.test`, status: "enabled", lists, preconfirm_subscriptions: true } });
-			if (response.error || !response.data.id) throw new Error("Subscriber fixture failed");
+			if ("error" in response || !response.data.id) throw new Error("Subscriber fixture failed");
 			subscribers.push(response.data.id);
 		}
 		const unsubscribed = await api.subscriber.manageLists({ body: { ids: subscribers, target_list_ids: [lists[1]!], action: "unsubscribe" } });
-		if (unsubscribed.error) throw new Error("Opt-out fixture failed");
+		if ("error" in unsubscribed) throw new Error("Opt-out fixture failed");
 		const selected = [subscribers[0]!, subscribers[2]!];
 		const subset = await readTemporaryListOptOuts(api, lists[1]!, { subscriberIds: selected, pageSize: 1 });
 		expect(subset.map((row) => row.subscriberId).sort((a, b) => a - b)).toEqual(

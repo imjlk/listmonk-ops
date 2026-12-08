@@ -7,6 +7,7 @@ import {
 	opsTools,
 } from "../../src/handlers/ops.js";
 import type { CallToolRequest } from "../../src/types/mcp.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 function request(
 	name: string,
@@ -82,7 +83,7 @@ describe("ops operation MCP adapter", () => {
 
 		expect(result.isError).toBeFalsy();
 		expect(result.structuredContent?.campaignId).toBe(42);
-		expect(result.content[0]?.text).toContain('"campaignId": 42');
+		expect(expectTextContent(result)).toContain('"campaignId": 42');
 	});
 
 	test("returns shared input and unknown-tool errors", async () => {
@@ -94,7 +95,7 @@ describe("ops operation MCP adapter", () => {
 			{} as ListmonkClient,
 		);
 		expect(invalid.isError).toBe(true);
-		expect(invalid.content[0]?.text).toContain(
+		expect(expectTextContent(invalid)).toContain(
 			"Missing required parameter: bounce_threshold",
 		);
 
@@ -103,7 +104,7 @@ describe("ops operation MCP adapter", () => {
 			{} as ListmonkClient,
 		);
 		expect(unknown.isError).toBe(true);
-		expect(unknown.content[0]?.text).toContain(
+		expect(expectTextContent(unknown)).toContain(
 			"Unknown tool: listmonk_ops_unknown",
 		);
 	});

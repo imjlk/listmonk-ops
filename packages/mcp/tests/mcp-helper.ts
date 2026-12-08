@@ -1,6 +1,7 @@
 import { createListmonkMCPServer } from "../src/server.js";
 import type { CallToolRequest, CallToolResult } from "../src/types/mcp.js";
 import { buildTestEmail, buildTestName, TEST_CONFIG } from "./setup.js";
+import { textContent } from "./support/tool-result.js";
 
 const MCP_TEST_VERBOSE = process.env.MCP_TEST_VERBOSE === "1";
 
@@ -91,11 +92,11 @@ export class MCPTestUtils {
 	 */
 	assertSuccess<T = unknown>(result: CallToolResult, message?: string): T {
 		if (result.isError) {
-			const errorText = result.content?.[0]?.text || "Unknown error";
+			const errorText = textContent(result) || "Unknown error";
 			throw new Error(message ? `${message}: ${errorText}` : errorText);
 		}
 
-		const contentText = result.content?.[0]?.text;
+		const contentText = textContent(result);
 		if (!contentText) {
 			throw new Error("No content in successful result");
 		}
@@ -116,7 +117,7 @@ export class MCPTestUtils {
 			throw new Error("Expected error but got success");
 		}
 
-		const errorText = result.content?.[0]?.text || "";
+		const errorText = textContent(result) || "";
 		if (expectedMessage && !errorText.includes(expectedMessage)) {
 			throw new Error(
 				`Expected error message to contain "${expectedMessage}" but got: ${errorText}`,

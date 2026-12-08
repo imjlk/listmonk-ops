@@ -9,6 +9,7 @@ import {
 	bunCommand,
 	isolatedProcessOptions,
 } from "../support/isolated-process.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 const directories: string[] = [];
 const MCP_PACKAGE_DIRECTORY = resolve(
@@ -172,7 +173,7 @@ describe("MCP outbound webhook tools", () => {
 			request("listmonk_webhooks_delete", { id }),
 		);
 		expect(blocked.isError).toBe(true);
-		expect(blocked.content[0]?.text).toContain("requires explicit confirmation");
+		expect(expectTextContent(blocked)).toContain("requires explicit confirmation");
 
 		const deleted = await server.callTool(
 			request("listmonk_webhooks_delete", { id, confirm: true }),

@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createMCPTestSuite } from "../mcp-helper.js";
 import { buildTestName, createTestClient, TEST_CONFIG } from "../setup.js";
+import { expectData } from "../support/api-result.js";
 
 const TESTS_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(TESTS_DIRECTORY, "../../../..");
@@ -125,7 +126,7 @@ async function createDraftCampaignFixture(): Promise<{
 	}
 	const payload = (await response.json()) as { data?: { id?: number } };
 	const id = payload.data?.id;
-	if (!Number.isInteger(id)) {
+	if (typeof id !== "number" || !Number.isInteger(id)) {
 		throw new Error("Campaign fixture did not return a numeric id");
 	}
 	return { id, subject: name };
@@ -133,7 +134,7 @@ async function createDraftCampaignFixture(): Promise<{
 
 async function deleteCampaignFixture(id: number): Promise<void> {
 	try {
-		await createTestClient().campaign.deleteById({ path: { id } });
+		await createTestClient().campaign.delete({ path: { id } });
 	} catch {
 		// The fixture may already be gone.
 	}
@@ -318,10 +319,13 @@ describe("Campaign and template preview CLI/MCP parity", () => {
 			expect(mcpResult).toMatchObject({ id: fixtureId, archive: false });
 
 			// Verify the final state through the campaign record itself.
-			const stored = await createTestClient().campaign.getById({
-				path: { id: fixtureId },
-			});
-			expect((stored.data as { archive?: boolean }).archive).toBe(false);
+			const stored = expectData(
+				await createTestClient().campaign.getById({
+					path: { id: fixtureId },
+				}),
+				"Campaign read",
+			);
+			expect(stored.archive).toBe(false);
 		} finally {
 			await deleteCampaignFixture(fixtureId);
 		}
@@ -349,10 +353,13 @@ describe("Campaign and template preview CLI/MCP parity", () => {
 			);
 			expect(cliResult).toMatchObject({ id: fixtureId });
 
-			const stored = await createTestClient().campaign.getById({
-				path: { id: fixtureId },
-			});
-			expect((stored.data as { media?: unknown[] }).media ?? []).toEqual([]);
+			const stored = expectData(
+				await createTestClient().campaign.getById({
+					path: { id: fixtureId },
+				}),
+				"Campaign read",
+			);
+			expect(stored.media ?? []).toEqual([]);
 		} finally {
 			await deleteCampaignFixture(fixtureId);
 		}

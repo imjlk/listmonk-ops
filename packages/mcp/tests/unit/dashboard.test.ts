@@ -5,6 +5,7 @@ import {
 	handleDashboardTools,
 } from "../../src/handlers/dashboard";
 import type { CallToolRequest } from "../../src/types/mcp";
+import { expectTextContent } from "../support/tool-result";
 
 function request(
 	name: string,
@@ -49,7 +50,7 @@ describe("dashboard operation adapter", () => {
 			subscribers: { total: 1 },
 			messages: 0,
 		});
-		expect(JSON.parse(result.content[0]?.text ?? "null")).toEqual(
+		expect(JSON.parse(expectTextContent(result))).toEqual(
 			result.structuredContent,
 		);
 

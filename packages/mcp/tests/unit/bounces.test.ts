@@ -2,6 +2,7 @@ import type { ListmonkClient } from "@listmonk-ops/openapi";
 import { describe, expect, mock, test } from "bun:test";
 import { bouncesTools, handleBouncesTools } from "../../src/handlers/bounces";
 import type { CallToolRequest } from "../../src/types/mcp";
+import { expectTextContent } from "../support/tool-result";
 
 function request(
 	name: string,
@@ -81,7 +82,7 @@ describe("bounce operation adapter", () => {
 			per_page: 20,
 			page: 1,
 		});
-		expect(JSON.parse(listResult.content[0]?.text ?? "null")).toEqual(
+		expect(JSON.parse(expectTextContent(listResult))).toEqual(
 			listResult.structuredContent,
 		);
 
@@ -127,7 +128,7 @@ describe("bounce operation adapter", () => {
 		);
 		expect(confirmed.isError).toBeFalsy();
 		expect(confirmed.structuredContent).toEqual({ id: 1, deleted: true });
-		expect(confirmed.content[0]?.text).toBe("Bounce deleted successfully");
+		expect(expectTextContent(confirmed)).toBe("Bounce deleted successfully");
 		expect(deleteById).toHaveBeenCalledWith({ path: { id: 1 } });
 
 		const rejected = await handleBouncesTools(

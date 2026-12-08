@@ -12,6 +12,7 @@ import {
 	transactionalTools,
 } from "../../src/handlers/transactional.js";
 import type { CallToolRequest } from "../../src/types/mcp.js";
+import { expectTextContent } from "../support/tool-result.js";
 
 function request(
 	name: string,
@@ -23,8 +24,20 @@ function request(
 	};
 }
 
+type SendTransactional = ListmonkClient["transactional"]["send"];
+
+/**
+ * The OpenAPI client resolves a failed request to an `{ error }` envelope even
+ * though `send` declares only its success shape, so a stub may return either.
+ */
+type TransactionalStub = {
+	send?: (
+		...args: Parameters<SendTransactional>
+	) => Promise<Awaited<ReturnType<SendTransactional>> | { error: unknown }>;
+};
+
 function clientWithTransactional(
-	transactional: Partial<Pick<ListmonkClient, "transactional">["transactional"]>,
+	transactional: TransactionalStub,
 ): ListmonkClient {
 	return { transactional } as unknown as ListmonkClient;
 }
@@ -95,7 +108,7 @@ describe("transactional operation MCP adapter", () => {
 		);
 
 		expect(result.isError).toBeFalsy();
-		expect(result.content[0]?.text).toBe("true");
+		expect(expectTextContent(result)).toBe("true");
 		expect(result.structuredContent).toEqual({
 			sent: true,
 			status: "accepted",
@@ -130,7 +143,7 @@ describe("transactional operation MCP adapter", () => {
 		);
 
 		expect(result.isError).toBeFalsy();
-		expect(result.content[0]?.text).toBe("false");
+		expect(expectTextContent(result)).toBe("false");
 		expect(result.structuredContent).toEqual({
 			sent: false,
 			status: "failed",
@@ -143,7 +156,7 @@ describe("transactional operation MCP adapter", () => {
 			clientWithTransactional({}),
 		);
 		expect(missingRecipient.isError).toBe(true);
-		expect(missingRecipient.content[0]?.text).toContain(
+		expect(expectTextContent(missingRecipient)).toContain(
 			"Exactly one of subscriber_email or subscriber_id is required",
 		);
 
@@ -157,7 +170,7 @@ describe("transactional operation MCP adapter", () => {
 			}),
 		);
 		expect(apiFailure.isError).toBe(true);
-		expect(apiFailure.content[0]?.text).toContain(
+		expect(expectTextContent(apiFailure)).toContain(
 			"Failed to send transactional message: smtp unavailable",
 		);
 	});

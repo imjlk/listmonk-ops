@@ -10,6 +10,7 @@ import {
 	sharedSettingsTools,
 } from "../../src/handlers/settings-shared";
 import type { CallToolRequest } from "../../src/types/mcp";
+import { expectTextContent } from "../support/tool-result";
 
 function request(
 	name: string,
@@ -61,7 +62,7 @@ describe("settings shared adapter", () => {
 			client,
 		);
 		expect(result.isError).toBeFalsy();
-		const text = result.content[0]?.text ?? "";
+		const text = expectTextContent(result);
 		expect(text).toContain("Mailing list");
 		for (const secret of ["SG.super-secret", "gw-pass", "sms-api-key"]) {
 			expect(text).not.toContain(secret);
@@ -140,7 +141,7 @@ describe("settings redacted round trip", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text).toBe(`Error: ${redactedSmtpTestError}`);
+		expect(expectTextContent(result)).toBe(`Error: ${redactedSmtpTestError}`);
 		expect(testSmtp).not.toHaveBeenCalled();
 	});
 
@@ -168,7 +169,7 @@ describe("settings redacted round trip", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text).toBe(`Error: ${redactedSmtpTestError}`);
+		expect(expectTextContent(result)).toBe(`Error: ${redactedSmtpTestError}`);
 		expect(requests).toEqual(["GET /api/settings"]);
 	});
 });
@@ -216,7 +217,7 @@ describe("legacy server config tool", () => {
 		);
 
 		expect(result.isError).toBeFalsy();
-		const text = result.content[0]?.text ?? "";
+		const text = expectTextContent(result);
 		for (const secret of [
 			"stage-user",
 			"stage-basic-pass",
@@ -250,7 +251,7 @@ describe("legacy server config tool", () => {
 		);
 
 		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text).toBe(
+		expect(expectTextContent(result)).toBe(
 			"Error: Failed to fetch server config: forbidden",
 		);
 	});
