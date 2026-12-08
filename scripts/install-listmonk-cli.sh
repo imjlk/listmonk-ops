@@ -175,7 +175,11 @@ verify_archive_checksum() {
 	echo "Verified ${asset_name} SHA-256 against checksums.txt"
 }
 
-tmp_dir="$(mktemp -d)"
+# Spell out the template so the work directory follows TMPDIR with GNU and BSD
+# mktemp alike: macOS mktemp ignores TMPDIR for a bare `mktemp -d` (and for
+# `-t`) and uses the per-user temporary directory instead.
+tmp_root="${TMPDIR:-/tmp}"
+tmp_dir="$(mktemp -d "${tmp_root%/}/listmonk-cli-install.XXXXXX")"
 trap 'rm -rf "$tmp_dir"' EXIT
 
 archive_path="$tmp_dir/$asset_name"
