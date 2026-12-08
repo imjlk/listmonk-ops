@@ -4,13 +4,14 @@ import {
 	chmod,
 	mkdtemp,
 	mkdir,
+	readdir,
 	readFile,
 	rm,
 	symlink,
 	writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { expect, test } from "bun:test";
 
 const installer = resolve(import.meta.dir, "install-listmonk-cli.sh");
@@ -39,6 +40,17 @@ function sha256(content: string): string {
 // Mirrors the release workflow's `sha256sum *.tar.gz > checksums.txt`.
 function releaseChecksums(assetName: string): string {
 	return `${sha256("other archive")}  listmonk-cli-linux-arm64.tar.gz\n${sha256(archiveBytes(assetName))}  ${assetName}\n`;
+}
+
+// The installer's environment, with a TMPDIR of its own where the installer
+// must create its work directory. macOS mktemp ignores TMPDIR for a bare
+// `mktemp -d`, and sandboxes that allow writes only under TMPDIR refuse that.
+async function installerEnv(
+	temporaryDirectory: string,
+	env: Record<string, string>,
+): Promise<Record<string, string | undefined>> {
+	await mkdir(temporaryDirectory, { recursive: true });
+	return { ...process.env, ...env, TMPDIR: temporaryDirectory };
 }
 
 // Serves the release assets written under `<stubDirectory>/../release` for the
@@ -72,6 +84,7 @@ async function writeDownloadStubs(
 		"  esac",
 		"done",
 		'printf \'%s\\n\' "$url" >> "$CURL_LOG"',
+		'printf \'%s\\n\' "$out" >> "${CURL_OUTPUT_LOG:-/dev/null}"',
 		`release_directory='${releaseDirectory.replaceAll("'", "'\\''")}'`,
 		'if [[ "$url" == */%40listmonk-ops%2Fcli-v0.3.0/* && -f "$release_directory/${url##*/}" ]]; then',
 		'  cp "$release_directory/${url##*/}" "$out"',
@@ -129,11 +142,10 @@ for (const requestedVersion of ["0.3.0", "v0.3.0"]) {
 					installDirectory,
 				],
 				{
-					env: {
-						...process.env,
+					env: await installerEnv(join(directory, "tmp"), {
 						CURL_LOG: curlLog,
 						PATH: `${stubDirectory}${delimiter}${process.env.PATH ?? ""}`,
-					},
+					}),
 					stderr: "pipe",
 					stdout: "pipe",
 				},
@@ -192,11 +204,10 @@ for (const [label, args, message] of [
 			]);
 
 			const result = Bun.spawnSync(["bash", installer, ...args], {
-				env: {
-					...process.env,
+				env: await installerEnv(join(directory, "tmp"), {
 					CURL_LOG: curlLog,
 					PATH: `${stubDirectory}${delimiter}${process.env.PATH ?? ""}`,
-				},
+				}),
 				stderr: "pipe",
 				stdout: "pipe",
 			});
@@ -244,11 +255,10 @@ test("CLI installer rejects macOS Intel before downloading an asset", async () =
 		]);
 
 		const result = Bun.spawnSync(["bash", installer], {
-			env: {
-				...process.env,
+			env: await installerEnv(join(directory, "tmp"), {
 				CURL_LOG: curlLog,
 				PATH: `${stubDirectory}${delimiter}${process.env.PATH ?? ""}`,
-			},
+			}),
 			stderr: "pipe",
 			stdout: "pipe",
 		});
@@ -297,11 +307,10 @@ test("CLI installer selects the arm64 asset under Rosetta", async () => {
 				installDirectory,
 			],
 			{
-				env: {
-					...process.env,
+				env: await installerEnv(join(directory, "tmp"), {
 					CURL_LOG: curlLog,
 					PATH: `${stubDirectory}${delimiter}${process.env.PATH ?? ""}`,
-				},
+				}),
 				stderr: "pipe",
 				stdout: "pipe",
 			},
@@ -329,7 +338,9 @@ async function runLinuxInstall(
 	const directory = await mkdtemp(join(tmpdir(), "listmonk-cli-installer-"));
 	const stubDirectory = join(directory, "bin");
 	const installDirectory = join(directory, "install");
+	const temporaryDirectory = join(directory, "tmp");
 	const curlLog = join(directory, "curl.log");
+	const curlOutputLog = join(directory, "curl-output.log");
 	const shasumLog = join(directory, "shasum.log");
 	await mkdir(stubDirectory, { recursive: true });
 	await writeExecutable(join(stubDirectory, "uname"), [
@@ -391,12 +402,12 @@ async function runLinuxInstall(
 			installDirectory,
 		],
 		{
-			env: {
-				...process.env,
+			env: await installerEnv(temporaryDirectory, {
 				CURL_LOG: curlLog,
+				CURL_OUTPUT_LOG: curlOutputLog,
 				SHASUM_LOG: shasumLog,
 				PATH: path,
-			},
+			}),
 			stderr: "pipe",
 			stdout: "pipe",
 		},
@@ -404,13 +415,39 @@ async function runLinuxInstall(
 	return {
 		directory,
 		installDirectory,
+		temporaryDirectory,
 		curlLog,
 		shasumLog,
+		// The files the curl stub was asked to write, in request order.
+		downloads: existsSync(curlOutputLog)
+			? (await readFile(curlOutputLog, "utf8")).split("\n").filter(Boolean)
+			: [],
+		// The EXIT trap must remove the work directory whatever the outcome.
+		leftovers: await readdir(temporaryDirectory),
 		exitCode: result.exitCode,
 		stdout: new TextDecoder().decode(result.stdout),
 		stderr: new TextDecoder().decode(result.stderr),
 	};
 }
+
+test("CLI installer downloads into a work directory under TMPDIR and removes it", async () => {
+	const run = await runLinuxInstall();
+	try {
+		expect(run.exitCode, run.stderr).toBe(0);
+		const workDirectory = dirname(run.downloads[0] ?? "");
+		expect(dirname(workDirectory)).toBe(run.temporaryDirectory);
+		expect(basename(workDirectory)).toMatch(
+			/^listmonk-cli-install\.[A-Za-z0-9]{6}$/,
+		);
+		expect(run.downloads).toEqual([
+			join(workDirectory, linuxAssetName),
+			join(workDirectory, "checksums.txt"),
+		]);
+		expect(run.leftovers).toEqual([]);
+	} finally {
+		await rm(run.directory, { recursive: true, force: true });
+	}
+});
 
 for (const [label, checksums, message] of [
 	[
@@ -440,6 +477,7 @@ for (const [label, checksums, message] of [
 			expect(await readFile(run.curlLog, "utf8")).toBe(
 				`${expectedDownloadUrl}\n${expectedChecksumsUrl}\n`,
 			);
+			expect(run.leftovers).toEqual([]);
 		} finally {
 			await rm(run.directory, { recursive: true, force: true });
 		}
