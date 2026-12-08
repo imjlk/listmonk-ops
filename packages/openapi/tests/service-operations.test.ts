@@ -162,7 +162,11 @@ describe("Service operation factories", () => {
 		const cyclicBody: Record<string, unknown> = { "app.site_name": "Lists" };
 		cyclicBody.self = cyclicBody;
 		const cyclicUpdate = await settings.update({ body: cyclicBody });
-		expect(cyclicUpdate.error).toBeDefined();
+		// FlattenedResponse<boolean> omits the runtime error envelope.
+		expect("error" in cyclicUpdate).toBe(true);
+		if ("error" in cyclicUpdate) {
+			expect(cyclicUpdate.error).toBeDefined();
+		}
 		expect(settingsUpdateRequests).toBe(2);
 	});
 

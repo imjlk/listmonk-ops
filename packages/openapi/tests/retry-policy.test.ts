@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { createListmonkClient } from "../index";
+import { mockFetch } from "./support/mock-fetch";
 
 describe("Resilient Fetch Policy", () => {
 	const originalFetch = globalThis.fetch;
@@ -15,7 +16,7 @@ describe("Resilient Fetch Policy", () => {
 
 	test("does not retry non-idempotent POST on 5xx", async () => {
 		let calls = 0;
-		globalThis.fetch = (async () => {
+		globalThis.fetch = mockFetch(async () => {
 			calls += 1;
 			return new Response(
 				JSON.stringify({
@@ -28,7 +29,7 @@ describe("Resilient Fetch Policy", () => {
 					},
 				},
 			);
-		}) as typeof fetch;
+		});
 
 		const client = createListmonkClient({
 			baseUrl: "http://localhost:9000/api",
@@ -51,7 +52,7 @@ describe("Resilient Fetch Policy", () => {
 
 	test("retries idempotent GET on 5xx and eventually succeeds", async () => {
 		let calls = 0;
-		globalThis.fetch = (async () => {
+		globalThis.fetch = mockFetch(async () => {
 			calls += 1;
 			if (calls < 3) {
 				return new Response(
@@ -73,7 +74,7 @@ describe("Resilient Fetch Policy", () => {
 					"Content-Type": "application/json",
 				},
 			});
-		}) as typeof fetch;
+		});
 
 		const client = createListmonkClient({
 			baseUrl: "http://localhost:9000/api",
@@ -90,10 +91,10 @@ describe("Resilient Fetch Policy", () => {
 
 	test("does not retry when the caller aborts the request", async () => {
 		let calls = 0;
-		globalThis.fetch = (async () => {
+		globalThis.fetch = mockFetch(async () => {
 			calls += 1;
 			throw new DOMException("The operation was aborted.", "AbortError");
-		}) as typeof fetch;
+		});
 
 		const client = createListmonkClient({
 			baseUrl: "http://localhost:9000/api",
@@ -116,13 +117,13 @@ describe("Resilient Fetch Policy", () => {
 
 	test("stops retry backoff when the caller aborts", async () => {
 		let calls = 0;
-		globalThis.fetch = (async () => {
+		globalThis.fetch = mockFetch(async () => {
 			calls += 1;
 			return new Response('{"error":"temporary upstream failure"}', {
 				status: 503,
 				headers: { "Content-Type": "application/json" },
 			});
-		}) as typeof fetch;
+		});
 
 		const client = createListmonkClient({
 			baseUrl: "http://localhost:9000/api",
