@@ -122,7 +122,9 @@ const statementHeaders = new Set(["if", "while", "for", "with"]);
  * grouping parenthesis, or a closing brace on the same line. A slash after
  * the parenthesis of `if`, `while`, `for`, or `with` starts a regular
  * expression, because that parenthesis ends the header and the slash begins
- * the statement.
+ * the statement. Neither a name after a member-access dot nor a private name
+ * is a keyword or a statement header, so `obj.if(x) / 2`, `obj.return / 2`,
+ * and `this.#for(x) / 2` divide.
  */
 function scanSource(source: string): ScannedSource {
 	let code = "";
@@ -132,7 +134,8 @@ function scanSource(source: string): ScannedSource {
 		code += kind === "code" ? text : blank;
 		withStrings += kind === "comment" ? blank : text;
 	};
-	const identifier = /[A-Za-z_$][\w$]*/y;
+	// A private name such as `#for` is one word, so it is never a keyword.
+	const identifier = /#?[A-Za-z_$][\w$]*/y;
 	// Brace depth at which each open template substitution closes, innermost last.
 	const substitutions: number[] = [];
 	let depth = 0;
@@ -144,6 +147,9 @@ function scanSource(source: string): ScannedSource {
 	// still marks that parenthesis. Its `)` starts a statement.
 	let expectHeaderParen = false;
 	const headerParens: boolean[] = [];
+	// True after a member-access `.` (also in `?.`, not in `...`) until the
+	// next token, which is then a property name.
+	let afterMemberDot = false;
 	let index = 0;
 	while (index < source.length) {
 		const char = source.charAt(index);
@@ -151,8 +157,10 @@ function scanSource(source: string): ScannedSource {
 		identifier.lastIndex = index;
 		const word = identifier.exec(source)?.[0];
 		const startsComment = char === "/" && (next === "/" || next === "*");
+		const followsMemberDot = afterMemberDot;
 		if (!startsComment && !/\s/.test(char)) {
 			closedBlock = false;
+			afterMemberDot = false;
 		}
 		if (startsComment) {
 			const close =
@@ -239,7 +247,10 @@ function scanSource(source: string): ScannedSource {
 		} else if (word !== undefined) {
 			emit(word, "code");
 			index += word.length;
-			if (expectHeaderParen && word === "await") {
+			if (followsMemberDot) {
+				expectHeaderParen = false;
+				regexAllowed = false;
+			} else if (expectHeaderParen && word === "await") {
 				regexAllowed = true;
 			} else {
 				expectHeaderParen = statementHeaders.has(word);
@@ -264,6 +275,8 @@ function scanSource(source: string): ScannedSource {
 				closedHeader = headerParens.pop() === true;
 			} else if (!/\s/.test(char)) {
 				expectHeaderParen = false;
+				afterMemberDot =
+					char === "." && source.charAt(index - 1) !== "." && next !== ".";
 			}
 			emit(char, "code");
 			index += 1;
@@ -530,7 +543,12 @@ describe("runtime-neutral packages", () => {
 		'export const e = flag ? /"/.test(text) : process.env.E;',
 		"export function f(text: string) { return /'/.test(text) || process.env.F; }",
 		'if (ready) { start(); }\n/"/.test(text) || process.env.G;',
-		"export const n = ready() / 2 + process.env.N;",
+		"export const n = ready() / 2 + process.env.N / 3;",
+		"export const s = helpers.if(ok) / 2 + process.env.S / 3;",
+		"export const w = list?.with(0, 1) / 2 + process.env.W / 3;",
+		"export const r = stats.return / 2 + process.env.R / 3;",
+		'export const v = [...await /"/.exec(text) ?? [], process.env.V];',
+		"export class P { #for(n: number) { return n; } m() { return this.#for(1) / 2 + process.env.P / 3; } }",
 		"if (valid) /[\"']/.test(input) || process.env.DEBUG;",
 		'if (ok) /"/.test(line) || process.env.LINE;',
 		"while (ok) /[\"']/.test(input) || process.env.LOOP;",
