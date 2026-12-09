@@ -122,6 +122,13 @@ function isDecimalPoint(source: string, index: number): boolean {
 	return /\d/.test(source.charAt(start)) && !/[\w$.#]/.test(source.charAt(start - 1));
 }
 
+/** Whether the `.` at `index` is one of the three dots of a spread or rest `...`. */
+function isSpreadDot(source: string, index: number): boolean {
+	return [index, index - 1, index - 2].some((start) =>
+		source.startsWith("...", start),
+	);
+}
+
 /**
  * Separates code from comments and literal text with a small lexer, so that
  * `"**\/*"` in a string cannot open a comment and a string that mentions
@@ -288,10 +295,7 @@ function scanSource(source: string): ScannedSource {
 			} else if (!/\s/.test(char)) {
 				expectHeaderParen = false;
 				afterMemberDot =
-					char === "." &&
-					!decimalPoint &&
-					source.charAt(index - 1) !== "." &&
-					next !== ".";
+					char === "." && !decimalPoint && !isSpreadDot(source, index);
 			}
 			emit(char, "code");
 			index += 1;
@@ -566,6 +570,7 @@ describe("runtime-neutral packages", () => {
 		'export const v = [...await /"/.exec(text) ?? [], process.env.V];',
 		"export class P { #for(n: number) { return n; } m() { return this.#for(1) / 2 + process.env.P / 3; } }",
 		"export const x = 1. / 2 + process.env.X / 3;",
+		"export const m = 1..if(ok) / 2 + process.env.M / 3;",
 		'export const t = 1.\nif (ok) /"/.test(line) || process.env.T;',
 		"if (valid) /[\"']/.test(input) || process.env.DEBUG;",
 		'if (ok) /"/.test(line) || process.env.LINE;',
