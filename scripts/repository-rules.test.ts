@@ -110,13 +110,19 @@ const keywordsBeforeRegex = new Set([
 	"yield",
 ]);
 
+/** `if`/`while`/`for`/`with` take a parenthesized header, then a statement. */
+const statementHeaders = new Set(["if", "while", "for", "with"]);
+
 /**
  * Separates code from comments and literal text with a small lexer, so that
  * `"**\/*"` in a string cannot open a comment and a string that mentions
  * `process.env` is not a read. Blanking keeps line breaks and lengths, so an
  * offset means the same position in both views. A slash divides after an
- * identifier, a number, a closing bracket, a postfix `++`/`--`, or a closing
- * brace on the same line; elsewhere it starts a regular expression.
+ * identifier, a number, a closing bracket, a postfix `++`/`--`, a call or
+ * grouping parenthesis, or a closing brace on the same line. A slash after
+ * the parenthesis of `if`, `while`, `for`, or `with` starts a regular
+ * expression, because that parenthesis ends the header and the slash begins
+ * the statement.
  */
 function scanSource(source: string): ScannedSource {
 	let code = "";
@@ -134,6 +140,10 @@ function scanSource(source: string): ScannedSource {
 	// The last token closed a block, so a slash on the next line starts a
 	// regular expression rather than dividing.
 	let closedBlock = false;
+	// True after `if`/`while`/`for`/`with` until the header `(`, so `for await`
+	// still marks that parenthesis. Its `)` starts a statement.
+	let expectHeaderParen = false;
+	const headerParens: boolean[] = [];
 	let index = 0;
 	while (index < source.length) {
 		const char = source.charAt(index);
@@ -166,6 +176,7 @@ function scanSource(source: string): ScannedSource {
 			}
 			index = end;
 			regexAllowed = false;
+			expectHeaderParen = false;
 		} else if (char === "`" || (char === "}" && substitutions.at(-1) === depth)) {
 			if (char === "}") {
 				substitutions.pop();
@@ -184,13 +195,16 @@ function scanSource(source: string): ScannedSource {
 				emit("`", "code");
 				index = end + 1;
 				regexAllowed = false;
+				expectHeaderParen = false;
 			} else if (end < source.length) {
 				emit("${", "code");
 				substitutions.push(depth);
 				index = end + 2;
 				regexAllowed = true;
+				expectHeaderParen = false;
 			} else {
 				index = end;
+				expectHeaderParen = false;
 			}
 		} else if (char === "/" && regexAllowed) {
 			let end = index + 1;
@@ -215,31 +229,48 @@ function scanSource(source: string): ScannedSource {
 				emit("/", "code");
 				index = end + 1;
 				regexAllowed = false;
+				expectHeaderParen = false;
 			} else {
 				// No closing slash on the line, so it was a division after all.
 				emit(char, "code");
 				index += 1;
+				expectHeaderParen = false;
 			}
 		} else if (word !== undefined) {
 			emit(word, "code");
 			index += word.length;
-			regexAllowed = keywordsBeforeRegex.has(word);
+			if (expectHeaderParen && word === "await") {
+				regexAllowed = true;
+			} else {
+				expectHeaderParen = statementHeaders.has(word);
+				regexAllowed = keywordsBeforeRegex.has(word);
+			}
 		} else if ((char === "+" || char === "-") && next === char) {
 			emit(char + next, "code");
 			index += 2;
 			regexAllowed = false;
+			expectHeaderParen = false;
 		} else {
 			if (char === "{") {
 				depth += 1;
 			} else if (char === "}") {
 				depth -= 1;
 			}
+			let closedHeader = false;
+			if (char === "(") {
+				headerParens.push(expectHeaderParen);
+				expectHeaderParen = false;
+			} else if (char === ")") {
+				closedHeader = headerParens.pop() === true;
+			} else if (!/\s/.test(char)) {
+				expectHeaderParen = false;
+			}
 			emit(char, "code");
 			index += 1;
 			if (char === "\n" && closedBlock) {
 				regexAllowed = true;
 			} else if (!/\s/.test(char)) {
-				regexAllowed = !/[\w)\]}]/.test(char);
+				regexAllowed = closedHeader || !/[\w)\]}]/.test(char);
 				closedBlock = char === "}";
 			}
 		}
@@ -499,10 +530,39 @@ describe("runtime-neutral packages", () => {
 		'export const e = flag ? /"/.test(text) : process.env.E;',
 		"export function f(text: string) { return /'/.test(text) || process.env.F; }",
 		'if (ready) { start(); }\n/"/.test(text) || process.env.G;',
+		"export const n = ready() / 2 + process.env.N;",
+		"if (valid) /[\"']/.test(input) || process.env.DEBUG;",
+		'if (ok) /"/.test(line) || process.env.LINE;',
+		"while (ok) /[\"']/.test(input) || process.env.LOOP;",
+		'for (;;) /"/.test(line) || process.env.EACH;',
+		'for await (const item of items) /"/.test(item) || process.env.AWAIT;',
+		"if (ready() / 2) process.env.NESTED;",
+		"if (ready() / 2) /[\"']/.test(input) || process.env.AFTER;",
+		"if (ok) /process.env/.test(text) || process.env.REAL;",
 	])("division and regular expressions do not hide code: %s", (source) => {
 		expect(runtimeNeutralityViolations(source)).toEqual([
 			"reads process without a typeof guard",
 		]);
+	});
+
+	test("a regular expression statement after if, while, for, or with is not code", () => {
+		const sources = [
+			"if (ok) /process.env/.test(text);",
+			"while (ok) /process.env/.test(text);",
+			"for (const item of items) /process.env/.test(item);",
+			"for await (const item of items) /process.env/.test(item);",
+			"if (ready() / 2) /process.env/.test(text);",
+			"with (obj) /process.env/.test(text);",
+			"if /* header */ (ok) /process.env/.test(text);",
+		];
+		expect(sources.flatMap((source) => runtimeNeutralityViolations(source))).toEqual(
+			[],
+		);
+	});
+
+	test("a quote in a statement regular expression does not hide a same-line import", () => {
+		const source = 'if (ok) /"/.test(line) || await import("node:fs");';
+		expect(runtimeNeutralityViolations(source)).toEqual(["imports node:fs"]);
 	});
 });
 
