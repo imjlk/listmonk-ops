@@ -113,6 +113,15 @@ const keywordsBeforeRegex = new Set([
 /** `if`/`while`/`for`/`with` take a parenthesized header, then a statement. */
 const statementHeaders = new Set(["if", "while", "for", "with"]);
 
+/** Whether the `.` at `index` ends a number such as `1.` or `1_000.`. */
+function isDecimalPoint(source: string, index: number): boolean {
+	let start = index;
+	while (/[\d_]/.test(source.charAt(start - 1))) {
+		start -= 1;
+	}
+	return /\d/.test(source.charAt(start)) && !/[\w$.#]/.test(source.charAt(start - 1));
+}
+
 /**
  * Separates code from comments and literal text with a small lexer, so that
  * `"**\/*"` in a string cannot open a comment and a string that mentions
@@ -268,6 +277,9 @@ function scanSource(source: string): ScannedSource {
 				depth -= 1;
 			}
 			let closedHeader = false;
+			// The `.` of `1.` ends a number: it accesses no member and a slash
+			// after it divides.
+			const decimalPoint = char === "." && isDecimalPoint(source, index);
 			if (char === "(") {
 				headerParens.push(expectHeaderParen);
 				expectHeaderParen = false;
@@ -276,14 +288,18 @@ function scanSource(source: string): ScannedSource {
 			} else if (!/\s/.test(char)) {
 				expectHeaderParen = false;
 				afterMemberDot =
-					char === "." && source.charAt(index - 1) !== "." && next !== ".";
+					char === "." &&
+					!decimalPoint &&
+					source.charAt(index - 1) !== "." &&
+					next !== ".";
 			}
 			emit(char, "code");
 			index += 1;
 			if (char === "\n" && closedBlock) {
 				regexAllowed = true;
 			} else if (!/\s/.test(char)) {
-				regexAllowed = closedHeader || !/[\w)\]}]/.test(char);
+				regexAllowed =
+					!decimalPoint && (closedHeader || !/[\w)\]}]/.test(char));
 				closedBlock = char === "}";
 			}
 		}
@@ -549,6 +565,8 @@ describe("runtime-neutral packages", () => {
 		"export const r = stats.return / 2 + process.env.R / 3;",
 		'export const v = [...await /"/.exec(text) ?? [], process.env.V];',
 		"export class P { #for(n: number) { return n; } m() { return this.#for(1) / 2 + process.env.P / 3; } }",
+		"export const x = 1. / 2 + process.env.X / 3;",
+		'export const t = 1.\nif (ok) /"/.test(line) || process.env.T;',
 		"if (valid) /[\"']/.test(input) || process.env.DEBUG;",
 		'if (ok) /"/.test(line) || process.env.LINE;',
 		"while (ok) /[\"']/.test(input) || process.env.LOOP;",
