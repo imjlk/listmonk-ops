@@ -480,6 +480,16 @@ export type UpsertOutboundWebhookWorkerInput = Readonly<{
  * Postgres implementation. Implementations own atomicity and lease fencing;
  * the transport, retry, signature, and redaction policy stays in this module.
  */
+/**
+ * A legacy event id that converges with an enqueue only when the stored event
+ * for that id has every listed `data` field with exactly the listed value. A
+ * different event that happens to share the legacy id is not a duplicate.
+ */
+export interface OutboundWebhookConvergeLegacyEvent {
+	readonly id: string;
+	readonly data: Readonly<Record<string, string>>;
+}
+
 export interface OutboundWebhookRepository {
 	readonly kind: "file" | "postgres";
 	/**
@@ -508,6 +518,11 @@ export interface OutboundWebhookRepository {
 			endpointIds?: readonly string[];
 			bypassEventFilters?: boolean;
 			convergeEventIds?: readonly string[];
+			/**
+			 * Optional. A repository that ignores it may queue one more delivery
+			 * for an event first queued under a legacy id.
+			 */
+			convergeLegacyEvents?: readonly OutboundWebhookConvergeLegacyEvent[];
 			limit: number;
 			now: Date;
 		}>,
@@ -936,6 +951,7 @@ export function createFileOutboundWebhookRepository(
 					endpointIds: enqueueOptions.endpointIds,
 					bypassEventFilters: enqueueOptions.bypassEventFilters,
 					convergeEventIds: enqueueOptions.convergeEventIds,
+					convergeLegacyEvents: enqueueOptions.convergeLegacyEvents,
 					limit: enqueueOptions.limit,
 					now: enqueueOptions.now,
 				},
@@ -1095,6 +1111,17 @@ function redactValue(
 		return output;
 	}
 	return String(value);
+}
+
+function legacyEventDataMatches(
+	stored: Readonly<Record<string, unknown>>,
+	expected: Readonly<Record<string, string>>,
+): boolean {
+	const entries = Object.entries(expected);
+	return (
+		entries.length > 0 &&
+		entries.every(([key, value]) => Object.hasOwn(stored, key) && stored[key] === value)
+	);
 }
 
 export function redactOutboundWebhookData(
@@ -1302,6 +1329,12 @@ export async function enqueueOutboundWebhookEvent(
 		 * duplicate.
 		 */
 		convergeEventIds?: readonly string[];
+		/**
+		 * Legacy event ids that collapse this enqueue only when the stored
+		 * event matches the listed `data` fields, checked in the same store
+		 * transaction as the enqueue.
+		 */
+		convergeLegacyEvents?: readonly OutboundWebhookConvergeLegacyEvent[];
 		now?: Date;
 	} = {},
 ): Promise<EnqueueOutboundWebhookResult> {
@@ -1315,6 +1348,7 @@ export async function enqueueOutboundWebhookEvent(
 			endpointIds: options.endpointIds,
 			bypassEventFilters: options.bypassEventFilters,
 			convergeEventIds: options.convergeEventIds,
+			convergeLegacyEvents: options.convergeLegacyEvents,
 			limit,
 			now: options.now ?? new Date(),
 		});
@@ -1328,11 +1362,13 @@ export async function enqueueOutboundWebhookEvent(
 				(options.bypassEventFilters === true ||
 					matchesOutboundWebhookEvent(endpoint.eventFilters, event.type)),
 		);
-		const existingKeys = new Set(
-			current.deliveries.map(
-				(delivery) => `${delivery.eventId}:${delivery.endpointId}`,
-			),
+		const existingDeliveries = new Map(
+			current.deliveries.map((delivery) => [
+				`${delivery.eventId}:${delivery.endpointId}`,
+				delivery,
+			]),
 		);
+		const existingKeys = new Set(existingDeliveries.keys());
 		// Converge identities are checked inside the same transaction as the
 		// enqueue: a delivery for an alternate id (a legacy derivation
 		// during a rolling upgrade) collapses this enqueue for that
@@ -1343,7 +1379,16 @@ export async function enqueueOutboundWebhookEvent(
 			const convergeClash = (options.convergeEventIds ?? []).some(
 				(convergeId) => existingKeys.has(`${convergeId}:${endpoint.id}`),
 			);
-			if (existingKeys.has(key) || convergeClash) {
+			const legacyClash = (options.convergeLegacyEvents ?? []).some(
+				(legacy) => {
+					const stored = existingDeliveries.get(`${legacy.id}:${endpoint.id}`);
+					return (
+						stored !== undefined &&
+						legacyEventDataMatches(stored.event.data, legacy.data)
+					);
+				},
+			);
+			if (existingKeys.has(key) || convergeClash || legacyClash) {
 				duplicateDeliveries += 1;
 				return [];
 			}

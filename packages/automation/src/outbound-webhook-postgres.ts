@@ -746,7 +746,27 @@ export function createPostgresOutboundWebhookRepository(
 					enqueueOptions.convergeEventIds.length === 0
 						? undefined
 						: [event.id, ...enqueueOptions.convergeEventIds];
+				const legacyEvents = (enqueueOptions.convergeLegacyEvents ?? []).filter(
+					(legacy) => Object.keys(legacy.data).length > 0,
+				);
 				for (const endpoint of endpoints) {
+					let legacyClash = false;
+					for (const legacy of legacyEvents) {
+						// Containment on the stored event's data: a different event
+						// that shares the legacy id does not match.
+						const rows = await transaction<{ id: string }[]>`
+							SELECT id FROM listmonk_ops.webhook_deliveries
+							WHERE endpoint_id = ${endpoint.id}
+								AND event_id = ${legacy.id}
+								AND event->'data' @> ${transaction.json({ ...legacy.data })}
+							LIMIT 1
+						`;
+						if (rows[0] !== undefined) {
+							legacyClash = true;
+							break;
+						}
+					}
+					if (legacyClash) continue;
 					if (convergeIds !== undefined) {
 						const clash = await transaction<{ id: string }[]>`
 							SELECT id FROM listmonk_ops.webhook_deliveries
