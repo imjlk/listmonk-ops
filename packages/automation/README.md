@@ -299,6 +299,10 @@ repository ignores the option) is not treated as a match, so a retry of that
 event may queue one more delivery. If that matters, drain or prune deliveries
 queued before the upgrade before you resume provider ingestion. Events without
 a `messageId` now get a different fallback `subject.key` than before.
+For a worked example that connects an external transactional send to a later
+bounce, a duplicate notification and both unsubscribe cases, see
+[External recipients: sends, bounces and unsubscribes](../../docs/external-recipient-events.md).
+Ingestion records events only; it never changes Listmonk subscriptions.
 Event data, including provider metadata, is redacted before it is stored or
 delivered: credential, personal-data, and recipient-address keys in plural,
 camelCase, snake_case, or kebab-case spellings (for example `apiKeys`,
