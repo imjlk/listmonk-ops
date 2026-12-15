@@ -734,6 +734,13 @@ async function planTemplateFromCandidates(
 		await client.template.getById({ path: { id: existingId } }),
 		"Failed to load current template for reconcile",
 	);
+	// The exact-name match came from the list; a rename between the list and
+	// the detail read must not be reported as a match for the declared name.
+	if (current.name !== desired.name) {
+		throw new Error(
+			`Template ${JSON.stringify(desired.name)} (ID ${existingId}) was renamed while planning; re-run the plan`,
+		);
+	}
 	assertTemplateTypeUnchanged(current, desired);
 	const changedFields = templateChangedFields(current, desired);
 	return {
@@ -1591,6 +1598,45 @@ export async function resolveTemplateLocaleMap(
 	return { messages };
 }
 
+// JSON.parse keeps "__proto__" as an own key, but record parsing drops it, so
+// a declaration could vanish from the map. Reject these keys on the raw input.
+const RESERVED_LOCALE_MAP_KEYS = new Set([
+	"__proto__",
+	"constructor",
+	"prototype",
+]);
+
+function parseTemplateLocaleMapInput(
+	input: unknown,
+): z.output<typeof templateLocaleMapInputSchema> {
+	if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+		const raw = input as Record<string, unknown>;
+		const reserved = new Set<string>();
+		if (Array.isArray(raw.locales)) {
+			for (const locale of raw.locales) {
+				if (typeof locale === "string" && RESERVED_LOCALE_MAP_KEYS.has(locale)) reserved.add(locale);
+			}
+		}
+		const messages = raw.messages;
+		if (typeof messages === "object" && messages !== null && !Array.isArray(messages)) {
+			for (const [key, entry] of Object.entries(messages)) {
+				if (RESERVED_LOCALE_MAP_KEYS.has(key)) reserved.add(key);
+				if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+					for (const locale of Object.keys(entry)) {
+						if (RESERVED_LOCALE_MAP_KEYS.has(locale)) reserved.add(locale);
+					}
+				}
+			}
+		}
+		if (reserved.size > 0) {
+			throw new OperationInputError(
+				`Template locale map uses reserved keys: ${[...reserved].sort().map((key) => JSON.stringify(key)).join(", ")}`,
+			);
+		}
+	}
+	return parseOperationInput(templateLocaleMapInputSchema, input);
+}
+
 export const resolveTemplateLocaleMapOperation = defineOperation({
 	id: "templates.resolve",
 	title: "Resolve template locale map",
@@ -1604,6 +1650,7 @@ export const resolveTemplateLocaleMapOperation = defineOperation({
 		legacySuccessText: jsonResourceValue,
 	},
 	spec: bindTemplatesResolveOperationSpec(),
+	parseInput: parseTemplateLocaleMapInput,
 	execute: resolveTemplateLocaleMap,
 });
 
@@ -1611,10 +1658,7 @@ export async function invokeResolveTemplateLocaleMapOperation(
 	context: TemplateOperationContext,
 	input: unknown,
 ): Promise<TemplateLocaleMap> {
-	const parsedInput = parseOperationInput(
-		resolveTemplateLocaleMapOperation.inputSchema,
-		input,
-	);
+	const parsedInput = parseTemplateLocaleMapInput(input);
 	let output: TemplateLocaleMap;
 	try {
 		output = await resolveTemplateLocaleMap(context, parsedInput);

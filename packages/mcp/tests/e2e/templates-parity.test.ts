@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createMCPTestSuite } from "../mcp-helper.js";
-import { buildTestName, TEST_CONFIG } from "../setup.js";
+import { buildTestName, createTestClient, TEST_CONFIG } from "../setup.js";
 
 const TESTS_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(TESTS_DIRECTORY, "../../../..");
@@ -504,11 +504,17 @@ describe("Template check and resolve CLI and MCP parity", () => {
 	}
 
 	async function templateIdsByName(): Promise<Map<string, number>> {
-		const templates = utils.assertSuccess<{ results?: Array<TemplateSummary & { name?: string }> }>(
-			await client.callTool("listmonk_get_templates", { page: 1, per_page: 500, no_body: true }),
-			"Failed to list templates",
+		// Listmonk 6.2 returns every template here; the MCP list tool pages
+		// locally and could hide new fixtures behind older templates.
+		const response = await createTestClient().template.list({ query: { no_body: true } });
+		if ("error" in response && response.error !== undefined) {
+			throw new Error("Failed to list templates");
+		}
+		return new Map(
+			(response.data?.results ?? []).flatMap((template) =>
+				typeof template.id === "number" ? [[template.name ?? "", template.id] as const] : [],
+			),
 		);
-		return new Map((templates.results ?? []).map((template) => [template.name ?? "", template.id]));
 	}
 
 	async function deleteTemplates(names: string[]): Promise<void> {
@@ -617,8 +623,9 @@ describe("Template check and resolve CLI and MCP parity", () => {
 			expect(failed.exitCode).toBe(1);
 			expect(failed.stdout).not.toContain('"messages"');
 			// --format=json reports the failure as a JSON error object.
+			// The CLI writes its JSON error object to stderr.
 			const failure = JSON.parse(
-				failed.stdout.slice(failed.stdout.indexOf("{")),
+				failed.stderr.slice(failed.stderr.indexOf("{")),
 			) as { error?: { message?: string } };
 			expect(failure.error?.message).toContain('message "welcome" locale "de"');
 		} finally {

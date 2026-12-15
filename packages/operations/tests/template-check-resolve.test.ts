@@ -152,7 +152,29 @@ function localeContext(templates: Template[] = localeTemplates) {
 	};
 }
 
+describe("templates.check concurrency", () => {
+	test("fails when a template is renamed between the list and the detail read", async () => {
+		const server = serverContext();
+		server.getById.mockImplementation(async () => okResponse({ ...remote[0]!, name: "Other" } as Template));
+		await expect(
+			invokeCheckTemplateManifestOperation(server.context, { schema_version: 1, templates: [welcome] }),
+		).rejects.toThrow("renamed while planning");
+	});
+});
+
 describe("templates.resolve", () => {
+	test("rejects reserved keys instead of silently dropping a declaration", async () => {
+		const { context, list } = localeContext();
+		for (const raw of [
+			'{"locales":["en"],"messages":{"__proto__":{"en":"Missing"},"normal":{"en":"Welcome EN"}}}',
+			'{"locales":["en"],"messages":{"normal":{"en":"Welcome EN","__proto__":"x"}}}',
+			'{"locales":["__proto__"],"messages":{"normal":{"__proto__":"Welcome EN"}}}',
+		]) {
+			await expect(invokeResolveTemplateLocaleMapOperation(context, JSON.parse(raw))).rejects.toThrow("reserved keys");
+		}
+		expect(list).not.toHaveBeenCalled();
+	});
+
 	test("is a read-only operation without confirmation", () => {
 		expect(resolveTemplateLocaleMapOperation.safety.readOnlyHint).toBe(true);
 		expect(resolveTemplateLocaleMapOperation.spec?.policy.confirmation).toBe("never");
