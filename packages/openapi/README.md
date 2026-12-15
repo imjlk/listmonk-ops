@@ -226,6 +226,25 @@ const result = await getLists({
 });
 ```
 
+The `/sdk` entrypoint's `createClient` also accepts `errorBody`. The generated
+client reads a whole error body before it returns, even with
+`parseAs: "stream"`, so a large or stalled error page can use memory or delay
+the status. With `errorBody: "discard"` the body of every non-success response
+is cancelled without being read: `result.response.status` and the headers
+(for example `Retry-After`) are kept, `result.error` is `{ status }`, and success
+bodies are untouched. The default, `"auto"`, keeps the generated behavior. Set
+it for a whole client, or for one request by adding `errorBody` to the call's
+options (the generated option types do not list it, so pass the options as a
+variable or a spread rather than an object literal).
+
+```ts
+import { createClient, transactWithSubscriber } from "@listmonk-ops/openapi/sdk";
+
+const client = createClient({ baseUrl: "https://example.com/api", errorBody: "discard" });
+const result = await transactWithSubscriber({ client, body: { template_id: 1 }, parseAs: "stream" });
+console.log(result.response?.status, result.error); // 503 { status: 503 }
+```
+
 Workers-compatible transactional consumers can use the dedicated runtime
 entrypoint. It normalizes the API URL, creates the token authorization header,
 requires HTTPS, rejects percent encoding, backslashes, and dot segments in base

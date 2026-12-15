@@ -1,5 +1,10 @@
 export * from "./generated/index";
-export { createClient } from "./generated/client/client.gen";
+export {
+	createClient,
+	type DiscardedErrorBody,
+	type ErrorBodyConfig,
+	type ErrorBodyMode,
+} from "./src/client/error-body";
 export type {
 	Client,
 	ClientOptions,
