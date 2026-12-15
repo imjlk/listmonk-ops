@@ -1,0 +1,5 @@
+---
+npm/@listmonk-ops/openapi: minor (Added)
+---
+
+`sendExternalTransactionalEmail` failures now carry `sendOutcome` on `ListmonkRuntimeError`: `not_started` when the call never invoked Fetch (invalid input, or a cancellation or timeout before the request started), `rejected` for an explicit `data: false` acknowledgement, and `unknown` for every other failure after Fetch started, including HTTP error statuses, where the message may have been delivered. A request can no longer start after the call has settled. The new optional `onComplete` callback is called once per send with `code` (`accepted` or the error code), `status`, `sendOutcome`, `elapsedMs` and a validated `X-Request-ID` as `requestId`; it never receives message content, credentials, URLs, raw headers or exception text, and a callback that throws, rejects or stalls cannot change or delay the result. Success results and existing error fields are unchanged; membership errors have no `sendOutcome`. New exported types: `ListmonkSendOutcome` and `ExternalTransactionalEmailCompletion`.

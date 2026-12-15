@@ -101,6 +101,13 @@ export class ListmonkRuntimeError extends Error {
 	public readonly code: ListmonkRuntimeErrorCode;
 	public readonly reason: ListmonkRuntimeFailureReason | undefined;
 	public readonly status: number | undefined;
+	/**
+	 * Set only on errors from `sendExternalTransactionalEmail`:
+	 * `not_started` when this call never invoked Fetch, `rejected` for an
+	 * explicit `data: false` acknowledgement, and `unknown` for every other
+	 * failure after Fetch started, where the message may have been delivered.
+	 */
+	public readonly sendOutcome: ListmonkSendOutcome | undefined;
 
 	public constructor(
 		code: ListmonkRuntimeErrorCode,
@@ -108,6 +115,7 @@ export class ListmonkRuntimeError extends Error {
 		options: {
 			status?: number;
 			reason?: ListmonkRuntimeFailureReason;
+			sendOutcome?: ListmonkSendOutcome;
 		} = {},
 	) {
 		super(message);
@@ -115,6 +123,7 @@ export class ListmonkRuntimeError extends Error {
 		this.code = code;
 		this.reason = options.reason;
 		this.status = options.status;
+		this.sendOutcome = options.sendOutcome;
 	}
 }
 
@@ -169,6 +178,34 @@ export interface ExternalTransactionalEmailInput {
 	 * gateway; Listmonk itself ignores the header.
 	 */
 	idempotencyKey?: string;
+	/**
+	 * Optional diagnostics callback, called once when this call has its final
+	 * result. It receives only bounded fields, never message content,
+	 * credentials, URLs, raw headers or exception text. Its return value is
+	 * ignored: a callback that throws, rejects or never settles cannot change or
+	 * delay the send result. Attach trace context through the closure.
+	 */
+	onComplete?: (completion: ExternalTransactionalEmailCompletion) => unknown;
+}
+
+/** Whether a failed send can have reached Listmonk. */
+export type ListmonkSendOutcome = "not_started" | "rejected" | "unknown";
+
+export interface ExternalTransactionalEmailCompletion {
+	/** `accepted` on success, otherwise the `ListmonkRuntimeError` code. */
+	readonly code: "accepted" | ListmonkRuntimeErrorCode;
+	/** HTTP status when a response was received. */
+	readonly status?: number;
+	/** Set on failures, with the same value as the error's `sendOutcome`. */
+	readonly sendOutcome?: ListmonkSendOutcome;
+	/** Whole milliseconds from the call to its final result. */
+	readonly elapsedMs: number;
+	/**
+	 * The response's `X-Request-ID` when it is 1 to 128 characters of
+	 * `A-Z a-z 0-9 . _ -`, from a non-redirect response of the configured
+	 * origin. Omitted otherwise.
+	 */
+	readonly requestId?: string;
 }
 
 export interface ExternalTransactionalEmailResult {
@@ -413,13 +450,131 @@ export function createListmonkRuntimeClient(
 export async function sendExternalTransactionalEmail(
 	input: ExternalTransactionalEmailInput,
 ): Promise<ExternalTransactionalEmailResult> {
-	if (typeof input !== "object" || input === null) {
-		throw new ListmonkRuntimeError(
-			"invalid_message",
-			"Transactional input is required.",
-		);
+	const startedAt = monotonicNow();
+	const tracker: TransactionalSendTracker = {
+		fetchStarted: false,
+		requestId: undefined,
+		settled: false,
+	};
+	let onComplete: ExternalTransactionalEmailInput["onComplete"];
+	try {
+		if (typeof input !== "object" || input === null) {
+			throw new ListmonkRuntimeError(
+				"invalid_message",
+				"Transactional input is required.",
+			);
+		}
+		const message = snapshotTransactionalInput(input);
+		if (message.onComplete !== undefined && typeof message.onComplete !== "function") {
+			throw new ListmonkRuntimeError(
+				"invalid_message",
+				"Transactional onComplete must be a function.",
+			);
+		}
+		onComplete = message.onComplete;
+		const result = await sendTransactionalSnapshot(message, tracker);
+		tracker.settled = true;
+		notifyTransactionalCompletion(onComplete, {
+			code: "accepted",
+			status: result.status,
+			elapsedMs: elapsedSince(startedAt),
+			...(tracker.requestId === undefined ? {} : { requestId: tracker.requestId }),
+		});
+		return result;
+	} catch (error: unknown) {
+		tracker.settled = true;
+		const failure = withSendOutcome(error, tracker);
+		notifyTransactionalCompletion(onComplete, {
+			code: failure.code,
+			...(failure.status === undefined ? {} : { status: failure.status }),
+			...(failure.sendOutcome === undefined
+				? {}
+				: { sendOutcome: failure.sendOutcome }),
+			elapsedMs: elapsedSince(startedAt),
+			...(tracker.requestId === undefined ? {} : { requestId: tracker.requestId }),
+		});
+		throw failure;
 	}
-	const message = snapshotTransactionalInput(input);
+}
+
+interface TransactionalSendTracker {
+	/** Set immediately before this call invokes the caller's Fetch. */
+	fetchStarted: boolean;
+	requestId: string | undefined;
+	/** Once set, a late generated request can no longer reach Fetch. */
+	settled: boolean;
+}
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
+
+function withSendOutcome(
+	error: unknown,
+	tracker: TransactionalSendTracker,
+): ListmonkRuntimeError {
+	const runtimeError =
+		error instanceof ListmonkRuntimeError
+			? error
+			: new ListmonkRuntimeError(
+					"request_failed",
+					TRANSACTIONAL_REQUEST_FAILED_MESSAGE,
+					{ reason: "client_exception" },
+				);
+	const sendOutcome: ListmonkSendOutcome = !tracker.fetchStarted
+		? "not_started"
+		: runtimeError.code === "delivery_rejected"
+			? "rejected"
+			: "unknown";
+	return new ListmonkRuntimeError(runtimeError.code, runtimeError.message, {
+		...(runtimeError.reason === undefined ? {} : { reason: runtimeError.reason }),
+		...(runtimeError.status === undefined ? {} : { status: runtimeError.status }),
+		sendOutcome,
+	});
+}
+
+function notifyTransactionalCompletion(
+	callback: ExternalTransactionalEmailInput["onComplete"],
+	completion: ExternalTransactionalEmailCompletion,
+): void {
+	if (callback === undefined) return;
+	try {
+		const returned: unknown = callback(Object.freeze(completion));
+		if (
+			(typeof returned === "object" || typeof returned === "function") &&
+			returned !== null &&
+			typeof (returned as PromiseLike<unknown>).then === "function"
+		) {
+			// Observe a rejection without waiting for the callback.
+			Promise.resolve(returned).catch(() => undefined);
+		}
+	} catch {
+		// Diagnostics must not change the outcome of a non-idempotent send.
+	}
+}
+
+function readRequestId(response: Response): string | undefined {
+	try {
+		const value = response.headers.get("X-Request-ID");
+		return value !== null && REQUEST_ID_PATTERN.test(value) ? value : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function monotonicNow(): number {
+	return typeof performance === "object" && typeof performance?.now === "function"
+		? performance.now()
+		: Date.now();
+}
+
+function elapsedSince(startedAt: number): number {
+	const elapsed = Math.round(monotonicNow() - startedAt);
+	return Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0;
+}
+
+async function sendTransactionalSnapshot(
+	message: ExternalTransactionalEmailInput,
+	tracker: TransactionalSendTracker,
+): Promise<ExternalTransactionalEmailResult> {
 	const {
 		altBody: inputAltBody,
 		client,
@@ -507,7 +662,7 @@ export async function sendExternalTransactionalEmail(
 					baseUrl: runtimeConfiguration.apiBaseUrl,
 					bodySerializer: () => serializedBody,
 					client: runtimeConfiguration.client,
-					fetch: normalizeRuntimeResponseBody(runtimeConfiguration.fetch),
+					fetch: normalizeRuntimeResponseBody(runtimeConfiguration.fetch, tracker),
 					headers: {
 						Authorization: runtimeConfiguration.authorization,
 						...(idempotencyKey === undefined
@@ -699,8 +854,18 @@ function classifyTransactionalAbortError(
 
 function normalizeRuntimeResponseBody(
 	fetchImplementation: typeof globalThis.fetch,
+	tracker?: TransactionalSendTracker,
 ): typeof globalThis.fetch {
 	return (async (request, init) => {
+		if (tracker !== undefined) {
+			// Never start a send after this call settled or was interrupted, so
+			// "not_started" stays a guarantee that Fetch was not invoked.
+			if (request instanceof Request && request.signal.aborted) {
+				throw abortReason(request.signal);
+			}
+			if (tracker.settled) throw new TypeError();
+			tracker.fetchStarted = true;
+		}
 		const response = await fetchImplementation(request, {
 			...init,
 			redirect: "manual",
@@ -722,6 +887,13 @@ function normalizeRuntimeResponseBody(
 		// `redirect: "manual"`, keeps its status and drops its body and Location.
 		// A refused redirect is then an HTTP error, not a connection failure that
 		// a caller might retry by replaying a write.
+		if (
+			tracker !== undefined &&
+			!tracker.settled &&
+			(response.status < 300 || response.status >= 400)
+		) {
+			tracker.requestId = readRequestId(response);
+		}
 		if (!response.ok) {
 			void response.body?.cancel().catch(() => undefined);
 			return new Response(null, { status: response.status });
@@ -1004,6 +1176,7 @@ function snapshotTransactionalInput(
 			subject: input.subject,
 			templateId: input.templateId,
 			timeoutMs: input.timeoutMs,
+			onComplete: input.onComplete,
 		};
 	} catch {
 		throw new ListmonkRuntimeError(
