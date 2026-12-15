@@ -450,6 +450,91 @@ export function createListmonkRuntimeClient(
 export async function sendExternalTransactionalEmail(
 	input: ExternalTransactionalEmailInput,
 ): Promise<ExternalTransactionalEmailResult> {
+	return sendExternalTransactionalEmailWith(input, undefined);
+}
+
+/** Input of a sender made by `defineTransactionalTemplate`. */
+export type TransactionalTemplateEmailInput<TData extends Record<string, unknown>> =
+	Omit<ExternalTransactionalEmailInput, "data" | "templateId"> & {
+		/** Required template data, checked by the template's validator. */
+		data: TData;
+		/** The template ID is bound by the definition and cannot be overridden. */
+		templateId?: never;
+	};
+
+export interface TransactionalTemplateDefinition<
+	TData extends Record<string, unknown>,
+> {
+	/** Positive Listmonk template ID that this sender always uses. */
+	templateId: number;
+	/**
+	 * Type guard for the data that the template reads. It runs on a snapshot of
+	 * the caller's data, and that same snapshot is what is sent.
+	 */
+	validate: (data: Record<string, unknown>) => data is TData;
+}
+
+interface TransactionalTemplateBinding {
+	readonly templateId: number;
+	readonly validate: (data: Record<string, unknown>) => boolean;
+}
+
+/**
+ * Binds a template ID to a caller-supplied type guard and returns a sender
+ * whose `data` type is inferred from the guard.
+ *
+ * Each call snapshots the data once, runs the guard on that snapshot and sends
+ * the same values, so a getter that changes between reads cannot change the
+ * validated payload. Data that fails the guard, or a guard that throws, is an
+ * `invalid_message` error before Fetch (`sendOutcome: "not_started"`), with no
+ * data values or guard exception text in it. All checks of
+ * `sendExternalTransactionalEmail` (JSON structure, size and the other fields)
+ * still apply, even to data the guard accepts.
+ */
+export function defineTransactionalTemplate<TData extends Record<string, unknown>>(
+	definition: TransactionalTemplateDefinition<TData>,
+): (
+	input: TransactionalTemplateEmailInput<TData>,
+) => Promise<ExternalTransactionalEmailResult> {
+	let templateId: unknown;
+	let validate: unknown;
+	try {
+		templateId = definition.templateId;
+		validate = definition.validate;
+	} catch {
+		throw new ListmonkRuntimeError(
+			"invalid_configuration",
+			"Transactional template definition could not be read.",
+		);
+	}
+	if (!Number.isSafeInteger(templateId) || (templateId as number) <= 0) {
+		throw new ListmonkRuntimeError(
+			"invalid_configuration",
+			"Transactional template ID must be a positive safe integer.",
+		);
+	}
+	if (typeof validate !== "function") {
+		throw new ListmonkRuntimeError(
+			"invalid_configuration",
+			"Transactional template validate must be a function.",
+		);
+	}
+	const binding: TransactionalTemplateBinding = Object.freeze({
+		templateId: templateId as number,
+		validate: validate as TransactionalTemplateBinding["validate"],
+	});
+	return (input) =>
+		sendExternalTransactionalEmailWith(
+			// The bound template ID is filled in after the input is snapshotted.
+			input as unknown as ExternalTransactionalEmailInput,
+			binding,
+		);
+}
+
+async function sendExternalTransactionalEmailWith(
+	input: ExternalTransactionalEmailInput,
+	binding: TransactionalTemplateBinding | undefined,
+): Promise<ExternalTransactionalEmailResult> {
 	const startedAt = monotonicNow();
 	const tracker: TransactionalSendTracker = {
 		fetchStarted: false,
@@ -466,6 +551,15 @@ export async function sendExternalTransactionalEmail(
 			);
 		}
 		const message = snapshotTransactionalInput(input);
+		if (binding !== undefined) {
+			if (message.templateId !== undefined) {
+				throw new ListmonkRuntimeError(
+					"invalid_message",
+					"Transactional template ID is bound by the template definition.",
+				);
+			}
+			message.templateId = binding.templateId;
+		}
 		if (message.onComplete !== undefined && typeof message.onComplete !== "function") {
 			throw new ListmonkRuntimeError(
 				"invalid_message",
@@ -473,7 +567,11 @@ export async function sendExternalTransactionalEmail(
 			);
 		}
 		onComplete = message.onComplete;
-		const result = await sendTransactionalSnapshot(message, tracker);
+		const result = await sendTransactionalSnapshot(
+			message,
+			tracker,
+			binding?.validate,
+		);
 		tracker.settled = true;
 		notifyTransactionalCompletion(onComplete, {
 			code: "accepted",
@@ -580,6 +678,7 @@ function elapsedSince(startedAt: number): number {
 async function sendTransactionalSnapshot(
 	message: ExternalTransactionalEmailInput,
 	tracker: TransactionalSendTracker,
+	validateData?: (data: Record<string, unknown>) => boolean,
 ): Promise<ExternalTransactionalEmailResult> {
 	const {
 		altBody: inputAltBody,
@@ -640,6 +739,23 @@ async function sendTransactionalSnapshot(
 	const contentType = optionalContentTypeValue(inputContentType);
 	const altBody = optionalAltBodyValue(inputAltBody);
 	const data = snapshotTransactionalData(inputData);
+	if (validateData !== undefined) {
+		let valid = false;
+		try {
+			valid = data !== undefined && validateData(data) === true;
+		} catch {
+			// The guard's exception text may quote the data; drop it.
+		}
+		if (!valid) {
+			throw new ListmonkRuntimeError(
+				"invalid_message",
+				"Transactional data does not match the template's type.",
+			);
+		}
+		// The guard ran on this snapshot, so check that it left it serializable
+		// within the same limits before the snapshot is sent.
+		validateTransactionalDataStructure(data);
+	}
 	const abortContext = createTransactionalAbortContext(signal, timeoutMs);
 
 	const result = await (async () => {

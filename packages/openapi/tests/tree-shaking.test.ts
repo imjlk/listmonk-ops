@@ -7,8 +7,9 @@ const packageDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Includes bounded delivery overrides (messenger, subject, content type, and
 // alternate body), the Basic authorization scheme, the loopback HTTP opt-in and
 // the per-call idempotency key, the send outcome and the completion hook while
-// preserving a narrow single-endpoint Worker surface.
-const runtimeBundleBudgetBytes = 26_500;
+// preserving a narrow single-endpoint Worker surface. The typed template sender
+// shares the same budget.
+const runtimeBundleBudgetBytes = 27_500;
 // The enhanced client keeps a per-attempt deadline through the response body,
 // strict timeout/retry validation, and write guards for redirects and
 // redacted settings credentials, including encoded nested URL markers. The
@@ -107,6 +108,16 @@ describe("OpenAPI consumer tree-shaking", () => {
 		expect(Buffer.byteLength(bundle)).toBeLessThan(runtimeBundleBudgetBytes);
 	});
 
+	test("keeps a typed template sender limited to transactional delivery", async () => {
+		const bundle = await bundleConsumer(`
+			import { createListmonkRuntimeClient, defineTransactionalTemplate } from "./runtime.ts";
+			globalThis.__treeShakingProbe = { createListmonkRuntimeClient, defineTransactionalTemplate };
+		`);
+
+		expect(generatedEndpointUrls(bundle)).toEqual(["/tx"]);
+		expect(Buffer.byteLength(bundle)).toBeLessThan(runtimeBundleBudgetBytes);
+	});
+
 	test("exposes the same bounded helper through the built runtime subpath", async () => {
 		await buildRuntimeArtifact();
 		const runtimePath = await Bun.resolve(
@@ -119,6 +130,7 @@ describe("OpenAPI consumer tree-shaking", () => {
 			"ListmonkRuntimeError",
 			"createListmonkRuntimeClient",
 			"createListmonkTokenAuthorization",
+			"defineTransactionalTemplate",
 			"normalizeListmonkApiBaseUrl",
 			"reconcileSubscriberMembership",
 			"sendExternalTransactionalEmail",
