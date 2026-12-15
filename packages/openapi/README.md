@@ -277,6 +277,11 @@ await sendExternalTransactionalEmail({
 });
 ```
 
+A resolved send is Listmonk's acceptance, not delivery, and it carries no
+provider message ID or subscriber UUID. For what happens after the send
+(bounces, duplicate notifications and unsubscribes for external recipients), see
+[External recipients: sends, bounces and unsubscribes](../../docs/external-recipient-events.md).
+
 The helper fixes `subscriber_mode` to `external`, accepts exactly one recipient,
 validates DNS-style domain labels while preserving single-label local domains,
 limits the recipient address to 254 UTF-8 bytes, and requires Listmonk's
