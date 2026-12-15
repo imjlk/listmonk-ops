@@ -1,0 +1,292 @@
+import { describe, expect, test } from "bun:test";
+import {
+	compareMessage,
+	type Dependencies,
+	EXIT_CODES,
+	parseArgs,
+	parseFixture,
+	requireLoopbackUrl,
+	runTxTemplateTest,
+	selectTxEntry,
+	verifySmtpRoute,
+} from "./test-tx-template";
+
+const manifest = {
+	schema_version: 1,
+	templates: [
+		{
+			name: "Welcome",
+			type: "tx",
+			subject: "Welcome",
+			body: "<p>Hello {{ .Tx.Data.name }}</p>",
+		},
+		{ name: "Newsletter", type: "campaign", body: "<p>x</p>" },
+	],
+};
+const fixture = {
+	data: { name: "Sam" },
+	expect: { subject: "Welcome", html_contains: "Hello Sam" },
+};
+const options = {
+	manifestFile: "m.json",
+	name: "Welcome",
+	fixtureFile: "f.json",
+	timeoutMs: 3_000,
+	keepMail: false,
+};
+
+type Captured = { ID: string; To: Array<{ Address: string }>; Subject: string; HTML: string; Text: string };
+
+function fakeStack(config: {
+	smtp?: unknown;
+	deliver?: (recipient: string, subject: string, html: string) => Captured[];
+	ack?: unknown;
+} = {}) {
+	const requests: Array<{ method: string; url: string; body?: unknown }> = [];
+	const messages: Captured[] = [];
+	const templates = new Map<number, { subject: string; body: string }>();
+	const logs: string[] = [];
+	let clock = 0;
+	const deps: Dependencies = {
+		async fetch(input, init) {
+			const url = String(input);
+			const method = init?.method ?? "GET";
+			const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+			requests.push({ method, url, body });
+			const path = new URL(url).pathname;
+			if (path === "/api/v1/info") return Response.json({ Version: "test" });
+			if (path === "/api/settings") {
+				return Response.json({ data: { smtp: config.smtp ?? [{ host: "mailpit", port: 1025, enabled: true }] } });
+			}
+			if (path === "/api/templates" && method === "POST") {
+				templates.set(77, { subject: body.subject, body: body.body });
+				return Response.json({ data: { id: 77 } });
+			}
+			if (path.startsWith("/api/templates/") && method === "DELETE") {
+				templates.delete(Number(path.split("/").at(-1)));
+				return Response.json({ data: true });
+			}
+			if (path === "/api/tx") {
+				const template = templates.get(body.template_id)!;
+				const html = template.body.replace("{{ .Tx.Data.name }}", String(body.data.name));
+				const recipient = body.subscriber_emails[0];
+				messages.push(...(config.deliver ?? ((to, subject, rendered) => [
+					{ ID: "m1", To: [{ Address: to }], Subject: subject, HTML: rendered, Text: "" },
+				]))(recipient, template.subject, html));
+				return Response.json({ data: config.ack ?? true });
+			}
+			if (path === "/api/v1/search") {
+				const query = new URL(url).searchParams.get("query") ?? "";
+				return Response.json({ messages: messages.filter((message) => query.includes(message.To[0]!.Address)) });
+			}
+			if (path.startsWith("/api/v1/message/")) {
+				return Response.json(messages.find((message) => message.ID === decodeURIComponent(path.split("/").at(-1)!)));
+			}
+			if (path === "/api/v1/messages" && method === "DELETE") {
+				for (const id of body.IDs) {
+					const index = messages.findIndex((message) => message.ID === id);
+					if (index >= 0) messages.splice(index, 1);
+				}
+				return new Response("ok", { headers: { "content-type": "text/plain" } });
+			}
+			return new Response("not found", { status: 404 });
+		},
+		async sleep(ms) {
+			clock += ms;
+		},
+		now: () => clock,
+		log: (line) => logs.push(line),
+		randomId: () => "run-1",
+		env: { LISTMONK_API_TOKEN: "secret-token" },
+		async readText(path) {
+			if (path === "m.json") return JSON.stringify(manifest);
+			if (path === "f.json") return JSON.stringify(fixture);
+			throw new Error("missing");
+		},
+	};
+	return { deps, requests, messages, templates, logs };
+}
+
+describe("test:tx-template argument and input parsing", () => {
+	test("requires the three files and accepts no recipient", () => {
+		expect(parseArgs(["--manifest-file", "m.json", "--name=Welcome", "--fixture", "f.json"])).toEqual(
+			{
+				...options,
+				timeoutMs: 15_000,
+			},
+		);
+		expect(() => parseArgs(["--manifest-file", "m.json", "--name", "Welcome", "--fixture", "f.json", "--to", "a@b.c"])).toThrow(
+			"no recipient option",
+		);
+		expect(() => parseArgs(["--manifest-file", "m.json"])).toThrow("Usage");
+		expect(() => parseArgs(["--manifest-file", "m.json", "--name", "W", "--fixture", "f", "--timeout-ms", "999999"])).toThrow(
+			"--timeout-ms",
+		);
+	});
+
+	test("selects exactly one inline tx entry", () => {
+		expect(selectTxEntry(manifest, "Welcome")).toEqual({
+			name: "Welcome",
+			subject: "Welcome",
+			body: "<p>Hello {{ .Tx.Data.name }}</p>",
+		});
+		expect(() => selectTxEntry(manifest, "Missing")).toThrow("no entry");
+		expect(() => selectTxEntry(manifest, "Newsletter")).toThrow(
+			"not a tx template",
+		);
+		expect(() => selectTxEntry({ schema_version: 1, templates: [manifest.templates[0], manifest.templates[0]] }, "Welcome")).toThrow(
+			"2 entries",
+		);
+		expect(() => selectTxEntry({ schema_version: 1, templates: [{ name: "W", type: "tx", subject: "S", body_file: "w.html" }] }, "W")).toThrow(
+			"inline body",
+		);
+	});
+
+	test("parses fixtures and names failed checks without values", () => {
+		const parsed = parseFixture({
+			data: { name: "Sam" },
+			expect: { subject: "Hi", html_contains: ["Sam"], text_contains: "Sam" },
+		});
+		expect(parsed.expect).toEqual({
+			subject: "Hi",
+			htmlContains: ["Sam"],
+			textContains: ["Sam"],
+		});
+		expect(() => parseFixture({ data: {}, expect: {} })).toThrow(
+			"expect.subject",
+		);
+		const problems = compareMessage(
+			{ Subject: "Other", HTML: "<p>Hello</p>", Text: "" },
+			parsed.expect,
+		);
+		expect(problems).toEqual([
+			"subject does not match expect.subject",
+			"HTML lacks expect.html_contains[0]",
+			"text lacks expect.text_contains[0]",
+		]);
+		expect(problems.join(" ")).not.toContain("Sam");
+	});
+
+	test("accepts only loopback HTTP targets and the Mailpit SMTP route", () => {
+		expect(requireLoopbackUrl("http://127.0.0.1:9000/api", "x").hostname).toBe(
+			"127.0.0.1",
+		);
+		for (const raw of ["https://localhost:9000", "http://mail.example.com", "http://user:pw@localhost:9000"]) {
+			expect(() => requireLoopbackUrl(raw, "x")).toThrow();
+		}
+		expect(() => verifySmtpRoute({ smtp: [{ host: "mailpit", port: 1025, enabled: true }, { host: "smtp.example.com", port: 25, enabled: false }] })).not.toThrow();
+		expect(() => verifySmtpRoute({ smtp: [{ host: "smtp.example.com", port: 587, enabled: true }] })).toThrow(
+			"not the local Mailpit route",
+		);
+		expect(() => verifySmtpRoute({ smtp: [{ host: "mailpit", port: 1025, enabled: false }] })).toThrow(
+			"no enabled SMTP",
+		);
+		expect(() => verifySmtpRoute({})).toThrow("cannot be verified");
+	});
+});
+
+describe("test:tx-template run", () => {
+	test("passes on the captured message and cleans up the template and mail", async () => {
+		const stack = fakeStack();
+		expect(await runTxTemplateTest(options, stack.deps)).toBe("pass");
+		const created = stack.requests.find((request) => request.url.endsWith("/api/templates"))!;
+		expect((created.body as { name: string }).name).toBe(
+			"listmonk-ops-tx-test-run-1",
+		);
+		const send = stack.requests.find((request) => request.url.endsWith("/api/tx"))!;
+		expect(send.body).toEqual({
+			subscriber_mode: "external",
+			subscriber_emails: ["tx-template-run-1@example.test"],
+			template_id: 77,
+			data: { name: "Sam" },
+		});
+		expect(stack.templates.size).toBe(0);
+		expect(stack.messages).toHaveLength(0);
+		expect(stack.logs.join("\n")).not.toContain("Sam");
+		expect(stack.logs.join("\n")).not.toContain("secret-token");
+		expect(EXIT_CODES.pass).toBe(0);
+	});
+
+	test("keeps the message and prints a Mailpit link only with --keep-mail", async () => {
+		const stack = fakeStack();
+		expect(await runTxTemplateTest({ ...options, keepMail: true }, stack.deps)).toBe(
+			"pass",
+		);
+		expect(stack.messages).toHaveLength(1);
+		expect(stack.logs).toContain("Mailpit: http://127.0.0.1:8025/view/m1");
+	});
+
+	test("verifies every route before the first write", async () => {
+		const remoteSmtp = fakeStack({
+			smtp: [{ host: "smtp.example.com", port: 587, enabled: true }],
+		});
+		await expect(runTxTemplateTest(options, remoteSmtp.deps)).rejects.toThrow("not the local Mailpit route");
+		expect(remoteSmtp.requests.every((request) => request.method === "GET")).toBe(
+			true,
+		);
+
+		const remoteApi = fakeStack();
+		remoteApi.deps.env = { ...remoteApi.deps.env, LISTMONK_API_URL: "http://listmonk.example.com/api", LISTMONK_E2E_ALLOW_REMOTE: "1", LISTMONK_OPS_SMOKE_ALLOW_REMOTE: "1" };
+		await expect(runTxTemplateTest(options, remoteApi.deps)).rejects.toThrow("only the loopback");
+		expect(remoteApi.requests).toHaveLength(0);
+	});
+
+	test("an acknowledgement without captured mail fails as mail_missing", async () => {
+		const stack = fakeStack({ deliver: () => [] });
+		expect(await runTxTemplateTest(options, stack.deps)).toBe("mail_missing");
+		expect(stack.templates.size).toBe(0);
+		expect(stack.logs.at(-1)).toContain("FAIL (mail_missing)");
+	});
+
+	test("duplicate captures fail as duplicate_mail and are all removed", async () => {
+		const stack = fakeStack({
+			deliver: (to, subject, html) =>
+				[1, 2].map((n) => ({
+					ID: `m${n}`,
+					To: [{ Address: to }],
+					Subject: subject,
+					HTML: html,
+					Text: "",
+				})),
+		});
+		const unrelated = {
+			ID: "other",
+			To: [{ Address: "someone@example.test" }],
+			Subject: "x",
+			HTML: "",
+			Text: "",
+		};
+		stack.messages.push(unrelated);
+		expect(await runTxTemplateTest(options, stack.deps)).toBe("duplicate_mail");
+		expect(stack.messages).toEqual([unrelated]);
+	});
+
+	test("content mismatches fail without logging message or fixture values", async () => {
+		const stack = fakeStack({
+			deliver: (to) => [
+				{
+					ID: "m1",
+					To: [{ Address: to }],
+					Subject: "Wrong subject",
+					HTML: "<p>Hello </p>",
+					Text: "",
+				},
+			],
+		});
+		expect(await runTxTemplateTest(options, stack.deps)).toBe(
+			"content_mismatch",
+		);
+		const output = stack.logs.join("\n");
+		expect(output).toContain("subject does not match expect.subject");
+		expect(output).toContain("HTML lacks expect.html_contains[0]");
+		for (const value of ["Wrong subject", "Hello Sam", "Sam", "<p>"]) expect(output).not.toContain(value);
+		expect(stack.templates.size).toBe(0);
+		expect(stack.messages).toHaveLength(0);
+	});
+
+	test("a rejected send fails without passing on the acknowledgement", async () => {
+		const stack = fakeStack({ ack: false });
+		expect(await runTxTemplateTest(options, stack.deps)).toBe("error");
+		expect(stack.templates.size).toBe(0);
+	});
+});
