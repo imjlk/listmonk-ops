@@ -9,14 +9,22 @@ import {
 	manageSubscriberLists,
 } from "./generated/sdk.gen";
 import {
+	executeMembershipInspection,
 	executeMembershipReconciliation,
 	MISSING_SUBSCRIBER,
 	MembershipReconciliationError,
 	validateMembershipDecision,
+	validateMembershipLookup,
+	type MembershipReadTransport,
+	type MembershipTransport,
 	type SubscriberMembershipDecision,
+	type SubscriberMembershipInspectionResult,
+	type SubscriberMembershipLookup,
 	type SubscriberMembershipReconciliationResult,
 } from "./src/runtime/subscriber-membership";
 export type {
+	SubscriberMembershipInspectionResult,
+	SubscriberMembershipLookup,
 	SubscriberMembershipReconciliationResult,
 	SubscriberMembershipStatus,
 } from "./src/runtime/subscriber-membership";
@@ -1673,6 +1681,24 @@ export interface SubscriberMembershipReconciliationInput extends SubscriberMembe
 	timeoutMs?: number;
 }
 
+export interface SubscriberMembershipInspectionInput extends SubscriberMembershipLookup {
+	client: ListmonkRuntimeClient;
+	signal?: AbortSignal;
+	/** Timeout for the entire inspection, not each request. Defaults to 30 seconds. */
+	timeoutMs?: number;
+	/** Inspection takes no application decision. */
+	eligible?: never;
+	/** Inspection takes no application decision. */
+	consented?: never;
+}
+
+function invalidMembershipInput(operation: "reconciliation" | "inspection"): ListmonkRuntimeError {
+	return new ListmonkRuntimeError(
+		"invalid_reconciliation",
+		`Invalid subscriber membership ${operation} input.`,
+	);
+}
+
 /**
  * Reconcile one application-owned list without restoring suppression or sending mail.
  * Deactivation unsubscribes rather than deleting the suppression record. Re-consent
@@ -1695,20 +1721,144 @@ export async function reconcileSubscriberMembership(
 			timeoutMs: input.timeoutMs,
 		};
 	} catch {
-		throw new ListmonkRuntimeError(
-			"invalid_reconciliation",
-			"Invalid subscriber membership reconciliation input.",
-		);
+		throw invalidMembershipInput("reconciliation");
 	}
-	const timeoutMs = snapshot.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	try {
 		validateMembershipDecision(snapshot);
 	} catch {
-		throw new ListmonkRuntimeError(
-			"invalid_reconciliation",
-			"Invalid subscriber membership reconciliation input.",
-		);
+		throw invalidMembershipInput("reconciliation");
 	}
+	return runMembershipRequests(
+		snapshot,
+		"reconciliation",
+		(request, options, email) =>
+			executeMembershipReconciliation(
+				{
+					...membershipReadTransport(request, options),
+					...membershipWriteTransport(request, options),
+				},
+				{ ...snapshot, email },
+			),
+	);
+}
+
+/**
+ * Read one subscriber's state on one list with GET requests only. It never creates
+ * a subscriber, changes a membership or sends mail, and takes no consent decision.
+ * The result describes a single point in time; whether the application has consent
+ * and whether to send a message remain separate decisions. Absence is reported only
+ * after an exact email lookup; ambiguous, inaccessible or malformed responses throw.
+ */
+export async function inspectSubscriberMembership(
+	input: SubscriberMembershipInspectionInput,
+): Promise<SubscriberMembershipInspectionResult> {
+	let snapshot: SubscriberMembershipInspectionInput;
+	let hasDecision: boolean;
+	try {
+		hasDecision = input.eligible !== undefined || input.consented !== undefined;
+		snapshot = {
+			client: input.client,
+			email: input.email,
+			ownedListId: input.ownedListId,
+			cachedSubscriberId: input.cachedSubscriberId,
+			signal: input.signal,
+			timeoutMs: input.timeoutMs,
+		};
+	} catch {
+		throw invalidMembershipInput("inspection");
+	}
+	try {
+		if (hasDecision) throw new MembershipReconciliationError("invalid_reconciliation");
+		validateMembershipLookup(snapshot);
+	} catch {
+		throw invalidMembershipInput("inspection");
+	}
+	// Only the GET transport is reachable here, so bundles of this helper contain no
+	// write endpoint.
+	return runMembershipRequests(
+		snapshot,
+		"inspection",
+		(request, options, email) =>
+			executeMembershipInspection(membershipReadTransport(request, options), {
+				...snapshot,
+				email,
+			}),
+	);
+}
+
+type MembershipRequest = (
+	invoke: () => Promise<{ response?: Response; data?: unknown; error?: unknown }>,
+) => Promise<unknown>;
+
+type MembershipRequestOptions = {
+	baseUrl: string;
+	client: Client;
+	fetch: typeof globalThis.fetch;
+	headers: { Authorization: string };
+	redirect: "manual";
+	parseAs: "text";
+	responseStyle: "fields";
+	throwOnError: false;
+	signal: AbortSignal;
+};
+
+function membershipReadTransport(
+	request: MembershipRequest,
+	options: MembershipRequestOptions,
+): MembershipReadTransport {
+	return {
+		async getSubscriber(id) {
+			try {
+				return await request(() => getSubscriberById({ ...options, path: { id } }));
+			} catch (error) {
+				// Listmonk 6.2 returns 400 for a missing ID. A bounded exact-email
+				// lookup must still succeed before absence is accepted by the caller.
+				if (error instanceof ListmonkRuntimeError && error.reason === "http_error" &&
+					(error.status === 400 || error.status === 404)) return MISSING_SUBSCRIBER;
+				throw error;
+			}
+		},
+		findSubscriber(email) {
+			return request(() => getSubscribers({ ...options, query: {
+				page: 1, per_page: 2, query: `subscribers.email = E'${email.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`,
+			} }));
+		},
+		getList(id) {
+			return request(() => getListById({ ...options, path: { list_id: id } }));
+		},
+	};
+}
+
+function membershipWriteTransport(
+	request: MembershipRequest,
+	options: MembershipRequestOptions,
+): Omit<MembershipTransport, keyof MembershipReadTransport> {
+	return {
+		createSubscriber(email) {
+			return request(() => createSubscriber({ ...options, body: {
+				email, name: "", status: "enabled", lists: [], preconfirm_subscriptions: false,
+			} }));
+		},
+		manageMembership(id, listId, action) {
+			// Never send status: an add must preserve a concurrent unsubscribe.
+			return request(() => manageSubscriberLists({ ...options, body: {
+				ids: [id], target_list_ids: [listId], action,
+			} }));
+		},
+	};
+}
+
+async function runMembershipRequests<T>(
+	snapshot: {
+		client: ListmonkRuntimeClient;
+		email: string;
+		signal?: AbortSignal;
+		timeoutMs?: number;
+	},
+	operation: "reconciliation" | "inspection",
+	run: (request: MembershipRequest, options: MembershipRequestOptions, email: string) => Promise<T>,
+): Promise<T> {
+	const timeoutMs = snapshot.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	if (
 		typeof snapshot.email !== "string" || snapshot.email.length > MAX_RECIPIENT_BYTES ||
 		snapshot.email !== snapshot.email.trim() || !isValidEmailAddress(
@@ -1718,16 +1868,13 @@ export async function reconcileSubscriberMembership(
 			timeoutMs,
 		) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS ||
 		(snapshot.signal !== undefined && !isAbortSignalLike(snapshot.signal))
-	) throw new ListmonkRuntimeError(
-		"invalid_reconciliation",
-		"Invalid subscriber membership reconciliation input.",
-	);
+	) throw invalidMembershipInput(operation);
 	const configuration = resolveRuntimeClientConfiguration(snapshot.client);
 	let abortContext: TransactionalAbortContext | undefined;
 	try {
 		abortContext = createTransactionalAbortContext(snapshot.signal, timeoutMs);
 		const context = abortContext;
-		const options = {
+		const options: MembershipRequestOptions = {
 			baseUrl: configuration.apiBaseUrl,
 			client: configuration.client,
 			fetch: normalizeRuntimeResponseBody(configuration.fetch),
@@ -1772,38 +1919,7 @@ export async function reconcileSubscriberMembership(
 				);
 			}
 		}
-		const result = await executeMembershipReconciliation({
-			async getSubscriber(id) {
-				try {
-					return await request(() => getSubscriberById({ ...options, path: { id } }));
-				} catch (error) {
-					// Listmonk 6.2 returns 400 for a missing ID. A bounded exact-email
-					// lookup must still succeed before absence is accepted by the caller.
-					if (error instanceof ListmonkRuntimeError && error.reason === "http_error" &&
-						(error.status === 400 || error.status === 404)) return MISSING_SUBSCRIBER;
-					throw error;
-				}
-			},
-			findSubscriber(email) {
-				return request(() => getSubscribers({ ...options, query: {
-					page: 1, per_page: 2, query: `subscribers.email = E'${email.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`,
-				} }));
-			},
-			getList(id) {
-				return request(() => getListById({ ...options, path: { list_id: id } }));
-			},
-			createSubscriber(email) {
-				return request(() => createSubscriber({ ...options, body: {
-					email, name: "", status: "enabled", lists: [], preconfirm_subscriptions: false,
-				} }));
-			},
-			manageMembership(id, listId, action) {
-				// Never send status: an add must preserve a concurrent unsubscribe.
-				return request(() => manageSubscriberLists({ ...options, body: {
-					ids: [id], target_list_ids: [listId], action,
-				} }));
-			},
-		}, { ...snapshot, email: snapshot.email.toLowerCase() });
+		const result = await run(request, options, snapshot.email.toLowerCase());
 		const aborted = classifyTransactionalAbortError(
 			undefined,
 			context,
