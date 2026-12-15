@@ -29,7 +29,10 @@ const BODY_HEADERS = [
 	"content-type",
 	"transfer-encoding",
 ];
-const discardedResponses = new WeakSet<Response>();
+// Keyed by the request, which every interceptor of one call receives
+// unchanged, so a later interceptor that clones or replaces the response does
+// not lose the record.
+const discardedStatuses = new WeakMap<Request, number>();
 
 function assertErrorBodyMode(value: unknown): void {
 	if (value !== undefined && value !== "auto" && value !== "discard") {
@@ -45,7 +48,7 @@ function discardsErrorBody(options: unknown): boolean {
 	);
 }
 
-function discardResponseBody(response: Response): Response {
+function discardResponseBody(response: Response, request: Request): Response {
 	// Statuses outside 200-599 cannot be rebuilt, and success needs its body.
 	if (response.ok || response.status < 200 || response.status > 599) {
 		return response;
@@ -62,7 +65,7 @@ function discardResponseBody(response: Response): Response {
 		status: response.status,
 		statusText: response.statusText,
 	});
-	discardedResponses.add(placeholder);
+	discardedStatuses.set(request, response.status);
 	return placeholder;
 }
 
@@ -79,13 +82,18 @@ function discardResponseBody(response: Response): Response {
 export function createClient(config: Config & ErrorBodyConfig = {}): Client {
 	assertErrorBodyMode(config.errorBody);
 	const client = createGeneratedClient(config);
-	client.interceptors.response.use((response, _request, options) =>
-		discardsErrorBody(options) ? discardResponseBody(response) : response,
+	client.interceptors.response.use((response, request, options) =>
+		discardsErrorBody(options)
+			? discardResponseBody(response, request)
+			: response,
 	);
-	client.interceptors.error.use((error, response) =>
-		response !== undefined && discardedResponses.has(response)
-			? ({ status: response.status } satisfies DiscardedErrorBody)
-			: error,
-	);
+	client.interceptors.error.use((error, _response, request) => {
+		// The generated client throws the empty text of the placeholder. Any
+		// other value is a failure of a later interceptor and passes through.
+		const status = request === undefined ? undefined : discardedStatuses.get(request);
+		return error === "" && status !== undefined
+			? ({ status } satisfies DiscardedErrorBody)
+			: error;
+	});
 	return client;
 }

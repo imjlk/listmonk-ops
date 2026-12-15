@@ -186,6 +186,40 @@ describe("generated SDK errorBody option", () => {
 		expect(result.error).toEqual({ status: 429 });
 	});
 
+	test("keeps the status when a later interceptor replaces the response", async () => {
+		const client = makeClient({
+			baseUrl: "https://example.invalid/api",
+			errorBody: "discard",
+			fetch: async () => new Response("detail", { status: 503 }),
+		});
+		client.interceptors.response.use((response) => response.clone());
+		const result = await transactWithSubscriber({ client, body: { template_id: 1 } });
+		expect(result.error).toEqual({ status: 503 });
+	});
+
+	test("does not hide a failure of a later interceptor", async () => {
+		const failure = new Error("interceptor failed");
+		for (const throwOnError of [false, true]) {
+			const client = makeClient({
+				baseUrl: "https://example.invalid/api",
+				errorBody: "discard",
+				fetch: async () => new Response("detail", { status: 503 }),
+			});
+			client.interceptors.response.use(() => {
+				throw failure;
+			});
+			const outcome = await transactWithSubscriber({
+				client,
+				body: { template_id: 1 },
+				throwOnError,
+			}).then(
+				(result) => ({ error: "error" in result ? result.error : undefined }),
+				(error: unknown) => ({ error }),
+			);
+			expect(outcome.error).toBe(failure);
+		}
+	});
+
 	test("rejects an unknown errorBody mode when the client is created", () => {
 		expect(() => createClient({ errorBody: "drop" as never })).toThrow(
 			'errorBody must be "auto" or "discard".',
