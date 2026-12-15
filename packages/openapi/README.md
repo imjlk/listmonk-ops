@@ -288,6 +288,24 @@ unknown, so it must not be treated as proof that retrying is safe. Requests
 time out after 30 seconds by default; a `timed_out` result is equally ambiguous.
 HTTP redirects are rejected rather than replaying the non-idempotent body.
 
+Client options:
+
+- `authScheme: "basic"` sends `Authorization: Basic` built from the same
+  username and access token. The default, `"token"`, sends
+  `token username:token`. Credential validation, HTTPS and the redirect checks
+  are the same for both schemes.
+- `allowLoopbackHttp: true` lets local test code use `http:` for the exact hosts
+  `localhost`, `127.0.0.1` and `[::1]`. Names such as `localhost.example.org`,
+  embedded credentials, queries and redirects stay rejected, and HTTPS remains
+  the default. `normalizeListmonkApiBaseUrl(baseUrl, { allowLoopbackHttp })`
+  accepts the same option.
+
+Per-call option: `idempotencyKey` (1 to 255 printable ASCII characters) is sent
+as the `Idempotency-Key` HTTP header for that call only, so reuse the key when
+retrying one send. Whether duplicates are suppressed depends on the receiving
+server or gateway; Listmonk itself ignores the header. Authorization and content
+type stay under the client's control.
+
 ### Subscriber membership reconciliation
 
 `reconcileSubscriberMembership` is a separate Fetch-only runtime helper for

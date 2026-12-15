@@ -5,8 +5,10 @@ import { fileURLToPath } from "node:url";
 
 const packageDirectory = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Includes bounded delivery overrides (messenger, subject, content type, and
-// alternate body) while preserving a narrow single-endpoint Worker surface.
-const runtimeBundleBudgetBytes = 23_250;
+// alternate body), the Basic authorization scheme, the loopback HTTP opt-in and
+// the per-call idempotency key while preserving a narrow single-endpoint Worker
+// surface.
+const runtimeBundleBudgetBytes = 24_500;
 // The enhanced client keeps a per-attempt deadline through the response body,
 // strict timeout/retry validation, and write guards for redirects and
 // redacted settings credentials, including encoded nested URL markers. The

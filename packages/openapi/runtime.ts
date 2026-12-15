@@ -41,6 +41,12 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 const MAX_RECIPIENT_BYTES = 254;
 const MAX_FROM_EMAIL_LENGTH = 512;
 const MAX_MESSENGER_BYTES = 128;
+const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
+const LOOPBACK_HTTP_HOSTNAMES: ReadonlySet<string> = new Set([
+	"127.0.0.1",
+	"[::1]",
+	"localhost",
+]);
 const MAX_SUBJECT_BYTES = 256;
 const MAX_ALT_BODY_BYTES = 48 * 1024;
 const MAX_ACKNOWLEDGEMENT_BYTES = 64 * 1024;
@@ -112,11 +118,29 @@ export class ListmonkRuntimeError extends Error {
 	}
 }
 
-export interface ListmonkRuntimeClientOptions {
+/** HTTP authorization scheme used for the Listmonk API credentials. */
+export type ListmonkRuntimeAuthScheme = "basic" | "token";
+
+export interface ListmonkApiBaseUrlOptions {
+	/**
+	 * Accept `http:` for the exact loopback hosts `localhost`, `127.0.0.1` and
+	 * `[::1]`. Intended for local test servers; HTTPS stays the default and
+	 * every other host must still use HTTPS.
+	 */
+	allowLoopbackHttp?: boolean;
+}
+
+export interface ListmonkRuntimeClientOptions extends ListmonkApiBaseUrlOptions {
 	/** Listmonk origin or mount path. `/api` is appended when absent. */
 	baseUrl: string;
 	username: string;
 	accessToken: string;
+	/**
+	 * Authorization scheme. `token` (the default) sends Listmonk's
+	 * `token username:token` value; `basic` sends HTTP Basic credentials built
+	 * from the same username and access token.
+	 */
+	authScheme?: ListmonkRuntimeAuthScheme;
 	fetch?: typeof globalThis.fetch;
 }
 
@@ -137,6 +161,14 @@ export interface ExternalTransactionalEmailInput {
 	signal?: AbortSignal;
 	/** Positive timeout in milliseconds. Defaults to 30 seconds. */
 	timeoutMs?: number;
+	/**
+	 * Optional value for the HTTP `Idempotency-Key` request header, 1 to 255
+	 * printable ASCII characters. It applies to this call only, so reuse the same
+	 * key when retrying one send and use a new key for each distinct message.
+	 * Whether duplicates are suppressed depends on the receiving server or
+	 * gateway; Listmonk itself ignores the header.
+	 */
+	idempotencyKey?: string;
 }
 
 export interface ExternalTransactionalEmailResult {
@@ -150,7 +182,11 @@ export interface ExternalTransactionalEmailResult {
  * Credentials, query strings, and fragments are rejected so a caller cannot
  * accidentally place secrets or request-specific state in every SDK URL.
  */
-export function normalizeListmonkApiBaseUrl(baseUrl: string): string {
+export function normalizeListmonkApiBaseUrl(
+	baseUrl: string,
+	options?: ListmonkApiBaseUrlOptions,
+): string {
+	const allowLoopbackHttp = readAllowLoopbackHttp(options);
 	const value = exactNonEmpty(
 		baseUrl,
 		"Listmonk base URL",
@@ -184,10 +220,19 @@ export function normalizeListmonkApiBaseUrl(baseUrl: string): string {
 			"Listmonk base URL must be an absolute HTTPS URL.",
 		);
 	}
-	if (parsed.protocol !== "https:") {
+	if (
+		parsed.protocol !== "https:" &&
+		!(
+			allowLoopbackHttp &&
+			parsed.protocol === "http:" &&
+			LOOPBACK_HTTP_HOSTNAMES.has(parsed.hostname)
+		)
+	) {
 		throw new ListmonkRuntimeError(
 			"invalid_configuration",
-			"Listmonk base URL must use HTTPS for token-authenticated traffic.",
+			allowLoopbackHttp
+				? "Listmonk base URL must use HTTPS, or HTTP on a loopback host."
+				: "Listmonk base URL must use HTTPS for token-authenticated traffic.",
 		);
 	}
 	// `URL.search`/`URL.hash` are empty for a bare trailing `?` or `#`, which
@@ -210,11 +255,46 @@ export function normalizeListmonkApiBaseUrl(baseUrl: string): string {
 	return parsed.toString().replace(/\/$/u, "");
 }
 
+function readAllowLoopbackHttp(
+	options: ListmonkApiBaseUrlOptions | undefined,
+): boolean {
+	if (options === undefined) return false;
+	let allowLoopbackHttp: unknown;
+	try {
+		if (typeof options !== "object" || options === null) throw new TypeError();
+		allowLoopbackHttp = options.allowLoopbackHttp;
+	} catch {
+		throw new ListmonkRuntimeError(
+			"invalid_configuration",
+			"Listmonk base URL options could not be read.",
+		);
+	}
+	if (allowLoopbackHttp !== undefined && typeof allowLoopbackHttp !== "boolean") {
+		throw new ListmonkRuntimeError(
+			"invalid_configuration",
+			"Listmonk allowLoopbackHttp must be a boolean.",
+		);
+	}
+	return allowLoopbackHttp === true;
+}
+
 /** Creates Listmonk's API-token authorization value without logging secrets. */
 export function createListmonkTokenAuthorization(
 	username: string,
 	accessToken: string,
 ): string {
+	return `token ${validatedCredentialPair(username, accessToken)}`;
+}
+
+function createListmonkBasicAuthorization(
+	username: string,
+	accessToken: string,
+): string {
+	// Both parts are printable ASCII, so `btoa` cannot see a wider character.
+	return `Basic ${btoa(validatedCredentialPair(username, accessToken))}`;
+}
+
+function validatedCredentialPair(username: string, accessToken: string): string {
 	const safeUsername = exactNonEmpty(
 		username,
 		"Listmonk username",
@@ -251,7 +331,7 @@ export function createListmonkTokenAuthorization(
 			"Listmonk credentials must contain only printable ASCII characters.",
 		);
 	}
-	return `token ${safeUsername}:${safeToken}`;
+	return `${safeUsername}:${safeToken}`;
 }
 
 /**
@@ -269,11 +349,21 @@ export function createListmonkRuntimeClient(
 		);
 	}
 	const clientOptions = snapshotRuntimeClientOptions(options);
-	const apiBaseUrl = normalizeListmonkApiBaseUrl(clientOptions.baseUrl);
-	const authorization = createListmonkTokenAuthorization(
-		clientOptions.username,
-		clientOptions.accessToken,
-	);
+	const apiBaseUrl = normalizeListmonkApiBaseUrl(clientOptions.baseUrl, {
+		allowLoopbackHttp: clientOptions.allowLoopbackHttp,
+	});
+	const authScheme = clientOptions.authScheme ?? "token";
+	if (authScheme !== "token" && authScheme !== "basic") {
+		throw new ListmonkRuntimeError(
+			"invalid_configuration",
+			'Listmonk authScheme must be "token" or "basic".',
+		);
+	}
+	const authorization = (
+		authScheme === "basic"
+			? createListmonkBasicAuthorization
+			: createListmonkTokenAuthorization
+	)(clientOptions.username, clientOptions.accessToken);
 	const runtimeFetch = clientOptions.fetch ?? globalThis.fetch;
 	if (typeof runtimeFetch !== "function") {
 		throw new ListmonkRuntimeError(
@@ -314,7 +404,9 @@ export function createListmonkRuntimeClient(
  * into the stable error surface.
  *
  * This operation is non-idempotent: a retry after a transient failure may
- * send a duplicate email. Callers own retry and idempotency decisions. An
+ * send a duplicate email. Callers own retry and idempotency decisions. Pass
+ * `idempotencyKey` to send an `Idempotency-Key` header for a gateway that
+ * suppresses duplicates; Listmonk itself does not. An
  * `aborted` or `timed_out` result is also ambiguous and does not prove the
  * message was unsent. Requests time out after 30 seconds unless overridden.
  */
@@ -334,6 +426,7 @@ export async function sendExternalTransactionalEmail(
 		contentType: inputContentType,
 		data: inputData,
 		fromEmail: inputFromEmail,
+		idempotencyKey: inputIdempotencyKey,
 		messenger: inputMessenger,
 		recipient: inputRecipient,
 		signal,
@@ -381,6 +474,7 @@ export async function sendExternalTransactionalEmail(
 	}
 	const fromEmail = optionalFromEmailValue(inputFromEmail);
 	const messenger = optionalMessengerValue(inputMessenger);
+	const idempotencyKey = optionalIdempotencyKeyValue(inputIdempotencyKey);
 	const subject = optionalSubjectValue(inputSubject, "Transactional subject");
 	const contentType = optionalContentTypeValue(inputContentType);
 	const altBody = optionalAltBodyValue(inputAltBody);
@@ -416,6 +510,9 @@ export async function sendExternalTransactionalEmail(
 					fetch: normalizeRuntimeResponseBody(runtimeConfiguration.fetch),
 					headers: {
 						Authorization: runtimeConfiguration.authorization,
+						...(idempotencyKey === undefined
+							? {}
+							: { "Idempotency-Key": idempotencyKey }),
 					},
 					// Redirects must never replay this non-idempotent body outside the
 					// validated Listmonk origin. Parse as text so malformed successful
@@ -526,6 +623,22 @@ function parseTransactionalAcknowledgement(
 		return undefined;
 	}
 	return (parsed as { data?: unknown }).data;
+}
+
+function optionalIdempotencyKeyValue(value: unknown): string | undefined {
+	if (value === undefined) return undefined;
+	const key = exactNonEmpty(
+		value,
+		"Transactional idempotency key",
+		"invalid_message",
+	);
+	if (key.length > MAX_IDEMPOTENCY_KEY_LENGTH || !PRINTABLE_ASCII_PATTERN.test(key)) {
+		throw new ListmonkRuntimeError(
+			"invalid_message",
+			`Transactional idempotency key must be 1 to ${MAX_IDEMPOTENCY_KEY_LENGTH} printable ASCII characters.`,
+		);
+	}
+	return key;
 }
 
 function resolveRuntimeClientConfiguration(
@@ -851,6 +964,8 @@ function snapshotRuntimeClientOptions(
 	try {
 		return {
 			accessToken: options.accessToken,
+			allowLoopbackHttp: options.allowLoopbackHttp,
+			authScheme: options.authScheme,
 			baseUrl: options.baseUrl,
 			fetch: options.fetch,
 			username: options.username,
@@ -873,6 +988,7 @@ function snapshotTransactionalInput(
 			contentType: input.contentType,
 			data: input.data,
 			fromEmail: input.fromEmail,
+			idempotencyKey: input.idempotencyKey,
 			messenger: input.messenger,
 			recipient: input.recipient,
 			signal: input.signal,
