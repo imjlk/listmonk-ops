@@ -327,6 +327,52 @@ Client options:
   the default. `normalizeListmonkApiBaseUrl(baseUrl, { allowLoopbackHttp })`
   accepts the same option.
 
+Failed sends carry `sendOutcome` on the `ListmonkRuntimeError`, so a worker
+can choose a next step without guessing:
+
+- `not_started`: this call never invoked Fetch (invalid input, or a signal or
+  timeout that fired before the request started). Nothing reached Listmonk, so
+  rescheduling cannot duplicate this attempt.
+- `rejected`: Listmonk answered with an explicit `data: false`.
+- `unknown`: Fetch started and the result is ambiguous (timeout, cancellation,
+  network failure, any HTTP error status, or an unreadable or missing
+  acknowledgement). The message may have been delivered; check before resending.
+
+`sendOutcome` is set only by `sendExternalTransactionalEmail`; membership errors
+leave it undefined. The helper still sends at most one request and never retries.
+
+```ts
+function nextStep(error: unknown) {
+	if (error instanceof ListmonkRuntimeError) {
+		if (error.sendOutcome === "not_started" && error.code === "aborted") {
+			return "reschedule_if_still_needed";
+		}
+		if (error.sendOutcome === "unknown") return "check_before_resending";
+	}
+	return "review_failure";
+}
+```
+
+For diagnostics, `onComplete` is called once per call with its final result:
+`code` (`accepted` or the error code), `status`, `sendOutcome` on failure,
+whole-millisecond `elapsedMs`, and `requestId` when the response carried an
+`X-Request-ID` of 1 to 128 characters from `A-Z a-z 0-9 . _ -` (redirects and any
+other value are ignored). It never receives message content, credentials, URLs,
+raw headers or exception text. A callback that throws, rejects or never settles
+cannot change or delay the result. Attach your own trace context through the
+closure:
+
+```ts
+await sendExternalTransactionalEmail({
+	client: runtime,
+	templateId: 42,
+	recipient: "reader@example.com",
+	onComplete({ requestId, elapsedMs, status, code }) {
+		recordMetric({ traceId, requestId, elapsedMs, status, code });
+	},
+});
+```
+
 Per-call option: `idempotencyKey` (1 to 255 printable ASCII characters) is sent
 as the `Idempotency-Key` HTTP header for that call only, so reuse the key when
 retrying one send. Whether duplicates are suppressed depends on the receiving
