@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -354,6 +354,87 @@ describe("Template manifest CLI and MCP parity", () => {
 					utils.assertSuccess(
 						deleteResult,
 						"Failed to delete the reconciled parity template",
+					);
+				}
+			} finally {
+				await rm(stateDirectory, { recursive: true, force: true });
+			}
+		}
+	});
+	test("loads template bodies from files relative to the manifest", async () => {
+		const stateDirectory = await mkdtemp(
+			join(tmpdir(), "listmonk-ops-template-manifest-files-e2e-"),
+		);
+		const manifestDirectory = join(stateDirectory, "mail");
+		const manifestPath = join(manifestDirectory, "templates.json");
+		const bodyPath = join(manifestDirectory, "html", "welcome.html");
+		const templateName = buildTestName("template-manifest-files");
+		await mkdir(join(manifestDirectory, "html"), { recursive: true });
+		await writeFile(bodyPath, "<p>Hello {{ .Tx.Data.name }}</p>\n", "utf8");
+		await writeFile(
+			manifestPath,
+			JSON.stringify({
+				schema_version: 1,
+				templates: [
+					{
+						name: templateName,
+						type: "tx",
+						subject: "Welcome",
+						body_file: "html/welcome.html",
+					},
+				],
+			}),
+			"utf8",
+		);
+		let createdId: number | undefined;
+		const run = (dryRun: boolean) =>
+			parseCliManifestOutput(
+				runCliReconcileTemplateManifest(manifestPath, {
+					confirm: true,
+					dryRun,
+					stateDirectory,
+				}),
+			).results;
+
+		try {
+			expect(run(false)).toEqual([
+				{ name: templateName, action: "create", applied: true },
+			]);
+			const templates = utils.assertSuccess<{ results?: TemplateSummary[] }>(
+				await client.callTool("listmonk_get_templates", {
+					page: 1,
+					per_page: 500,
+					no_body: true,
+				}),
+				"Failed to resolve the file-backed template",
+			);
+			createdId = templates.results?.find(
+				(template) =>
+					(template as TemplateSummary & { name?: string }).name === templateName,
+			)?.id;
+			expect(createdId).toBeDefined();
+			const stored = utils.assertSuccess<{ body?: string }>(
+				await client.callTool("listmonk_get_template", { id: createdId }),
+				"Failed to read the file-backed template",
+			);
+			expect(stored.body).toBe("<p>Hello {{ .Tx.Data.name }}</p>\n");
+
+			expect(run(true)).toEqual([
+				{ name: templateName, action: "unchanged", applied: false },
+			]);
+			await writeFile(bodyPath, "<p>Hi {{ .Tx.Data.name }}</p>\n", "utf8");
+			expect(run(true)).toEqual([
+				{ name: templateName, action: "update", applied: false },
+			]);
+		} finally {
+			try {
+				if (createdId !== undefined) {
+					utils.assertSuccess(
+						await client.callTool("listmonk_delete_template", {
+							id: createdId,
+							confirm: true,
+						}),
+						"Failed to delete the file-backed template",
 					);
 				}
 			} finally {
