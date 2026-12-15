@@ -147,6 +147,232 @@ describe("Workers-compatible Listmonk runtime", () => {
 		expect(capturedInit?.redirect).toBe("manual");
 	});
 
+	test("selects HTTP Basic or the default token scheme", async () => {
+		const authorizations: (string | null)[] = [];
+		const fetch = mockFetch(async (request: Request) => {
+			authorizations.push(request.headers.get("Authorization"));
+			return Response.json({ data: true });
+		});
+		for (const authScheme of [undefined, "token", "basic"] as const) {
+			const client = createListmonkRuntimeClient({
+				baseUrl: "https://mail.example.com",
+				username: "runtime",
+				accessToken: "test-token",
+				...(authScheme === undefined ? {} : { authScheme }),
+				fetch,
+			});
+			await sendExternalTransactionalEmail({
+				client,
+				recipient: "trainer@example.com",
+				templateId: 42,
+			});
+		}
+
+		expect(authorizations).toEqual([
+			"token runtime:test-token",
+			"token runtime:test-token",
+			`Basic ${btoa("runtime:test-token")}`,
+		]);
+		expect(() =>
+			createListmonkRuntimeClient({
+				baseUrl: "https://mail.example.com",
+				username: "runtime",
+				accessToken: "test-token",
+				authScheme: "bearer" as never,
+				fetch,
+			}),
+		).toThrow("authScheme");
+		for (const credentials of [
+			{ username: "bad:user", accessToken: "test-token" },
+			{ username: "runtime", accessToken: "token-🔒" },
+			{ username: "runtime", accessToken: "token\nvalue" },
+		]) {
+			expect(() =>
+				createListmonkRuntimeClient({
+					baseUrl: "https://mail.example.com",
+					authScheme: "basic",
+					fetch,
+					...credentials,
+				}),
+			).toThrow(ListmonkRuntimeError);
+		}
+	});
+
+	test("keeps redirects rejected when Basic credentials are configured", async () => {
+		const fetch = mockFetch(async () => new Response(null, { status: 307 }));
+		const client = createListmonkRuntimeClient({
+			baseUrl: "https://mail.example.com",
+			username: "runtime",
+			accessToken: "test-token",
+			authScheme: "basic",
+			fetch,
+		});
+		await expect(
+			sendExternalTransactionalEmail({
+				client,
+				recipient: "trainer@example.com",
+				templateId: 42,
+			}),
+		).rejects.toBeInstanceOf(ListmonkRuntimeError);
+		expect(fetch).toHaveBeenCalledTimes(1);
+		expect((fetch.mock.calls[0]?.[1] as RequestInit).redirect).toBe("manual");
+	});
+
+	test("allows HTTP only for exact loopback hosts after an explicit opt-in", async () => {
+		for (const [value, expected] of [
+			["http://127.0.0.1:9000", "http://127.0.0.1:9000/api"],
+			["http://localhost:9000/", "http://localhost:9000/api"],
+			["http://LOCALHOST", "http://localhost/api"],
+			["http://[::1]:9000/listmonk", "http://[::1]:9000/listmonk/api"],
+			["https://mail.example.com", "https://mail.example.com/api"],
+		] as const) {
+			expect(
+				normalizeListmonkApiBaseUrl(value, { allowLoopbackHttp: true }),
+			).toBe(expected);
+			if (value.startsWith("http:")) {
+				expect(() => normalizeListmonkApiBaseUrl(value)).toThrow(
+					ListmonkRuntimeError,
+				);
+				expect(() =>
+					normalizeListmonkApiBaseUrl(value, { allowLoopbackHttp: false }),
+				).toThrow(ListmonkRuntimeError);
+			}
+		}
+		for (const value of [
+			"http://localhost.example.org",
+			"http://127.0.0.1.example.org",
+			"http://notlocalhost",
+			"http://localhost@evil.example.org",
+			"http://user:password@localhost:9000",
+			"http://127.0.0.1:9000?token=secret",
+			"http://127.0.0.1:9000#fragment",
+			"http://mail.example.com",
+			"http://10.0.0.1",
+			"http://[::2]",
+			"ftp://localhost",
+		]) {
+			expect(() =>
+				normalizeListmonkApiBaseUrl(value, { allowLoopbackHttp: true }),
+			).toThrow(ListmonkRuntimeError);
+		}
+		for (const allowLoopbackHttp of ["true", 1, null]) {
+			expect(() =>
+				normalizeListmonkApiBaseUrl("http://localhost", {
+					allowLoopbackHttp: allowLoopbackHttp as never,
+				}),
+			).toThrow("allowLoopbackHttp must be a boolean");
+		}
+		expect(() =>
+			normalizeListmonkApiBaseUrl("http://localhost", null as never),
+		).toThrow(ListmonkRuntimeError);
+
+		let captured: Request | undefined;
+		const fetch = mockFetch(async (request: Request) => {
+			captured = request;
+			return Response.json({ data: true });
+		});
+		const client = createListmonkRuntimeClient({
+			baseUrl: "http://127.0.0.1:9000",
+			username: "runtime",
+			accessToken: "test-token",
+			allowLoopbackHttp: true,
+			fetch,
+		});
+		await sendExternalTransactionalEmail({
+			client,
+			recipient: "trainer@example.com",
+			templateId: 42,
+		});
+		expect(captured?.url).toBe("http://127.0.0.1:9000/api/tx");
+		expect(() =>
+			createListmonkRuntimeClient({
+				baseUrl: "http://127.0.0.1:9000",
+				username: "runtime",
+				accessToken: "test-token",
+				fetch,
+			}),
+		).toThrow(ListmonkRuntimeError);
+	});
+
+	test("sends a per-call Idempotency-Key without changing shared client state", async () => {
+		const captured: Request[] = [];
+		const fetch = mockFetch(async (request: Request) => {
+			captured.push(request);
+			return Response.json({ data: true });
+		});
+		const client = createListmonkRuntimeClient({
+			baseUrl: "https://mail.example.com",
+			username: "runtime",
+			accessToken: "test-token",
+			fetch,
+		});
+		const message = {
+			client,
+			recipient: "trainer@example.com",
+			templateId: 42,
+		};
+
+		await sendExternalTransactionalEmail({ ...message, idempotencyKey: "otp-1" });
+		await sendExternalTransactionalEmail({ ...message, idempotencyKey: "otp-1" });
+		await sendExternalTransactionalEmail({ ...message, idempotencyKey: "otp 2" });
+		await sendExternalTransactionalEmail(message);
+
+		expect(captured.map((request) => request.headers.get("Idempotency-Key"))).toEqual([
+			"otp-1",
+			"otp-1",
+			"otp 2",
+			null,
+		]);
+		for (const request of captured) {
+			expect(request.headers.get("Authorization")).toBe(
+				"token runtime:test-token",
+			);
+			expect(request.headers.get("Content-Type")).toBe("application/json");
+			expect(await request.json()).not.toHaveProperty("idempotencyKey");
+		}
+	});
+
+	test("rejects malformed Idempotency-Key values before calling Listmonk", async () => {
+		const fetch = mockFetch(async () => Response.json({ data: true }));
+		const client = createListmonkRuntimeClient({
+			baseUrl: "https://mail.example.com",
+			username: "runtime",
+			accessToken: "test-token",
+			fetch,
+		});
+		for (const idempotencyKey of [
+			"",
+			" padded",
+			"padded ",
+			"line\nbreak",
+			"carriage\rreturn",
+			"nul\u0000",
+			"tab\tvalue",
+			"caf\u00e9",
+			"zero\u200bwidth",
+			"x".repeat(256),
+			42 as never,
+			null as never,
+			{} as never,
+		]) {
+			await expect(
+				sendExternalTransactionalEmail({
+					client,
+					recipient: "trainer@example.com",
+					templateId: 42,
+					idempotencyKey,
+				}),
+			).rejects.toMatchObject({ code: "invalid_message" });
+		}
+		await sendExternalTransactionalEmail({
+			client,
+			recipient: "trainer@example.com",
+			templateId: 42,
+			idempotencyKey: "x".repeat(255),
+		});
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
 	test("accepts a quoted display name as one From mailbox", async () => {
 		let captured: Request | undefined;
 		const fetch = mockFetch(async (request: Request) => {
