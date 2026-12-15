@@ -741,6 +741,29 @@ bun run ops:smoke
 bun run ops:smoke:full
 ```
 
+배포 전에 transactional template 하나를 샘플 데이터로 확인합니다(로컬 스택 전용):
+
+```bash
+bun run test:tx-template --manifest-file templates.json --name Welcome \
+  --fixture sample.json
+```
+
+```json
+{"data":{"name":"Sam"},"expect":{"subject":"Welcome","html_contains":"Hello Sam"}}
+```
+
+이 명령은 manifest에서 inline `tx` 항목 하나를 골라 고유한 이름의 임시 복사본을
+만들고, 반환된 template ID로 생성된 `@example.test` 주소에 external mode로 보낸 뒤
+Mailpit이 받은 메시지의 제목과 선택적 `html_contains` / `text_contains` 문자열(문자열
+또는 목록)을 확인합니다. 쓰기 전에 `LISTMONK_API_URL`과 `MAILPIT_API_URL`이 loopback인지,
+활성화된 모든 Listmonk SMTP 서버가 로컬 Mailpit 경로(`./setup-smtp.sh`가 설정하는
+`mailpit:1025`)인지 확인합니다. 원격 override는 받지 않으며 수신자 옵션도 없습니다.
+종료 코드: 0 통과, 1 설정·요청 오류, 3 `--timeout-ms`(기본 15000) 안에 메일 없음,
+4 한 번의 발송에 메시지가 둘 이상, 5 내용 불일치, 6 정리 실패. 실패 메시지는 어떤
+검사가 실패했는지만 알려 주며 메시지나 fixture 값은 출력하지 않습니다. 임시
+template과 받은 메일은 끝나면 삭제합니다. 통과한 메시지를 눈으로 확인하려면
+`--keep-mail`을 주면 메일을 남기고 Mailpit 링크를 출력합니다.
+
 스모크 스크립트 정보:
 - 파일: `scripts/ops-smoke.sh`
 - `LISTMONK_OPS_SMOKE_MODE=quick|full` 모드 지원

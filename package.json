@@ -32,6 +32,7 @@
 		"release:publish:oidc:dry": "bash ./scripts/sampo-publish.sh --dry-run -- --access public --provenance",
 		"stack:bootstrap-auth": "bun run ./scripts/bootstrap-listmonk-test-auth.ts",
 		"ops:smoke": "bash ./scripts/ops-smoke.sh",
+		"test:tx-template": "bun run ./scripts/test-tx-template.ts",
 		"ops:smoke:full": "LISTMONK_OPS_SMOKE_MODE=full bash ./scripts/ops-smoke.sh",
 		"check:cli-pack-size": "bash ./scripts/check-cli-pack-size.sh",
 		"check:cli-npm-install": "bun run ./scripts/check-cli-npm-install.ts",
