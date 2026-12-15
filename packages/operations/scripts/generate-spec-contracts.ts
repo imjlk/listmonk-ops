@@ -130,6 +130,10 @@ import type {
 	UserRoleManifestReconcileOutput,
 	TemplateManifestReconcileInput,
 	TemplateManifestReconcileOutput,
+	TemplateManifestCheckInput,
+	TemplateManifestCheckOutput,
+	TemplateLocaleMapInput,
+	TemplateLocaleMapOutput,
 	ListCreateInput,
 	ListCreateOutput,
 	ListUpdateInput,
@@ -779,6 +783,18 @@ const contracts = {
 	),
 	templateManifestReconcileOutputContract: contractSchema(
 		typia.json.schema<TemplateManifestReconcileOutput>(),
+	),
+	templateManifestCheckInputContract: contractSchema(
+		typia.json.schema<TemplateManifestCheckInput>(),
+	),
+	templateManifestCheckOutputContract: contractSchema(
+		typia.json.schema<TemplateManifestCheckOutput>(),
+	),
+	templateLocaleMapInputContract: contractSchema(
+		typia.json.schema<TemplateLocaleMapInput>(),
+	),
+	templateLocaleMapOutputContract: contractSchema(
+		typia.json.schema<TemplateLocaleMapOutput>(),
 	),
 	listCreateInputContract: contractSchema(typia.json.schema<ListCreateInput>()),
 	listCreateOutputContract: contractSchema(

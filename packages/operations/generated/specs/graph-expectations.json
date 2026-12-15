@@ -1920,6 +1920,60 @@
     {
       "edges": [
         {
+          "from": "packages/operations/src/templates.ts#checkTemplateManifestOperation:variable",
+          "kind": "calls",
+          "to": "packages/operations/src/specs/standalone-specs/template-specs.ts#bindTemplatesCheckOperationSpec:function"
+        },
+        {
+          "from": "packages/operations/src/specs/standalone-specs/template-specs.ts#bindTemplatesCheckOperationSpec:function",
+          "kind": "type_ref",
+          "to": "packages/operations/src/specs/standalone-specs/template-specs.ts#templatesCheckOperationSpec:variable"
+        },
+        {
+          "from": "packages/operations/src/templates.ts#invokeCheckTemplateManifestOperation:function",
+          "kind": "calls",
+          "to": "packages/operations/src/templates.ts#executeTemplateManifestCheck:function"
+        }
+      ],
+      "nodes": {
+        "bindingNode": "packages/operations/src/specs/standalone-specs/template-specs.ts#bindTemplatesCheckOperationSpec:function",
+        "descriptorNode": "packages/operations/src/specs/standalone-specs/template-specs.ts#templatesCheckOperationSpec:variable",
+        "executorNode": "packages/operations/src/templates.ts#executeTemplateManifestCheck:function",
+        "invokerNode": "packages/operations/src/templates.ts#invokeCheckTemplateManifestOperation:function",
+        "runtimeDefinitionNode": "packages/operations/src/templates.ts#checkTemplateManifestOperation:variable"
+      },
+      "operationId": "templates.check"
+    },
+    {
+      "edges": [
+        {
+          "from": "packages/operations/src/templates.ts#resolveTemplateLocaleMapOperation:variable",
+          "kind": "calls",
+          "to": "packages/operations/src/specs/standalone-specs/template-specs.ts#bindTemplatesResolveOperationSpec:function"
+        },
+        {
+          "from": "packages/operations/src/specs/standalone-specs/template-specs.ts#bindTemplatesResolveOperationSpec:function",
+          "kind": "type_ref",
+          "to": "packages/operations/src/specs/standalone-specs/template-specs.ts#templatesResolveOperationSpec:variable"
+        },
+        {
+          "from": "packages/operations/src/templates.ts#invokeResolveTemplateLocaleMapOperation:function",
+          "kind": "calls",
+          "to": "packages/operations/src/templates.ts#resolveTemplateLocaleMap:function"
+        }
+      ],
+      "nodes": {
+        "bindingNode": "packages/operations/src/specs/standalone-specs/template-specs.ts#bindTemplatesResolveOperationSpec:function",
+        "descriptorNode": "packages/operations/src/specs/standalone-specs/template-specs.ts#templatesResolveOperationSpec:variable",
+        "executorNode": "packages/operations/src/templates.ts#resolveTemplateLocaleMap:function",
+        "invokerNode": "packages/operations/src/templates.ts#invokeResolveTemplateLocaleMapOperation:function",
+        "runtimeDefinitionNode": "packages/operations/src/templates.ts#resolveTemplateLocaleMapOperation:variable"
+      },
+      "operationId": "templates.resolve"
+    },
+    {
+      "edges": [
+        {
           "from": "packages/operations/src/lists.ts#createListOperation:variable",
           "kind": "calls",
           "to": "packages/operations/src/specs/standalone-specs/list-specs.ts#bindListsCreateOperationSpec:function"

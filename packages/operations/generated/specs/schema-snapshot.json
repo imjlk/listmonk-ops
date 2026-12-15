@@ -20304,6 +20304,404 @@
       "stability": "stable"
     },
     {
+      "id": "templates.check",
+      "input": {
+        "components": {
+          "schemas": {
+            "TemplateManifestCheckInput": {
+              "additionalProperties": false,
+              "description": "Read-only manifest comparison input: the manifest only, with no apply controls.",
+              "properties": {
+                "schema_version": {
+                  "const": 1
+                },
+                "templates": {
+                  "items": {
+                    "$ref": "#/components/schemas/TemplateManifestEntry"
+                  },
+                  "maxItems": 500,
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "schema_version",
+                "templates"
+              ],
+              "type": "object"
+            },
+            "TemplateManifestEntry": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TemplateManifestEntryCampaign"
+                },
+                {
+                  "$ref": "#/components/schemas/TemplateManifestEntryTx"
+                }
+              ]
+            },
+            "TemplateManifestEntryCampaign": {
+              "additionalProperties": false,
+              "properties": {
+                "body": {
+                  "maxLength": 1048576,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "body_source": {
+                  "type": "string"
+                },
+                "name": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "pattern": "^\\s*\\S[\\s\\S]*$",
+                  "type": "string"
+                },
+                "subject": {
+                  "description": "Email subject: tx templates require a non-blank value; campaign templates leave it blank because Listmonk sets the subject per campaign.",
+                  "pattern": "^$",
+                  "type": "string"
+                },
+                "type": {
+                  "description": "Template type; omitted values default to campaign.",
+                  "oneOf": [
+                    {
+                      "const": "campaign"
+                    },
+                    {
+                      "const": "campaign_visual"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "body"
+              ],
+              "type": "object"
+            },
+            "TemplateManifestEntryTx": {
+              "additionalProperties": false,
+              "properties": {
+                "body": {
+                  "maxLength": 1048576,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "body_source": {
+                  "type": "string"
+                },
+                "name": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "pattern": "^\\s*\\S[\\s\\S]*$",
+                  "type": "string"
+                },
+                "subject": {
+                  "$ref": "#/components/schemas/TrimmedNonEmptyString",
+                  "description": "Email subject: tx templates require a non-blank value; campaign templates leave it blank because Listmonk sets the subject per campaign."
+                },
+                "type": {
+                  "const": "tx",
+                  "description": "Template type; tx manifest entries must declare it explicitly."
+                }
+              },
+              "required": [
+                "name",
+                "body",
+                "type",
+                "subject"
+              ],
+              "type": "object"
+            },
+            "TrimmedNonEmptyString": {
+              "minLength": 1,
+              "pattern": "^\\s*\\S[\\s\\S]*$",
+              "type": "string"
+            }
+          }
+        },
+        "dialect": "openapi-3.1",
+        "schema": {
+          "additionalProperties": false,
+          "description": "Read-only manifest comparison input: the manifest only, with no apply controls.",
+          "properties": {
+            "schema_version": {
+              "const": 1
+            },
+            "templates": {
+              "items": {
+                "$ref": "#/components/schemas/TemplateManifestEntry"
+              },
+              "maxItems": 500,
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "schema_version",
+            "templates"
+          ],
+          "type": "object"
+        },
+        "source": "typescript",
+        "stage": "normalized"
+      },
+      "output": {
+        "components": {
+          "schemas": {
+            "TemplateCheckSummary": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "$ref": "#/components/schemas/TemplateReconcileAction"
+                },
+                "changed_fields": {
+                  "description": "Fields that differ (update) or would be set (create); empty when unchanged.",
+                  "items": {
+                    "$ref": "#/components/schemas/TemplateManagedField"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "action",
+                "changed_fields"
+              ],
+              "type": "object"
+            },
+            "TemplateManagedField": {
+              "description": "A managed template field whose value differs; values are never reported.",
+              "oneOf": [
+                {
+                  "const": "body"
+                },
+                {
+                  "const": "body_source"
+                },
+                {
+                  "const": "subject"
+                }
+              ]
+            },
+            "TemplateManifestCheckOutput": {
+              "additionalProperties": false,
+              "properties": {
+                "drift": {
+                  "description": "True when at least one entry would be created or updated.",
+                  "type": "boolean"
+                },
+                "results": {
+                  "items": {
+                    "$ref": "#/components/schemas/TemplateCheckSummary"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "drift",
+                "results"
+              ],
+              "type": "object"
+            },
+            "TemplateReconcileAction": {
+              "oneOf": [
+                {
+                  "const": "create"
+                },
+                {
+                  "const": "unchanged"
+                },
+                {
+                  "const": "update"
+                }
+              ]
+            }
+          }
+        },
+        "dialect": "openapi-3.1",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "drift": {
+              "description": "True when at least one entry would be created or updated.",
+              "type": "boolean"
+            },
+            "results": {
+              "items": {
+                "$ref": "#/components/schemas/TemplateCheckSummary"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "drift",
+            "results"
+          ],
+          "type": "object"
+        },
+        "source": "typescript",
+        "stage": "normalized"
+      },
+      "policy": {
+        "audit": "optional",
+        "confirmation": "never",
+        "dryRun": false
+      },
+      "retry": {
+        "kind": "safe",
+        "reason": "The check only reads templates and compares them with the manifest."
+      },
+      "since": "0.24.0",
+      "stability": "stable"
+    },
+    {
+      "id": "templates.resolve",
+      "input": {
+        "components": {
+          "schemas": {
+            "RecordstringRecordstringstringMinLength1Pattern_x5E__x5C__x5C_s_x2A__x5C__x5C_S_x5B__x5C__x5C_s_x5C__x5C_S_x5D__x2A__x24_MaxLength120-x19D14397E8F78CC4": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/RecordstringstringMinLength1Pattern_x5E__x5C__x5C_s_x2A__x5C__x5C_S_x5B__x5C__x5C_s_x5C__x5C_S_x5D__x2A__x24_MaxLength120-xBD3B76E9E72FC10A"
+              },
+              "type": "object"
+            },
+            "RecordstringstringMinLength1Pattern_x5E__x5C__x5C_s_x2A__x5C__x5C_S_x5B__x5C__x5C_s_x5C__x5C_S_x5D__x2A__x24_MaxLength120-xBD3B76E9E72FC10A": {
+              "additionalProperties": {
+                "maxLength": 120,
+                "minLength": 1,
+                "pattern": "^\\s*\\S[\\s\\S]*$",
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "TemplateLocaleMapInput": {
+              "additionalProperties": false,
+              "description": "Locale lookup table input: explicit names per message key and locale.",
+              "properties": {
+                "locales": {
+                  "items": {
+                    "pattern": "^[A-Za-z0-9_-]{1,35}$",
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "messages": {
+                  "$ref": "#/components/schemas/RecordstringRecordstringstringMinLength1Pattern_x5E__x5C__x5C_s_x2A__x5C__x5C_S_x5B__x5C__x5C_s_x5C__x5C_S_x5D__x2A__x24_MaxLength120-x19D14397E8F78CC4",
+                  "description": "Message keys map each declared locale to an exact tx template name."
+                }
+              },
+              "required": [
+                "locales",
+                "messages"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "dialect": "openapi-3.1",
+        "schema": {
+          "additionalProperties": false,
+          "description": "Locale lookup table input: explicit names per message key and locale.",
+          "properties": {
+            "locales": {
+              "items": {
+                "pattern": "^[A-Za-z0-9_-]{1,35}$",
+                "type": "string"
+              },
+              "maxItems": 50,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "messages": {
+              "$ref": "#/components/schemas/RecordstringRecordstringstringMinLength1Pattern_x5E__x5C__x5C_s_x2A__x5C__x5C_S_x5B__x5C__x5C_s_x5C__x5C_S_x5D__x2A__x24_MaxLength120-x19D14397E8F78CC4",
+              "description": "Message keys map each declared locale to an exact tx template name."
+            }
+          },
+          "required": [
+            "locales",
+            "messages"
+          ],
+          "type": "object"
+        },
+        "source": "typescript",
+        "stage": "normalized"
+      },
+      "output": {
+        "components": {
+          "schemas": {
+            "RecordstringRecordstringResourceId": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/RecordstringResourceId"
+              },
+              "type": "object"
+            },
+            "RecordstringResourceId": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/ResourceId"
+              },
+              "type": "object"
+            },
+            "ResourceId": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "TemplateLocaleMapOutput": {
+              "additionalProperties": false,
+              "properties": {
+                "messages": {
+                  "$ref": "#/components/schemas/RecordstringRecordstringResourceId",
+                  "description": "Message key, then locale, to a tx template ID; keys are sorted."
+                }
+              },
+              "required": [
+                "messages"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "dialect": "openapi-3.1",
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "messages": {
+              "$ref": "#/components/schemas/RecordstringRecordstringResourceId",
+              "description": "Message key, then locale, to a tx template ID; keys are sorted."
+            }
+          },
+          "required": [
+            "messages"
+          ],
+          "type": "object"
+        },
+        "source": "typescript",
+        "stage": "normalized"
+      },
+      "policy": {
+        "audit": "optional",
+        "confirmation": "never",
+        "dryRun": false
+      },
+      "retry": {
+        "kind": "safe",
+        "reason": "The resolution only reads the template list."
+      },
+      "since": "0.24.0",
+      "stability": "stable"
+    },
+    {
       "id": "lists.create",
       "input": {
         "components": {

@@ -9,6 +9,8 @@ import {
 	bindTemplatesSetDefaultOperationSpec,
 	bindTemplatesPreviewOperationSpec,
 	bindTemplatesUpdateOperationSpec,
+	bindTemplatesCheckOperationSpec,
+	bindTemplatesResolveOperationSpec,
 } from "./specs";
 import { z } from "zod";
 import {
@@ -300,6 +302,11 @@ export interface TemplateReconcileResult {
 	action: "create" | "update" | "unchanged";
 	applied: boolean;
 	template?: z.output<typeof templateSchema>;
+	/**
+	 * Managed fields that differ (update) or would be set (create); empty when
+	 * unchanged. Names only, never values.
+	 */
+	changedFields?: TemplateManagedField[];
 }
 
 export interface TemplateManifestReconcileResult {
@@ -714,6 +721,7 @@ async function planTemplateFromCandidates(
 			name: desired.name,
 			action: "create",
 			applied: false,
+			changedFields: templateFieldsSetOnCreate(desired),
 		};
 	}
 	const existingId = existing.id;
@@ -726,20 +734,21 @@ async function planTemplateFromCandidates(
 		await client.template.getById({ path: { id: existingId } }),
 		"Failed to load current template for reconcile",
 	);
-	assertTemplateTypeUnchanged(current, desired);
-	if (templateMatchesDesiredState(current, desired)) {
-		return {
-			name: desired.name,
-			action: "unchanged",
-			applied: false,
-			template: asTemplate(current),
-		};
+	// The exact-name match came from the list; a rename between the list and
+	// the detail read must not be reported as a match for the declared name.
+	if (current.name !== desired.name) {
+		throw new Error(
+			`Template ${JSON.stringify(desired.name)} (ID ${existingId}) was renamed while planning; re-run the plan`,
+		);
 	}
+	assertTemplateTypeUnchanged(current, desired);
+	const changedFields = templateChangedFields(current, desired);
 	return {
 		name: desired.name,
-		action: "update",
+		action: changedFields.length === 0 ? "unchanged" : "update",
 		applied: false,
 		template: asTemplate(current),
+		changedFields,
 	};
 }
 
@@ -915,26 +924,48 @@ function assertTemplateTypeUnchanged(
 	);
 }
 
-function templateMatchesDesiredState(
+/**
+ * The one comparison shared by reconcile and check. Name and type are equal by
+ * construction (exact-name match, and a type change fails planning).
+ */
+function templateChangedFields(
 	template: Template,
 	desired: z.output<typeof createTemplateInputSchema>,
-): boolean {
-	return (
-		template.name === desired.name &&
-		template.type === desired.type &&
-		// Only a tx subject is persisted as sent; Listmonk rewrites a campaign
-		// template's subject to its previous name on every update.
-		(!isTemplateSubjectManaged(desired.type) ||
-			(template.subject ?? "") === desired.subject) &&
-		// Listmonk 6.2 validates syntax without rewriting the body before it
-		// persists the supplied value, so body remains an exact managed field.
-		(template.body ?? "") === desired.body &&
-		// Omitted or empty body_source is unmanaged: Listmonk preserves the
-		// current value when its update request leaves this field absent or empty.
-		(desired.body_source === undefined ||
-			desired.body_source === "" ||
-			(template.body_source ?? "") === desired.body_source)
-	);
+): TemplateManagedField[] {
+	const changed: TemplateManagedField[] = [];
+	// Only a tx subject is persisted as sent; Listmonk rewrites a campaign
+	// template's subject to its previous name on every update.
+	if (
+		isTemplateSubjectManaged(desired.type) &&
+		(template.subject ?? "") !== desired.subject
+	) {
+		changed.push("subject");
+	}
+	// Listmonk 6.2 validates syntax without rewriting the body before it
+	// persists the supplied value, so body remains an exact managed field.
+	if ((template.body ?? "") !== desired.body) changed.push("body");
+	// Omitted or empty body_source is unmanaged: Listmonk preserves the
+	// current value when its update request leaves this field absent or empty.
+	if (
+		desired.body_source !== undefined &&
+		desired.body_source !== "" &&
+		(template.body_source ?? "") !== desired.body_source
+	) {
+		changed.push("body_source");
+	}
+	return changed;
+}
+
+function templateFieldsSetOnCreate(
+	desired: z.output<typeof createTemplateInputSchema>,
+): TemplateManagedField[] {
+	const fields: TemplateManagedField[] = [];
+	if (isTemplateSubjectManaged(desired.type)) fields.push("subject");
+	fields.push("body");
+	if (desired.body_source !== undefined && desired.body_source !== "") {
+		fields.push("body_source");
+	}
+	return fields;
 }
 
 // Mirrors Listmonk's shared server-side rejection for deleting a missing
@@ -1314,6 +1345,336 @@ export async function invokePreviewTemplateOperation(
 	);
 }
 
+const templateManagedFieldSchema = z.enum(["subject", "body", "body_source"]);
+
+export type TemplateManagedField = z.output<typeof templateManagedFieldSchema>;
+
+const TEMPLATE_MANIFEST_CHECK_OPERATION_ID = "templates.check";
+
+const templateManifestCheckInputSchema = templateManifestSchema.safeExtend({
+	templates: z.array(templateManifestOperationEntrySchema).min(1).max(500),
+});
+
+const templateCheckSummarySchema = z.object({
+	name: z.string().min(1).max(120),
+	action: z.enum(["create", "update", "unchanged"]),
+	changed_fields: z.array(templateManagedFieldSchema),
+});
+
+const templateManifestCheckOutputSchema = z.object({
+	drift: z.boolean(),
+	results: z.array(templateCheckSummarySchema),
+});
+
+export type TemplateManifestCheckInput = z.input<
+	typeof templateManifestCheckInputSchema
+>;
+
+export type TemplateManifestCheckResult = z.output<
+	typeof templateManifestCheckOutputSchema
+>;
+
+const TEMPLATE_APPLY_CONTROL_KEYS = ["dry_run", "apply", "confirm"] as const;
+
+function parseTemplateManifestCheckInput(
+	input: unknown,
+): z.output<typeof templateManifestCheckInputSchema> {
+	if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+		const controls = TEMPLATE_APPLY_CONTROL_KEYS.filter((key) => key in input);
+		if (controls.length > 0) {
+			throw new OperationInputError(
+				`templates.check is read-only and accepts no apply controls (${controls.join(", ")}); use templates.reconcile to apply a manifest`,
+			);
+		}
+	}
+	const rawByteLength = new TextEncoder().encode(
+		JSON.stringify(input ?? null),
+	).byteLength;
+	if (rawByteLength > MAX_TEMPLATE_MANIFEST_BYTES) {
+		throw new OperationInputError(
+			`Template manifest exceeds the ${MAX_TEMPLATE_MANIFEST_BYTES}-byte limit`,
+		);
+	}
+	const operationResult = templateManifestCheckInputSchema.safeParse(input);
+	if (operationResult.success) return operationResult.data;
+	if (!templateManifestSchema.safeParse(input).success) {
+		parseOperationInput(templateManifestSchema, input);
+	}
+	return parseOperationInput(templateManifestCheckInputSchema, input);
+}
+
+/**
+ * Compare a manifest with the current server through the same planner as
+ * templates.reconcile. Only field names are reported, never values, and
+ * nothing is written (no template or registry history).
+ */
+export async function executeTemplateManifestCheck(
+	context: TemplateOperationContext,
+	input: z.output<typeof templateManifestCheckInputSchema>,
+): Promise<TemplateManifestCheckResult> {
+	const plan = await reconcileTemplateManifest(
+		context,
+		{ schema_version: input.schema_version, templates: input.templates },
+		{ apply: false },
+	);
+	const results = plan.results.map((result) => ({
+		name: result.name,
+		action: result.action,
+		changed_fields: [...(result.changedFields ?? [])],
+	}));
+	return {
+		drift: results.some((result) => result.action !== "unchanged"),
+		results,
+	};
+}
+
+export const checkTemplateManifestOperation = defineOperation({
+	id: TEMPLATE_MANIFEST_CHECK_OPERATION_ID,
+	title: "Check template manifest",
+	description:
+		"Compare a versioned template manifest with exact-name Listmonk templates and report which managed fields differ, without writing anything",
+	inputSchema: templateManifestCheckInputSchema,
+	outputSchema: templateManifestCheckOutputSchema,
+	safety: readResourceSafety,
+	mcp: {
+		name: "listmonk_check_template_manifest",
+		legacySuccessText: jsonResourceValue,
+	},
+	spec: bindTemplatesCheckOperationSpec(),
+	parseInput: parseTemplateManifestCheckInput,
+	execute: executeTemplateManifestCheck,
+});
+
+export async function invokeCheckTemplateManifestOperation(
+	context: TemplateOperationContext,
+	input: unknown,
+): Promise<TemplateManifestCheckResult> {
+	const parsedInput = parseTemplateManifestCheckInput(input);
+	let output: TemplateManifestCheckResult;
+	try {
+		output = await executeTemplateManifestCheck(context, parsedInput);
+	} catch (error) {
+		throw normalizeOperationExecutionError(
+			TEMPLATE_MANIFEST_CHECK_OPERATION_ID,
+			error,
+		);
+	}
+	return parseOperationOutput(
+		checkTemplateManifestOperation.id,
+		checkTemplateManifestOperation.outputSchema,
+		output,
+	);
+}
+
+const TEMPLATE_LOCALE_PATTERN = /^[A-Za-z0-9_-]{1,35}$/u;
+const TEMPLATE_MESSAGE_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,120}$/u;
+const MAX_TEMPLATE_LOCALE_MESSAGES = 500;
+const MAX_REPORTED_LOCALE_MAP_ISSUES = 20;
+
+function compareText(left: string, right: string): number {
+	return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function formatLocaleMapIssues(issues: string[]): string {
+	const sorted = [...issues].sort(compareText);
+	const shown = sorted.slice(0, MAX_REPORTED_LOCALE_MAP_ISSUES);
+	const more = sorted.length - shown.length;
+	return shown.join("; ") + (more > 0 ? `; and ${more} more` : "");
+}
+
+const templateLocaleMapInputSchema = z
+	.object({
+		locales: z
+			.array(z.string().regex(TEMPLATE_LOCALE_PATTERN))
+			.min(1)
+			.max(50),
+		messages: z.record(
+			z.string(),
+			z.record(z.string(), z.string().trim().min(1).max(120)),
+		),
+	})
+	.superRefine((input, context) => {
+		const issues: string[] = [];
+		const locales = new Set<string>();
+		for (const locale of input.locales) {
+			if (locales.has(locale)) issues.push(`locale ${JSON.stringify(locale)} is declared twice`);
+			locales.add(locale);
+		}
+		const keys = Object.keys(input.messages);
+		if (keys.length === 0) issues.push("messages must declare at least one message");
+		if (keys.length > MAX_TEMPLATE_LOCALE_MESSAGES) {
+			issues.push(`messages must not declare more than ${MAX_TEMPLATE_LOCALE_MESSAGES} entries`);
+		}
+		for (const key of keys) {
+			if (!TEMPLATE_MESSAGE_KEY_PATTERN.test(key)) {
+				issues.push(`message ${JSON.stringify(key)} has an invalid key`);
+			}
+			const entry = input.messages[key] ?? {};
+			for (const locale of locales) {
+				if (!Object.hasOwn(entry, locale)) {
+					issues.push(`message ${JSON.stringify(key)} has no template for locale ${JSON.stringify(locale)}`);
+				}
+			}
+			for (const locale of Object.keys(entry)) {
+				if (!locales.has(locale)) {
+					issues.push(`message ${JSON.stringify(key)} uses undeclared locale ${JSON.stringify(locale)}`);
+				}
+			}
+		}
+		if (issues.length > 0) {
+			context.addIssue({
+				code: "custom",
+				message: `Template locale map is incomplete: ${formatLocaleMapIssues(issues)}`,
+				path: ["messages"],
+			});
+		}
+	});
+
+const templateLocaleMapOutputSchema = z.object({
+	messages: z.record(z.string(), z.record(z.string(), resourceIdSchema)),
+});
+
+export type TemplateLocaleMapInput = z.input<typeof templateLocaleMapInputSchema>;
+export type TemplateLocaleMap = z.output<typeof templateLocaleMapOutputSchema>;
+
+/**
+ * Resolve every declared message and locale to an exact, unique tx template
+ * by name against the full template list. Any missing, ambiguous, wrongly
+ * typed or invalid entry fails the whole resolution, naming the message and
+ * locale, so no partial map is ever returned and no language falls back.
+ */
+export async function resolveTemplateLocaleMap(
+	{ client }: TemplateOperationContext,
+	input: z.output<typeof templateLocaleMapInputSchema>,
+): Promise<TemplateLocaleMap> {
+	const templates = await listTemplatesForReconcile(client);
+	const byName = new Map<string, Template[]>();
+	for (const template of templates) {
+		if (typeof template.name !== "string") continue;
+		const matches = byName.get(template.name) ?? [];
+		matches.push(template);
+		byName.set(template.name, matches);
+	}
+	const issues: string[] = [];
+	const messages: Record<string, Record<string, number>> = {};
+	const locales = [...input.locales].sort(compareText);
+	for (const key of Object.keys(input.messages).sort(compareText)) {
+		const entry = input.messages[key] ?? {};
+		const resolved: Record<string, number> = {};
+		for (const locale of locales) {
+			const name = entry[locale];
+			const where = `message ${JSON.stringify(key)} locale ${JSON.stringify(locale)}`;
+			if (name === undefined) {
+				issues.push(`${where}: no template name`);
+				continue;
+			}
+			const matches = byName.get(name) ?? [];
+			const match = matches[0];
+			if (match === undefined) {
+				issues.push(`${where}: no template named ${JSON.stringify(name)}`);
+			} else if (matches.length > 1) {
+				issues.push(
+					`${where}: ${matches.length} templates are named ${JSON.stringify(name)}`,
+				);
+			} else if (match.type !== "tx") {
+				issues.push(
+					`${where}: template ${JSON.stringify(name)} has type ${JSON.stringify(match.type ?? "unknown")}, not tx`,
+				);
+			} else if (!isPositiveSafeInteger(match.id)) {
+				issues.push(
+					`${where}: template ${JSON.stringify(name)} has an invalid ID`,
+				);
+			} else {
+				resolved[locale] = match.id;
+			}
+		}
+		messages[key] = resolved;
+	}
+	if (issues.length > 0) {
+		throw new Error(
+			`Template locale map could not be resolved: ${formatLocaleMapIssues(issues)}`,
+		);
+	}
+	return { messages };
+}
+
+// JSON.parse keeps "__proto__" as an own key, but record parsing drops it, so
+// a declaration could vanish from the map. Reject these keys on the raw input.
+const RESERVED_LOCALE_MAP_KEYS = new Set([
+	"__proto__",
+	"constructor",
+	"prototype",
+]);
+
+function parseTemplateLocaleMapInput(
+	input: unknown,
+): z.output<typeof templateLocaleMapInputSchema> {
+	if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+		const raw = input as Record<string, unknown>;
+		const reserved = new Set<string>();
+		if (Array.isArray(raw.locales)) {
+			for (const locale of raw.locales) {
+				if (typeof locale === "string" && RESERVED_LOCALE_MAP_KEYS.has(locale)) reserved.add(locale);
+			}
+		}
+		const messages = raw.messages;
+		if (typeof messages === "object" && messages !== null && !Array.isArray(messages)) {
+			for (const [key, entry] of Object.entries(messages)) {
+				if (RESERVED_LOCALE_MAP_KEYS.has(key)) reserved.add(key);
+				if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+					for (const locale of Object.keys(entry)) {
+						if (RESERVED_LOCALE_MAP_KEYS.has(locale)) reserved.add(locale);
+					}
+				}
+			}
+		}
+		if (reserved.size > 0) {
+			throw new OperationInputError(
+				`Template locale map uses reserved keys: ${[...reserved].sort().map((key) => JSON.stringify(key)).join(", ")}`,
+			);
+		}
+	}
+	return parseOperationInput(templateLocaleMapInputSchema, input);
+}
+
+export const resolveTemplateLocaleMapOperation = defineOperation({
+	id: "templates.resolve",
+	title: "Resolve template locale map",
+	description:
+		"Resolve declared message and locale template names to exact, unique tx template IDs for the selected target, without writing anything",
+	inputSchema: templateLocaleMapInputSchema,
+	outputSchema: templateLocaleMapOutputSchema,
+	safety: readResourceSafety,
+	mcp: {
+		name: "listmonk_resolve_template_map",
+		legacySuccessText: jsonResourceValue,
+	},
+	spec: bindTemplatesResolveOperationSpec(),
+	parseInput: parseTemplateLocaleMapInput,
+	execute: resolveTemplateLocaleMap,
+});
+
+export async function invokeResolveTemplateLocaleMapOperation(
+	context: TemplateOperationContext,
+	input: unknown,
+): Promise<TemplateLocaleMap> {
+	const parsedInput = parseTemplateLocaleMapInput(input);
+	let output: TemplateLocaleMap;
+	try {
+		output = await resolveTemplateLocaleMap(context, parsedInput);
+	} catch (error) {
+		throw normalizeOperationExecutionError(
+			resolveTemplateLocaleMapOperation.id,
+			error,
+		);
+	}
+	return parseOperationOutput(
+		resolveTemplateLocaleMapOperation.id,
+		resolveTemplateLocaleMapOperation.outputSchema,
+		output,
+	);
+}
+
 export const templateOperations = [
 	getTemplatesOperation,
 	getTemplateOperation,
@@ -1323,6 +1684,8 @@ export const templateOperations = [
 	setDefaultTemplateOperation,
 	reconcileTemplateManifestOperation,
 	previewTemplateOperation,
+	checkTemplateManifestOperation,
+	resolveTemplateLocaleMapOperation,
 ] as const;
 
 export const templateOperationCatalog = defineOperationCatalog({
@@ -1394,6 +1757,16 @@ export async function invokeTemplateOperationByMcpName(
 			return {
 				operation: reconcileTemplateManifestOperation,
 				output: await invokeReconcileTemplateManifestOperation(context, input),
+			};
+		case checkTemplateManifestOperation.mcp.name:
+			return {
+				operation: checkTemplateManifestOperation,
+				output: await invokeCheckTemplateManifestOperation(context, input),
+			};
+		case resolveTemplateLocaleMapOperation.mcp.name:
+			return {
+				operation: resolveTemplateLocaleMapOperation,
+				output: await invokeResolveTemplateLocaleMapOperation(context, input),
 			};
 		default:
 			return undefined;

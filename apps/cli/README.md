@@ -146,6 +146,46 @@ Listmonk, and errors name the entry and field without printing file contents.
 Referenced files may total at most 1 MiB, and the 500-entry and 1 MiB payload
 limits apply to the expanded manifest. MCP clients keep sending inline content.
 
+Release checks can compare a manifest with the server without writing.
+`templates check` needs only template reads and no `--confirm`, accepts the same
+manifest (including `body_file` references), and reports field names, never
+values. It exits 0 when everything matches, 2 when anything would be created or
+updated, and 1 when the check itself fails:
+
+```bash
+listmonk-cli templates check --manifest-file ./templates.json --format json
+# {"drift":true,"results":[{"name":"Welcome","action":"update","changed_fields":["subject"]}]}
+```
+
+`changed_fields` lists `subject` (`tx` templates only), `body` and `body_source`
+(only when the manifest sets a non-empty value). A `create` lists the fields it
+would set, and an unchanged entry an empty list. Remote templates the manifest
+does not name are ignored. It uses the same comparison as `reconcile`, so
+duplicate names and type changes are errors here too.
+
+After provisioning, `templates resolve` turns a small locale map into the
+template IDs of the selected environment, so a worker can load IDs without
+permission to list templates:
+
+```bash
+listmonk-cli templates resolve --map-file ./locales.json --format json
+```
+
+```json
+{
+	"locales": ["en", "fr"],
+	"messages": { "welcome": { "en": "Welcome EN", "fr": "Welcome FR" } }
+}
+```
+
+The output is only the lookup table, with sorted keys, for example
+`{"messages":{"welcome":{"en":42,"fr":57}}}`. Every message must name a template
+for every declared locale, and each name must match exactly one `tx` template
+with a valid ID across the full template list. Any missing locale, missing or
+duplicated name, wrong template type or invalid ID fails the whole command with
+exit 1, naming the message and locale, and no partial map is printed. There is
+no implicit language fallback; keep language selection in the application.
+
 Versioned user-role manifests use the same normalized 1 MiB payload limit and
 500-role cap. The command plans by default, never manages the protected Super
 Admin role (ID 1), and returns only role names, actions, and apply state:

@@ -996,6 +996,34 @@ Verify with: none
 
 Retry guidance: Retry transient render failures with bounded backoff.
 
+## Check template manifest (`templates.check`)
+
+Contract maturity: `stable`; effects: `read:template`; confirmation: `never`; retry: `safe`.
+
+Use when: A release check must know whether a template manifest would change anything and which fields differ.
+
+Avoid when: The manifest should be applied — use templates.reconcile. Field values are needed — the check reports field names only.
+
+Prerequisites: none
+
+Verify with: none
+
+Retry guidance: Retry transient read failures with bounded backoff.
+
+## Resolve template locale map (`templates.resolve`)
+
+Contract maturity: `stable`; effects: `read:template`; confirmation: `never`; retry: `safe`.
+
+Use when: An application needs a message/locale to template ID table for one environment after provisioning.
+
+Avoid when: Language fallback is wanted — a missing translation fails instead of falling back.
+
+Prerequisites: none
+
+Verify with: none
+
+Retry guidance: Retry transient read failures with bounded backoff.
+
 ## Create subscriber list (`lists.create`)
 
 Contract maturity: `stable`; effects: `write:list`; confirmation: `never`; retry: `conditional`.

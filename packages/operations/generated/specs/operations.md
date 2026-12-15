@@ -860,6 +860,30 @@ Render the stored template to HTML exactly as campaign content would appear insi
 - Retry: `safe`
 - Stability: `stable` since `0.17.0`
 
+## `templates.check`
+
+Compare a versioned template manifest with exact-name Listmonk templates and report which managed fields differ, without writing anything
+
+- Resource / verb: `template.check`
+- MCP tool: `listmonk_check_template_manifest`
+- Contract source: input `typescript`, output `typescript`
+- Effects: `read:template`
+- Policy: confirmation `never`, audit `optional`, dry-run `false`
+- Retry: `safe`
+- Stability: `stable` since `0.24.0`
+
+## `templates.resolve`
+
+Resolve declared message and locale template names to exact, unique tx template IDs for the selected target, without writing anything
+
+- Resource / verb: `template.resolve`
+- MCP tool: `listmonk_resolve_template_map`
+- Contract source: input `typescript`, output `typescript`
+- Effects: `read:template`
+- Policy: confirmation `never`, audit `optional`, dry-run `false`
+- Retry: `safe`
+- Stability: `stable` since `0.24.0`
+
 ## `lists.create`
 
 Create a new subscriber list

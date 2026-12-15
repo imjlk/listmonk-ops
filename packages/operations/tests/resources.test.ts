@@ -176,6 +176,7 @@ describe("shared CRUD resource operations", () => {
 			name: "Account sign-in code",
 			action: "create",
 			applied: false,
+			changedFields: ["subject", "body"],
 		});
 		expect(create).not.toHaveBeenCalled();
 
@@ -256,8 +257,8 @@ describe("shared CRUD resource operations", () => {
 			schema_version: 1,
 			apply: false,
 			results: [
-				{ name: "Account sign-in code", action: "create", applied: false },
-				{ name: "Password reset code", action: "create", applied: false },
+				{ name: "Account sign-in code", action: "create", applied: false, changedFields: ["subject", "body"] },
+				{ name: "Password reset code", action: "create", applied: false, changedFields: ["subject", "body"] },
 			],
 		});
 		expect(list).toHaveBeenCalledTimes(1);
@@ -473,7 +474,7 @@ describe("shared CRUD resource operations", () => {
 	test("exposes object-root registries with safety metadata", () => {
 		expect(campaignOperations).toHaveLength(16);
 		expect(subscriberOperations).toHaveLength(16);
-		expect(templateOperations).toHaveLength(8);
+		expect(templateOperations).toHaveLength(10);
 		expect(mediaOperations).toHaveLength(4);
 		for (const operation of [
 			...campaignOperations,
