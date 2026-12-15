@@ -1024,10 +1024,151 @@ describe("Workers-compatible Listmonk runtime", () => {
 			}),
 		).rejects.toMatchObject({
 			code: "request_failed",
-			reason: "network_error",
+			reason: "http_error",
+			status: 307,
 		});
 		expect(capturedInit?.redirect).toBe("manual");
 		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	test("keeps the status of every visible redirect without the destination", async () => {
+		for (const status of [300, 301, 302, 303, 304, 307, 308]) {
+			let cancelled = false;
+			const fetch = mockFetch(async () =>
+				status === 304
+					? new Response(null, { status })
+					: new Response(
+							new ReadableStream({
+								cancel() {
+									cancelled = true;
+								},
+								start(controller) {
+									controller.enqueue(new TextEncoder().encode("moved"));
+								},
+							}),
+							{ headers: { Location: "https://evil.example/api/tx" }, status },
+						),
+			);
+			const client = createListmonkRuntimeClient({
+				baseUrl: "https://mail.example.com",
+				username: "runtime",
+				accessToken: "test-token",
+				fetch,
+			});
+
+			const error = await sendExternalTransactionalEmail({
+				client,
+				recipient: "trainer@example.com",
+				templateId: 42,
+			}).catch((cause: unknown) => cause);
+
+			expect(error).toBeInstanceOf(ListmonkRuntimeError);
+			expect(error).toMatchObject({
+				code: "request_failed",
+				reason: "http_error",
+				status,
+			});
+			expect(String((error as Error).message)).not.toContain("evil.example");
+			expect(cancelled).toBe(status !== 304);
+			expect(fetch).toHaveBeenCalledTimes(1);
+		}
+	});
+
+	test("still treats an opaque redirect as a transport failure", async () => {
+		const fetch = mockFetch(async () => {
+			const response = Response.json({ data: true });
+			Object.defineProperty(response, "type", { value: "opaqueredirect" });
+			return response;
+		});
+		const client = createListmonkRuntimeClient({
+			baseUrl: "https://mail.example.com",
+			username: "runtime",
+			accessToken: "test-token",
+			fetch,
+		});
+
+		const error = await sendExternalTransactionalEmail({
+			client,
+			recipient: "trainer@example.com",
+			templateId: 42,
+		}).catch((cause: unknown) => cause);
+
+		expect(error).toMatchObject({
+			code: "request_failed",
+			reason: "network_error",
+		});
+		expect((error as ListmonkRuntimeError).status).toBeUndefined();
+	});
+
+	test("rejects malformed UTF-8 in an acknowledgement and keeps the status", async () => {
+		const prefix = new TextEncoder().encode('{"data":true,"note":"');
+		for (const bytes of [
+			new Uint8Array([...prefix, 0xff, 0x22, 0x7d]),
+			// A lone continuation byte and an overlong encoding.
+			new Uint8Array([...prefix, 0x80, 0x22, 0x7d]),
+			new Uint8Array([...prefix, 0xc0, 0xaf, 0x22, 0x7d]),
+			// A truncated final character after a complete document.
+			new Uint8Array([...new TextEncoder().encode('{"data":true}'), 0xc3]),
+		]) {
+			const fetch = mockFetch(async () => new Response(bytes));
+			const client = createListmonkRuntimeClient({
+				baseUrl: "https://mail.example.com",
+				username: "runtime",
+				accessToken: "test-token",
+				fetch,
+			});
+			await expect(
+				sendExternalTransactionalEmail({
+					client,
+					recipient: "trainer@example.com",
+					templateId: 42,
+				}),
+			).rejects.toMatchObject({
+				code: "request_failed",
+				reason: "response_parse_failed",
+				status: 200,
+			});
+		}
+	});
+
+	test("accepts valid multibyte UTF-8 split across response chunks", async () => {
+		const bytes = new TextEncoder().encode('{"data":true,"note":"é€😀"}');
+		const start = bytes.indexOf(0xc3);
+		const euro = bytes.indexOf(0xe2);
+		const emoji = bytes.indexOf(0xf0);
+		const fetch = mockFetch(
+			async () =>
+				new Response(
+					new ReadableStream({
+						start(controller) {
+							for (const [from, to] of [
+								[0, start + 1],
+								[start + 1, euro + 1],
+								[euro + 1, euro + 2],
+								[euro + 2, emoji + 2],
+								[emoji + 2, bytes.length],
+							] as const) {
+								controller.enqueue(bytes.slice(from, to));
+							}
+							controller.close();
+						},
+					}),
+				),
+		);
+		const client = createListmonkRuntimeClient({
+			baseUrl: "https://mail.example.com",
+			username: "runtime",
+			accessToken: "test-token",
+			fetch,
+		});
+
+		await expect(
+			sendExternalTransactionalEmail({
+				client,
+				recipient: "trainer@example.com",
+				templateId: 42,
+			}),
+		).resolves.toEqual({ sent: true, status: 200 });
 	});
 
 	test("does not classify an HTTP error body as a local abort", async () => {

@@ -286,7 +286,15 @@ once and does not retry; the consuming service remains responsible for rate
 limits and request-level idempotency. An `aborted` error means delivery is
 unknown, so it must not be treated as proof that retrying is safe. Requests
 time out after 30 seconds by default; a `timed_out` result is equally ambiguous.
-HTTP redirects are rejected rather than replaying the non-idempotent body.
+HTTP redirects are rejected rather than replaying the non-idempotent body. A
+redirect the runtime can observe (a visible 3xx status) is reported as
+`reason: "http_error"` with its `status` (for example 302), so it can be told
+apart from a connection failure (`network_error`) that a caller may retry; the
+body and the `Location` destination are discarded. An opaque or already
+followed redirect remains a `network_error` without a status. Acknowledgement
+bodies must be valid UTF-8: damaged bytes, or a character cut off at the end,
+are reported as `response_parse_failed` with the original HTTP status, and
+delivery should be treated as uncertain.
 
 Client options:
 
