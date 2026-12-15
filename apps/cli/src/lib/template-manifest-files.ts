@@ -159,10 +159,10 @@ async function readBoundedUtf8(
 		throw unreadable();
 	}
 	try {
-		// Read one byte past the budget so a file that grew is still caught.
-		const buffer = Buffer.alloc(
-			Math.min(remainingBytes, Number(info.size)) + 1,
-		);
+		// Read through EOF, up to one byte past the remaining budget, so a file
+		// that grows after lstat is read whole or rejected, never truncated.
+		// The lstat size above is only an early rejection.
+		const buffer = Buffer.alloc(remainingBytes + 1);
 		let length = 0;
 		while (length < buffer.length) {
 			const { bytesRead } = await handle.read(
