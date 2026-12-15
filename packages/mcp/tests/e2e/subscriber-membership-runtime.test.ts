@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	createListmonkRuntimeClient,
+	inspectSubscriberMembership,
 	ListmonkRuntimeError,
 	reconcileSubscriberMembership,
 } from "@listmonk-ops/openapi/runtime";
@@ -180,6 +181,73 @@ describe("Subscriber membership runtime against Listmonk 6.2", () => {
 					expect((error as ListmonkRuntimeError).code).toBe(scenario === "negative" ? "membership_rejected" : "provider_state_unknown");
 					expect(String(error)).not.toContain(email);
 				}
+			}
+		});
+	});
+});
+
+describe("Subscriber membership inspection against Listmonk 6.2", () => {
+	function recordingClient(methods: string[]) {
+		return runtimeClient({ before: async (request) => { methods.push(request.method); } });
+	}
+
+	for (const optin of ["single", "double"] as const) {
+		test(`reads absent, unconfirmed, unsubscribed and blocklisted states without writes (${optin})`, async () => {
+			await withFixture(optin, async ({ api, email, targetId, otherId, subscriberId }) => {
+				const methods: string[] = [];
+				const client = recordingClient(methods);
+				const absentEmail = `absent-${email}`;
+				const absent = await inspectSubscriberMembership({ client, email: absentEmail, ownedListId: targetId });
+				expect(absent).toEqual({ subscriberId: null, listId: targetId, provider: { subscriber: "absent", membership: "absent", optIn: optin } });
+				expect((await inspectSubscriberMembership({ client, email: absentEmail, ownedListId: targetId })).subscriberId).toBeNull();
+
+				const missing = await inspectSubscriberMembership({ client, email, ownedListId: targetId, cachedSubscriberId: subscriberId });
+				expect(missing).toEqual({ subscriberId, listId: targetId, provider: { subscriber: "enabled", membership: "absent", optIn: optin } });
+
+				expect((await api.subscriber.manageLists({ body: { ids: [subscriberId], target_list_ids: [targetId], action: "add" } })).data).toBe(true);
+				const pending = await inspectSubscriberMembership({ client, email, ownedListId: targetId });
+				expect(pending.provider).toEqual({ subscriber: "enabled", membership: "unconfirmed", optIn: optin });
+
+				expect((await api.subscriber.manageLists({ body: { ids: [subscriberId], target_list_ids: [targetId], action: "unsubscribe" } })).data).toBe(true);
+				const before = expectData(await api.subscriber.getById({ path: { id: subscriberId } }), "Subscriber read");
+				const optedOut = await inspectSubscriberMembership({ client, email, ownedListId: targetId });
+				expect(optedOut.provider.membership).toBe("unsubscribed");
+
+				await api.subscriber.patch({ path: { id: subscriberId }, body: { status: "blocklisted" } });
+				const blocked = await inspectSubscriberMembership({ client, email, ownedListId: otherId });
+				expect(blocked.provider.subscriber).toBe("blocklisted");
+
+				expect(methods.length).toBeGreaterThan(0);
+				expect(methods.every((method) => method === "GET")).toBe(true);
+				const after = expectData(await api.subscriber.getById({ path: { id: subscriberId } }), "Subscriber read");
+				expect(after.name).toBe(before.name);
+				expect(after.attribs).toEqual(before.attribs);
+				expect(after.lists?.find((list) => list.id === targetId)?.subscription_status).toBe("unsubscribed");
+			});
+		});
+	}
+
+	test("falls back from a stale cached ID and fails closed on malformed reads", async () => {
+		await withFixture("single", async ({ api, email, targetId, subscriberId }) => {
+			await api.subscriber.patch({ path: { id: subscriberId }, body: { email: `changed-${email}` } });
+			const stale = await inspectSubscriberMembership({ client: runtimeClient(), email, ownedListId: targetId, cachedSubscriberId: subscriberId });
+			expect(stale.subscriberId).toBeNull();
+			expect(stale.provider.subscriber).toBe("absent");
+
+			const client = runtimeClient({ after: async (request, response) => {
+				if (new URL(request.url).pathname === "/api/subscribers") {
+					await response.body?.cancel();
+					return new Response("{");
+				}
+				return response;
+			} });
+			try {
+				await inspectSubscriberMembership({ client, email, ownedListId: targetId });
+				throw new Error("Expected fail-closed result");
+			} catch (error) {
+				expect(error).toBeInstanceOf(ListmonkRuntimeError);
+				expect((error as ListmonkRuntimeError).code).toBe("provider_state_unknown");
+				expect(String(error)).not.toContain(email);
 			}
 		});
 	});

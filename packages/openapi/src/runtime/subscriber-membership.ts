@@ -1,11 +1,15 @@
-/** Application decisions are separate from the provider's suppression state. */
-export interface SubscriberMembershipDecision {
+/** Identifies one subscriber on one application-owned list. */
+export interface SubscriberMembershipLookup {
 	email: string;
 	/** Only pass a list owned by this application. */
 	ownedListId: number;
+	cachedSubscriberId?: number;
+}
+
+/** Application decisions are separate from the provider's suppression state. */
+export interface SubscriberMembershipDecision extends SubscriberMembershipLookup {
 	eligible: boolean;
 	consented: boolean;
-	cachedSubscriberId?: number;
 }
 
 export type SubscriberMembershipStatus =
@@ -29,6 +33,13 @@ export interface SubscriberMembershipReconciliationResult {
 	action: "none" | "added" | "unsubscribed";
 }
 
+/** Provider state at one point in time; not a consent or send decision. */
+export interface SubscriberMembershipInspectionResult {
+	subscriberId: number | null;
+	listId: number;
+	provider: SubscriberMembershipReconciliationResult["provider"];
+}
+
 const MEMBERSHIP_ERROR_MESSAGES = {
 	invalid_reconciliation: "Invalid subscriber membership reconciliation input.",
 	membership_rejected: "Listmonk did not acknowledge the membership mutation.",
@@ -43,10 +54,14 @@ export class MembershipReconciliationError extends Error {
 
 export const MISSING_SUBSCRIBER = Symbol("missing-subscriber");
 
-export interface MembershipTransport {
+/** The read-only part of the transport: GET requests only. */
+export interface MembershipReadTransport {
 	getSubscriber(id: number): Promise<unknown>;
 	findSubscriber(email: string): Promise<unknown>;
 	getList(id: number): Promise<unknown>;
+}
+
+export interface MembershipTransport extends MembershipReadTransport {
 	createSubscriber(email: string): Promise<unknown>;
 	manageMembership(id: number, listId: number, action: "add" | "unsubscribe"): Promise<unknown>;
 }
@@ -72,14 +87,20 @@ function unknownState(): never {
 	throw new MembershipReconciliationError("provider_state_unknown");
 }
 
-export function validateMembershipDecision(input: SubscriberMembershipDecision): void {
+export function validateMembershipLookup(input: SubscriberMembershipLookup): void {
 	if (
 		!positiveId(input.ownedListId) ||
-		typeof input.eligible !== "boolean" ||
-		typeof input.consented !== "boolean" ||
 		(input.cachedSubscriberId !== undefined && !positiveId(
 			input.cachedSubscriberId,
 		))
+	) throw new MembershipReconciliationError("invalid_reconciliation");
+}
+
+export function validateMembershipDecision(input: SubscriberMembershipDecision): void {
+	validateMembershipLookup(input);
+	if (
+		typeof input.eligible !== "boolean" ||
+		typeof input.consented !== "boolean"
 	) throw new MembershipReconciliationError("invalid_reconciliation");
 }
 
@@ -117,8 +138,8 @@ function parseOptIn(value: unknown, id: number): "single" | "double" {
 }
 
 async function resolveSubscriber(
-	transport: MembershipTransport,
-	input: SubscriberMembershipDecision,
+	transport: MembershipReadTransport,
+	input: SubscriberMembershipLookup,
 ): Promise<SubscriberSnapshot | undefined> {
 	if (input.cachedSubscriberId !== undefined) {
 		const cached = await transport.getSubscriber(input.cachedSubscriberId);
@@ -136,6 +157,28 @@ async function resolveSubscriber(
 	const subscriber = parseSubscriber(page.results[0]);
 	if (subscriber.email !== input.email) return unknownState();
 	return subscriber;
+}
+
+/** Reads the list and the subscriber; never calls a mutating transport method. */
+export async function executeMembershipInspection(
+	transport: MembershipReadTransport,
+	input: SubscriberMembershipLookup,
+): Promise<SubscriberMembershipInspectionResult> {
+	validateMembershipLookup(input);
+	const optIn = parseOptIn(
+		await transport.getList(input.ownedListId),
+		input.ownedListId,
+	);
+	const subscriber = await resolveSubscriber(transport, input);
+	return {
+		subscriberId: subscriber?.id ?? null,
+		listId: input.ownedListId,
+		provider: {
+			subscriber: subscriber?.status ?? "absent",
+			membership: subscriber?.memberships.get(input.ownedListId) ?? "absent",
+			optIn,
+		},
+	};
 }
 
 /** Provider mutations never overwrite a membership status during an add. */

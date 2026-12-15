@@ -131,6 +131,7 @@ describe("OpenAPI consumer tree-shaking", () => {
 			"createListmonkRuntimeClient",
 			"createListmonkTokenAuthorization",
 			"defineTransactionalTemplate",
+			"inspectSubscriberMembership",
 			"normalizeListmonkApiBaseUrl",
 			"reconcileSubscriberMembership",
 			"sendExternalTransactionalEmail",
@@ -153,6 +154,18 @@ describe("OpenAPI consumer tree-shaking", () => {
 		]);
 		expect(bundle).not.toContain("node:fs");
 		expect(bundle).not.toContain("Bun.");
+		expect(Buffer.byteLength(bundle)).toBeLessThan(25_000);
+	});
+	test("keeps membership inspection limited to read endpoints", async () => {
+		const bundle = await bundleConsumer(`
+			import { createListmonkRuntimeClient, inspectSubscriberMembership } from "./runtime.ts";
+			globalThis.__treeShakingProbe = { createListmonkRuntimeClient, inspectSubscriberMembership };
+		`);
+		expect(generatedEndpointUrls(bundle)).toEqual([
+			"/lists/{list_id}", "/subscribers", "/subscribers/{id}",
+		]);
+		expect(bundle).not.toContain("manageSubscriberLists");
+		expect(bundle).not.toContain("preconfirm_subscriptions");
 		expect(Buffer.byteLength(bundle)).toBeLessThan(25_000);
 	});
 

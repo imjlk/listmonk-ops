@@ -465,6 +465,35 @@ acks use `membership_rejected`. Invalid input uses `invalid_reconciliation`;
 configuration, request, abort and timeout codes retain the runtime error contract.
 Errors must never be interpreted as absence or permission to send.
 
+#### Read-only inspection
+
+`inspectSubscriberMembership` answers "what does Listmonk say about this address on
+this list right now?" without a consent decision. It uses the same lookup,
+cached-ID check, response limits, timeout, cancellation and redaction as
+reconciliation, but sends **only GET requests**: it never creates a subscriber,
+adds or unsubscribes a membership, or sends mail. An API user with subscriber read,
+SQL-query and list read permissions is enough.
+
+```ts
+import { inspectSubscriberMembership } from "@listmonk-ops/openapi/runtime";
+
+const state = await inspectSubscriberMembership({
+  client: runtime,
+  email: "reader@example.com",
+  ownedListId: APP_LIST_ID,
+  timeoutMs: 5_000,
+});
+// state.subscriberId, state.listId and state.provider, for example
+// { subscriber: "enabled", membership: "unsubscribed", optIn: "double" }
+```
+
+The result describes one point in time. Whether the application has consent, and
+whether to send a message, remain separate decisions. Absence is reported only
+after an exact email lookup; a stale cached ID falls back to that lookup.
+Ambiguous, inaccessible or malformed responses throw (`provider_state_unknown` or
+`request_failed`) and must never be read as absence or permission to send. Invalid
+input, including passing `eligible` or `consented`, uses `invalid_reconciliation`.
+
 A reconciliation is a bounded multi-request operation, not a provider transaction.
 A failure may occur after account creation or a membership change. Retried adds
 preserve suppression, but callers still own a durable outbox, idempotent job
