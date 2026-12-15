@@ -327,6 +327,30 @@ Client options:
   the default. `normalizeListmonkApiBaseUrl(baseUrl, { allowLoopbackHttp })`
   accepts the same option.
 
+To tie a template ID to the data its template reads, bind them once with
+`defineTransactionalTemplate` and a type guard. The returned sender infers its
+`data` type from the guard and does not accept a per-call `templateId`:
+
+```ts
+import { defineTransactionalTemplate } from "@listmonk-ops/openapi/runtime";
+
+const sendCode = defineTransactionalTemplate({
+	templateId: 42,
+	validate: (data: Record<string, unknown>): data is { code: string } =>
+		typeof data.code === "string" && data.code.length > 0,
+});
+
+await sendCode({ client: runtime, recipient: "reader@example.com", data: { code: "1234" } });
+```
+
+Each call snapshots `data` once, runs the guard on the snapshot and sends that
+same snapshot, so values that change between reads cannot slip past the guard.
+Data the guard rejects, and a guard that throws, are `invalid_message` errors
+before any request (`sendOutcome: "not_started"`), without data values or the
+guard's exception text. Every other check of `sendExternalTransactionalEmail`
+still applies, even when the guard accepts everything. The guard is yours: the
+helper parses no template and loads no schema library.
+
 Failed sends carry `sendOutcome` on the `ListmonkRuntimeError`, so a worker
 can choose a next step without guessing:
 
