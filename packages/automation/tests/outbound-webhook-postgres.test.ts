@@ -13,6 +13,7 @@ import {
 	updateOutboundWebhookEndpoint,
 } from "../src/outbound-webhooks";
 import { fetchStub } from "./support/fetch-stub";
+import { assertInboundEventIdentity } from "./support/inbound-event-identity";
 
 const databaseUrl =
 	process.env.LISTMONK_OPS_TEST_WEBHOOK_DATABASE_URL?.trim();
@@ -677,6 +678,39 @@ describe("Postgres outbound webhook repository", () => {
 			} finally {
 				await verify.end({ timeout: 5 });
 			}
+		},
+	);
+	postgresTest(
+		"keeps colliding inbound event pairs apart and honors verified legacy records",
+		async () => {
+			if (!databaseUrl) {
+				throw new Error("Postgres integration database is unavailable");
+			}
+			const repository = repositories[0]!;
+			const endpoint = await createOutboundWebhookEndpoint(
+				{
+					name: `postgres-inbound-identity-${randomUUID()}`,
+					url: "https://8.8.8.8/hooks",
+					secretRef: "LISTMONK_OPS_WEBHOOK_SECRET_POSTGRES",
+					eventFilters: ["delivery.*"],
+				},
+				{ repository },
+			);
+			endpointIds.add(endpoint.id);
+			const queued = await assertInboundEventIdentity(
+				{ repository },
+				endpoint.id,
+				`pg-${randomUUID().slice(0, 8)}-`,
+			);
+			for (const id of queued) {
+				deliveryIds.add(id);
+			}
+			// Other enabled endpoints that match delivery events may also have
+			// received deliveries; record them for cleanup.
+			for (const delivery of await listOutboundWebhookDeliveries({ repository, limit: 500 })) {
+				deliveryIds.add(delivery.id);
+			}
+			await updateOutboundWebhookEndpoint(endpoint.id, { enabled: false }, { repository });
 		},
 	);
 });

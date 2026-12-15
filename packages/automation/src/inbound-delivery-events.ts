@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
 	enqueueOutboundWebhookEvent,
+	redactOutboundWebhookData,
 	type EnqueueOutboundWebhookResult,
 	type OutboundWebhookEventType,
 	type OutboundWebhookStoreOptions,
@@ -43,6 +44,26 @@ function deterministicUuid(value: string): string {
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+/**
+ * Hashes a tagged tuple, so no two (provider, providerEventId) pairs share an
+ * input even when either field contains the separator of the legacy format.
+ */
+function inboundIdentity(
+	tag: "event" | "message",
+	provider: string,
+	providerEventId: string,
+): string {
+	return deterministicUuid(JSON.stringify([tag, provider, providerEventId]));
+}
+
+/**
+ * The colon-joined event id used before 0.15. Joining let distinct pairs such
+ * as ("mail", "one:event:two") and ("mail:event:one", "two") collide.
+ */
+function legacyInboundEventId(provider: string, providerEventId: string): string {
+	return deterministicUuid(`${provider}:event:${providerEventId}`);
+}
+
 function toEventType(kind: InboundDeliveryEventKind): OutboundWebhookEventType {
 	return kind === "unsubscribed"
 		? "subscriber.unsubscribed"
@@ -53,6 +74,13 @@ function toEventType(kind: InboundDeliveryEventKind): OutboundWebhookEventType {
  * Normalize a provider event into the shared versioned event envelope. Stable
  * provider event IDs become deterministic UUIDs so repeated ingestion remains
  * idempotent at the outbox unique constraint.
+ *
+ * The id hashes the provider and event id as separate fields. A delivery
+ * queued by an earlier version under the old colon-joined id still suppresses
+ * a retry of the same pair, but only when its stored `provider` and
+ * `provider_event_id` match; a different pair that shares the old id is
+ * queued. When those stored values cannot be compared (they were redacted),
+ * the old record is not treated as a match.
  */
 export async function ingestInboundDeliveryEvent(
 	input: IngestInboundDeliveryEventInput,
@@ -119,11 +147,19 @@ export async function ingestInboundDeliveryEvent(
 					kind: "message" as const,
 					key:
 						messageId ||
-						deterministicUuid(`${provider}:message:${providerEventId}`),
+						inboundIdentity("message", provider, providerEventId),
 				};
+	const legacyIdentity = redactOutboundWebhookData({
+		provider,
+		provider_event_id: providerEventId,
+	});
+	// Only an unredacted identity can be verified against an old record.
+	const verifiableLegacyIdentity =
+		legacyIdentity.provider === provider &&
+		legacyIdentity.provider_event_id === providerEventId;
 	return enqueueOutboundWebhookEvent(
 		{
-			id: deterministicUuid(`${provider}:event:${providerEventId}`),
+			id: inboundIdentity("event", provider, providerEventId),
 			type: toEventType(input.kind),
 			occurredAt: input.occurredAt,
 			source: "provider",
@@ -141,6 +177,18 @@ export async function ingestInboundDeliveryEvent(
 					: { subscriber_uuid: subscriberUuid }),
 			},
 		},
-		options,
+		{
+			...options,
+			...(verifiableLegacyIdentity
+				? {
+						convergeLegacyEvents: [
+							{
+								id: legacyInboundEventId(provider, providerEventId),
+								data: { provider, provider_event_id: providerEventId },
+							},
+						],
+					}
+				: {}),
+		},
 	);
 }

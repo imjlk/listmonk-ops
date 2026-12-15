@@ -281,6 +281,24 @@ dead-letter replay, and normalized provider delivery-event ingestion. Use
 leases before every bounded dispatch batch and retries transient tick failures
 with bounded exponential backoff. Normalized unsubscribe events require a
 subscriber UUID, and provider metadata is limited to 16 KiB.
+`ingestInboundDeliveryEvent()` derives the event id, and the fallback message
+key used when no `messageId` is given, by hashing the lowercased provider and
+the trimmed provider event id as separate fields. Each distinct pair gets its
+own id, even when a field contains a colon, and repeating a pair (in any
+provider casing) is a duplicate while its delivery is retained. Versions before
+0.15 joined the fields with `:event:` or `:message:`, so pairs such as
+`("mail", "one:event:two")` and `("mail:event:one", "two")` collided and the
+second was dropped. After an upgrade, a delivery queued under the old id still
+suppresses a retry of the same pair, but only when its stored `provider` and
+`provider_event_id` match, so a different pair that shared the old id is
+queued. That check runs in the file and Postgres stores; a custom
+`OutboundWebhookRepository` must honor the new `convergeLegacyEvents` enqueue
+option to get it. An old record whose identity cannot be verified (because a
+provider event id containing an email address was redacted, or a custom
+repository ignores the option) is not treated as a match, so a retry of that
+event may queue one more delivery. If that matters, drain or prune deliveries
+queued before the upgrade before you resume provider ingestion. Events without
+a `messageId` now get a different fallback `subject.key` than before.
 Event data, including provider metadata, is redacted before it is stored or
 delivered: credential, personal-data, and recipient-address keys in plural,
 camelCase, snake_case, or kebab-case spellings (for example `apiKeys`,

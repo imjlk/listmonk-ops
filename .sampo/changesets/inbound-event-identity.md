@@ -1,0 +1,5 @@
+---
+npm/@listmonk-ops/automation: minor (Fixed)
+---
+
+`ingestInboundDeliveryEvent()` no longer gives two different provider events the same id. The event id, and the fallback message key used when no `messageId` is given, now hash the lowercased provider and the provider event id as separate fields instead of joining them with `:event:` or `:message:`, so pairs such as `("mail", "one:event:two")` and `("mail:event:one", "two")` both reach the queue. Provider casing is still normalized. A delivery queued by an earlier version under the old id still suppresses a retry of the same pair in the file and Postgres stores, but only when its stored `provider` and `provider_event_id` match, so a distinct pair sharing the old id is no longer dropped; an old record whose identity cannot be verified (a redacted provider event id, or a custom repository that ignores the option) is not treated as a match. This adds the `convergeLegacyEvents` enqueue option for `enqueueOutboundWebhookEvent()` and `OutboundWebhookRepository.enqueue()`, and the `OutboundWebhookConvergeLegacyEvent` type. Events without a `messageId` get a different fallback `subject.key` than before.
