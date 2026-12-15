@@ -616,7 +616,11 @@ describe("Template check and resolve CLI and MCP parity", () => {
 			const failed = runCliTemplates(["resolve", "--map-file", mapPath], stateDirectory);
 			expect(failed.exitCode).toBe(1);
 			expect(failed.stdout).not.toContain('"messages"');
-			expect(`${failed.stdout}\n${failed.stderr}`).toContain('locale "de"');
+			// --format=json reports the failure as a JSON error object.
+			const failure = JSON.parse(
+				failed.stdout.slice(failed.stdout.indexOf("{")),
+			) as { error?: { message?: string } };
+			expect(failure.error?.message).toContain('message "welcome" locale "de"');
 		} finally {
 			try {
 				await deleteTemplates([en, fr]);
