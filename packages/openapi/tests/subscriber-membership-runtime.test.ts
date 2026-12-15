@@ -217,6 +217,16 @@ describe("Fetch subscriber membership reconciliation", () => {
 		}
 	});
 
+	test("reports a refused redirect on a membership write as an HTTP status", async () => {
+		const f = fixture();
+		f.hooks.response = (request) => request.method === "PUT"
+			? new Response(null, { status: 302, headers: { Location: "https://evil.example/api" } })
+			: undefined;
+		const error = await reconcileSubscriberMembership(f.input).catch((cause: unknown) => cause);
+		expect(error).toMatchObject({ code: "request_failed", reason: "http_error", status: 302 });
+		expect(f.calls.filter((call) => call.method === "PUT")).toHaveLength(1);
+	});
+
 	test("does not treat a positive acknowledgement as proof of membership", async () => {
 		const f = fixture();
 		f.hooks.response = (request) => request.method === "PUT" ? Response.json({ data: true }) : undefined;

@@ -708,14 +708,20 @@ function normalizeRuntimeResponseBody(
 		const requestUrl = request instanceof Request
 			? request.url
 			: String(request);
+		// An opaque or already followed redirect hides where the request went,
+		// so it stays a transport failure without a status.
 		if (
-			(response.status >= 300 && response.status < 400) ||
+			response.type === "opaqueredirect" ||
 			response.redirected ||
 			(response.url && response.url !== requestUrl)
 		) {
 			void response.body?.cancel().catch(() => undefined);
 			throw new TypeError();
 		}
+		// Any other non-success status, including a visible 3xx under
+		// `redirect: "manual"`, keeps its status and drops its body and Location.
+		// A refused redirect is then an HTTP error, not a connection failure that
+		// a caller might retry by replaying a write.
 		if (!response.ok) {
 			void response.body?.cancel().catch(() => undefined);
 			return new Response(null, { status: response.status });
@@ -747,7 +753,10 @@ async function readBoundedAcknowledgementBody(
 	if (response.body === null) return "";
 
 	const reader = response.body.getReader();
-	const decoder = new TextDecoder();
+	// Damaged bytes must not be replaced with U+FFFD and read as a valid
+	// acknowledgement: a fatal decoder rejects them (and a truncated final
+	// character), which the caller maps to an unreadable response.
+	const decoder = new TextDecoder("utf-8", { fatal: true });
 	let removeAbortListener: (() => void) | undefined;
 	const interruption =
 		signal === undefined
