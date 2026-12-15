@@ -31,6 +31,7 @@ import {
 	toErrorMessage,
 } from "../lib/command-utils";
 import { getListmonkClient, resolveListmonkSession } from "../lib/listmonk";
+import { expandTemplateManifestFiles } from "../lib/template-manifest-files";
 
 type TemplatesOutput = Pick<
 	typeof OutputUtils,
@@ -341,11 +342,17 @@ export async function handleReconcileTemplateManifestCommand({
 		)) {
 			throw new Error("Template manifest must contain a JSON object");
 		}
+		// Resolve body_file and body_source_file references, and check every
+		// entry, before contacting Listmonk.
+		const manifest = await expandTemplateManifestFiles(
+			parsed as Record<string, unknown>,
+			flags["manifest-file"],
+		);
 		const client = await getListmonkClient(args);
 		await renderReconcileTemplateManifest(
 			{ client, output: getOutput() },
 			{
-				...parsed,
+				...manifest,
 				dry_run: flags["dry-run"],
 			},
 		);

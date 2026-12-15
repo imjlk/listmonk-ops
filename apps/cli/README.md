@@ -118,6 +118,34 @@ duplicates fail closed and the complete manifest is planned before the first
 write. Listmonk does not provide a multi-template transaction, so retry the
 same desired state after inspecting any partial failure.
 
+In the CLI, an entry can load its `body` or `body_source` from a file with
+`body_file` or `body_source_file`, so HTML and editor source stay reviewable
+under version control:
+
+```json
+{
+	"schema_version": 1,
+	"templates": [
+		{
+			"name": "Welcome",
+			"type": "tx",
+			"subject": "Welcome",
+			"body_file": "html/welcome.html"
+		}
+	]
+}
+```
+
+Paths are relative to the manifest's directory, so the manifest works from any
+working directory. The file text is sent unchanged, including trailing newlines
+and template expressions. The CLI rejects absolute paths, paths that leave the
+manifest directory through `..` or a symlink, missing or unreadable files,
+non-UTF-8 files, and an entry that sets both `body` and `body_file` (or
+`body_source` and `body_source_file`). It checks every entry before it contacts
+Listmonk, and errors name the entry and field without printing file contents.
+Referenced files may total at most 1 MiB, and the 500-entry and 1 MiB payload
+limits apply to the expanded manifest. MCP clients keep sending inline content.
+
 Versioned user-role manifests use the same normalized 1 MiB payload limit and
 500-role cap. The command plans by default, never manages the protected Super
 Admin role (ID 1), and returns only role names, actions, and apply state:
