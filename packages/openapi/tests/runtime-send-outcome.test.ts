@@ -250,7 +250,22 @@ describe("transactional completion hook", () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(error.code).toBe("timed_out");
 		expect(completions).toHaveLength(1);
-		expect(completions[0]).toMatchObject({ code: "timed_out", sendOutcome: "unknown" });
+		expect(completions[0]).toMatchObject({ code: "timed_out", sendOutcome: "unknown", status: 200 });
+		expect(error.status).toBeUndefined();
+	});
+
+	test("reports the received status and request ID when the body stalls", async () => {
+		const { client } = runtimeClient(
+			async () =>
+				new Response(new ReadableStream({ start() {} }), {
+					headers: { "X-Request-ID": "req-1" },
+				}),
+		);
+		const { completions, onComplete } = recorder();
+		await failure(sendExternalTransactionalEmail({ client, ...message, onComplete, timeoutMs: 20 }));
+		expect(completions).toEqual([
+			expect.objectContaining({ code: "timed_out", status: 200, requestId: "req-1", sendOutcome: "unknown" }),
+		]);
 	});
 
 	test("ignores unsafe or redirected request IDs", async () => {

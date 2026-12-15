@@ -454,6 +454,7 @@ export async function sendExternalTransactionalEmail(
 	const tracker: TransactionalSendTracker = {
 		fetchStarted: false,
 		requestId: undefined,
+		responseStatus: undefined,
 		settled: false,
 	};
 	let onComplete: ExternalTransactionalEmailInput["onComplete"];
@@ -484,9 +485,12 @@ export async function sendExternalTransactionalEmail(
 	} catch (error: unknown) {
 		tracker.settled = true;
 		const failure = withSendOutcome(error, tracker);
+		// A timeout or abort while reading the body has no error status, but a
+		// response was received; report its status to the hook.
+		const completionStatus = failure.status ?? tracker.responseStatus;
 		notifyTransactionalCompletion(onComplete, {
 			code: failure.code,
-			...(failure.status === undefined ? {} : { status: failure.status }),
+			...(completionStatus === undefined ? {} : { status: completionStatus }),
 			...(failure.sendOutcome === undefined
 				? {}
 				: { sendOutcome: failure.sendOutcome }),
@@ -501,6 +505,8 @@ interface TransactionalSendTracker {
 	/** Set immediately before this call invokes the caller's Fetch. */
 	fetchStarted: boolean;
 	requestId: string | undefined;
+	/** Status of a received, non-redirect response of the configured origin. */
+	responseStatus: number | undefined;
 	/** Once set, a late generated request can no longer reach Fetch. */
 	settled: boolean;
 }
@@ -893,6 +899,7 @@ function normalizeRuntimeResponseBody(
 			(response.status < 300 || response.status >= 400)
 		) {
 			tracker.requestId = readRequestId(response);
+			tracker.responseStatus = response.status;
 		}
 		if (!response.ok) {
 			void response.body?.cancel().catch(() => undefined);
