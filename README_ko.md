@@ -210,6 +210,14 @@ URL은 거부됩니다. 쿼리 파라미터 이름은 libpq를 따릅니다. `ho
 1 MiB로 제한하고 결과에서 template body를 제외하며 명시적 확인을 요구합니다.
 CLI 실제 적용에는 `--no-dry-run --confirm`을 사용합니다.
 
+릴리스 점검에는 `listmonk-cli templates check`와
+`listmonk_check_template_manifest` MCP 도구를 사용합니다. manifest를 서버와
+읽기 전용으로 비교하고, 달라진 관리 필드의 이름만 보고합니다(값은 출력하지
+않음). CLI는 일치하면 0, drift가 있으면 2, 점검 자체가 실패하면 1로 종료합니다.
+`listmonk-cli templates resolve`와 `listmonk_resolve_template_map`은 메시지/로케일별
+정확한 `tx` template 이름을 선택한 환경의 ID로 바꿉니다. 누락, 중복, 잘못된
+타입이 하나라도 있으면 전체가 실패합니다.
+
 Listmonk는 여러 template을 묶는 transaction을 제공하지 않습니다. 앞선 항목이
 성공한 뒤 apply가 실패하면 `TemplateManifestApplyError`가 실패한 template과 이미
 완료된 결과를 제공합니다. Shared surface 오류는 완료된 항목의 이름, action,
@@ -955,6 +963,8 @@ listmonk-cli templates preview --id 3
 listmonk-cli templates reconcile --manifest-file ./templates.json --confirm
 listmonk-cli templates reconcile --manifest-file ./templates.json \
   --no-dry-run --confirm
+listmonk-cli templates check --manifest-file ./templates.json --format json
+listmonk-cli templates resolve --map-file ./locales.json --format json
 
 listmonk-cli user-roles reconcile --manifest-file ./roles.json --confirm
 listmonk-cli user-roles reconcile --manifest-file ./roles.json \

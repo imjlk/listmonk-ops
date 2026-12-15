@@ -73,6 +73,8 @@ export type OperationSpecVerb =
 	| "replay"
 	| "reset"
 	| "validate"
+	| "check"
+	| "resolve"
  | "simulate"
 	| "enroll"
 	| "resume"

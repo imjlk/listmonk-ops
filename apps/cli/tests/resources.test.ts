@@ -25,7 +25,9 @@ import {
 	type SubscribersCliContext,
 } from "../src/commands/subscribers";
 import {
+	renderCheckTemplateManifest,
 	renderReconcileTemplateManifest,
+	renderResolveTemplateLocaleMap,
 	renderSetDefaultTemplate,
 	renderUpdateTemplate,
 	type TemplatesCliContext,
@@ -311,6 +313,57 @@ describe("campaign, subscriber, template, and media CLI actions", () => {
 		expect(cliContext.output.success).toHaveBeenCalledWith(
 			"Template manifest applied: 1 changed, 0 unchanged",
 		);
+	});
+
+	test("checks template manifests and resolves locale maps without writes", async () => {
+		const list = mock(async () => ({
+			data: {
+				results: [
+					{ id: 31, name: "Welcome EN", type: "tx" },
+					{ id: 32, name: "Welcome FR", type: "tx" },
+				],
+				total: 2,
+			},
+		}));
+		const getById = mock(async ({ path }: { path: { id: number } }) => ({
+			data: { id: path.id, name: "Welcome EN", type: "tx", subject: "Hello", body: "<p>Hi</p>" },
+		}));
+		const create = mock(async () => {
+			throw new Error("check must not write");
+		});
+		const cliContext = {
+			client: { template: { list, getById, create } } as unknown as Pick<ListmonkClient, "template">,
+			output: output(),
+		} satisfies TemplatesCliContext;
+
+		const entry = { name: "Welcome EN", type: "tx", subject: "Hello", body: "<p>Hi</p>" };
+		expect(await renderCheckTemplateManifest(cliContext, { schema_version: 1, templates: [entry] })).toBe(false);
+		expect(cliContext.output.json).toHaveBeenLastCalledWith({
+			drift: false,
+			results: [{ name: "Welcome EN", action: "unchanged", changed_fields: [] }],
+		});
+		expect(
+			await renderCheckTemplateManifest(cliContext, {
+				schema_version: 1,
+				templates: [{ ...entry, subject: "Changed" }],
+			}),
+		).toBe(true);
+		expect(cliContext.output.json).toHaveBeenLastCalledWith({
+			drift: true,
+			results: [{ name: "Welcome EN", action: "update", changed_fields: ["subject"] }],
+		});
+		await expect(
+			renderCheckTemplateManifest(cliContext, { schema_version: 1, templates: [entry], dry_run: false }),
+		).rejects.toThrow("no apply controls");
+		expect(create).not.toHaveBeenCalled();
+
+		await renderResolveTemplateLocaleMap(cliContext, {
+			locales: ["en", "fr"],
+			messages: { welcome: { en: "Welcome EN", fr: "Welcome FR" } },
+		});
+		expect(cliContext.output.json).toHaveBeenLastCalledWith({
+			messages: { welcome: { en: 31, fr: 32 } },
+		});
 	});
 
 	test("lists and deletes media through shared operations", async () => {

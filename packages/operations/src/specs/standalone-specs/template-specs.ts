@@ -10,6 +10,10 @@ import {
 	templateDeleteOutputContract,
 	templateManifestReconcileInputContract,
 	templateManifestReconcileOutputContract,
+	templateManifestCheckInputContract,
+	templateManifestCheckOutputContract,
+	templateLocaleMapInputContract,
+	templateLocaleMapOutputContract,
 	templateRecordContract,
 } from "../contract-schemas";
 
@@ -376,4 +380,119 @@ export function bindTemplatesSetDefaultOperationSpec(): typeof templatesSetDefau
 
 export function bindTemplatesReconcileOperationSpec(): typeof templatesReconcileOperationSpec {
 	return templatesReconcileOperationSpec;
+}
+
+export const templatesCheckOperationSpec = defineOperationSpec({
+	id: "templates.check",
+	resource: "template",
+	verb: "check",
+	title: "Check template manifest",
+	description:
+		"Compare a versioned template manifest with exact-name Listmonk templates and report which managed fields differ, without writing anything",
+	contract: {
+		input: templateManifestCheckInputContract,
+		output: templateManifestCheckOutputContract,
+	},
+	effects: [{ kind: "read", resource: "template" }],
+	policy: {
+		confirmation: "never",
+		audit: "optional",
+		dryRun: false,
+	},
+	retry: {
+		kind: "safe",
+		reason: "The check only reads templates and compares them with the manifest.",
+	},
+	agent: {
+		useWhen: [
+			"A release check must know whether a template manifest would change anything and which fields differ.",
+		],
+		avoidWhen: [
+			"The manifest should be applied — use templates.reconcile.",
+			"Field values are needed — the check reports field names only.",
+		],
+		prerequisites: [],
+		verifyWith: [],
+		related: ["templates.reconcile", "templates.resolve"],
+		retryGuidance: "Retry transient read failures with bounded backoff.",
+	},
+	projection: {
+		mcpName: "listmonk_check_template_manifest",
+		openWorld: true,
+		graph: {
+			descriptorNode:
+				"packages/operations/src/specs/standalone-specs/template-specs.ts#templatesCheckOperationSpec:variable",
+			bindingNode:
+				"packages/operations/src/specs/standalone-specs/template-specs.ts#bindTemplatesCheckOperationSpec:function",
+			runtimeDefinitionNode:
+				"packages/operations/src/templates.ts#checkTemplateManifestOperation:variable",
+			invokerNode:
+				"packages/operations/src/templates.ts#invokeCheckTemplateManifestOperation:function",
+			executorNode:
+				"packages/operations/src/templates.ts#executeTemplateManifestCheck:function",
+		},
+	},
+	stability: "stable",
+	since: "0.24.0",
+});
+
+export function bindTemplatesCheckOperationSpec(): typeof templatesCheckOperationSpec {
+	return templatesCheckOperationSpec;
+}
+
+export const templatesResolveOperationSpec = defineOperationSpec({
+	id: "templates.resolve",
+	resource: "template",
+	verb: "resolve",
+	title: "Resolve template locale map",
+	description:
+		"Resolve declared message and locale template names to exact, unique tx template IDs for the selected target, without writing anything",
+	contract: {
+		input: templateLocaleMapInputContract,
+		output: templateLocaleMapOutputContract,
+	},
+	effects: [{ kind: "read", resource: "template" }],
+	policy: {
+		confirmation: "never",
+		audit: "optional",
+		dryRun: false,
+	},
+	retry: {
+		kind: "safe",
+		reason: "The resolution only reads the template list.",
+	},
+	agent: {
+		useWhen: [
+			"An application needs a message/locale to template ID table for one environment after provisioning.",
+		],
+		avoidWhen: [
+			"Language fallback is wanted — a missing translation fails instead of falling back.",
+		],
+		prerequisites: [],
+		verifyWith: [],
+		related: ["templates.check", "templates.reconcile"],
+		retryGuidance: "Retry transient read failures with bounded backoff.",
+	},
+	projection: {
+		mcpName: "listmonk_resolve_template_map",
+		openWorld: true,
+		graph: {
+			descriptorNode:
+				"packages/operations/src/specs/standalone-specs/template-specs.ts#templatesResolveOperationSpec:variable",
+			bindingNode:
+				"packages/operations/src/specs/standalone-specs/template-specs.ts#bindTemplatesResolveOperationSpec:function",
+			runtimeDefinitionNode:
+				"packages/operations/src/templates.ts#resolveTemplateLocaleMapOperation:variable",
+			invokerNode:
+				"packages/operations/src/templates.ts#invokeResolveTemplateLocaleMapOperation:function",
+			executorNode:
+				"packages/operations/src/templates.ts#resolveTemplateLocaleMap:function",
+		},
+	},
+	stability: "stable",
+	since: "0.24.0",
+});
+
+export function bindTemplatesResolveOperationSpec(): typeof templatesResolveOperationSpec {
+	return templatesResolveOperationSpec;
 }

@@ -124,6 +124,15 @@ Legacy tools that bypassed confirmation and audit were removed:
   1 MiB. `dry_run` defaults to `true`; pass `dry_run: false` and `confirm: true`
   to apply. Results omit template bodies and expose only names, actions, and
   apply state.
+- `listmonk_check_template_manifest` - Read-only comparison of the same inline
+  manifest with the server: `{ drift, results: [{ name, action, changed_fields }] }`.
+  Drift is a successful report. It takes no `dry_run` or confirmation, never
+  writes, and reports field names (`subject`, `body`, `body_source`), never values.
+- `listmonk_resolve_template_map` - Read-only resolution of
+  `{ locales, messages: { key: { locale: name } } }` to
+  `{ messages: { key: { locale: id } } }` against exact, unique `tx` template
+  names. Any missing, ambiguous, wrong-type or invalid entry fails the whole call
+  with the message and locale named; no partial map and no language fallback.
 
 ### User Roles
 

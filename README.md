@@ -212,6 +212,14 @@ cap manifests at 500 entries and 1 MiB of serialized payload, omit template
 bodies from results, and require explicit confirmation. Apply from the CLI
 with `--no-dry-run --confirm`.
 
+For release checks, `listmonk-cli templates check` and the
+`listmonk_check_template_manifest` MCP tool compare a manifest with the server
+read-only and report which managed fields differ (names only, never values);
+the CLI exits 0 on a match, 2 on drift and 1 on failure.
+`listmonk-cli templates resolve` and `listmonk_resolve_template_map` turn a
+message/locale map of exact `tx` template names into the IDs of the selected
+environment, failing as a whole on any missing, ambiguous or wrong-type entry.
+
 Listmonk does not provide a multi-template transaction. If an apply fails after
 earlier entries succeeded, `TemplateManifestApplyError` identifies the failed
 template. Shared surface errors expose the completed entries as body-free
@@ -976,6 +984,8 @@ listmonk-cli templates preview --id 3
 listmonk-cli templates reconcile --manifest-file ./templates.json --confirm
 listmonk-cli templates reconcile --manifest-file ./templates.json \
   --no-dry-run --confirm
+listmonk-cli templates check --manifest-file ./templates.json --format json
+listmonk-cli templates resolve --map-file ./locales.json --format json
 
 listmonk-cli user-roles reconcile --manifest-file ./roles.json --confirm
 listmonk-cli user-roles reconcile --manifest-file ./roles.json \

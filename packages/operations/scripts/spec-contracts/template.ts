@@ -141,6 +141,50 @@ export interface TemplateManifestReconcileOutput {
 	results: TemplateReconcileSummary[];
 }
 
+/** Read-only manifest comparison input: the manifest only, with no apply controls. */
+export interface TemplateManifestCheckInput {
+	schema_version: 1;
+	templates: TemplateManifestEntry[] &
+		tags.MinItems<1> &
+		tags.MaxItems<500>;
+}
+
+/** A managed template field whose value differs; values are never reported. */
+export type TemplateManagedField = "subject" | "body" | "body_source";
+
+export interface TemplateCheckSummary {
+	name: NonEmptyString & tags.MaxLength<120>;
+	action: TemplateReconcileAction;
+	/** Fields that differ (update) or would be set (create); empty when unchanged. */
+	changed_fields: TemplateManagedField[];
+}
+
+export interface TemplateManifestCheckOutput {
+	/** True when at least one entry would be created or updated. */
+	drift: boolean;
+	results: TemplateCheckSummary[];
+}
+
+/** Locale lookup table input: explicit names per message key and locale. */
+export interface TemplateLocaleMapInput {
+	locales: Array<
+		string & tags.Pattern<"^[A-Za-z0-9_-]{1,35}$">
+	> &
+		tags.MinItems<1> &
+		tags.MaxItems<50> &
+		tags.UniqueItems;
+	/** Message keys map each declared locale to an exact tx template name. */
+	messages: Record<
+		string,
+		Record<string, TrimmedNonEmptyString & tags.MaxLength<120>>
+	>;
+}
+
+export interface TemplateLocaleMapOutput {
+	/** Message key, then locale, to a tx template ID; keys are sorted. */
+	messages: Record<string, Record<string, ResourceId>>;
+}
+
 export interface TemplateRegistrySyncInput {
 	template_id?: ResourceId;
 	template_ids?: ResourceId[];

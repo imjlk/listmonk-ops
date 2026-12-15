@@ -194,6 +194,8 @@ describe("email operations specification", () => {
 			"templates.delete",
 			"templates.set-default",
 			"templates.preview",
+			"templates.check",
+			"templates.resolve",
 			"lists.create",
 			"lists.update",
 			"lists.delete",
@@ -268,8 +270,8 @@ describe("email operations specification", () => {
 
 	test("models every public shared operation with governed contracts", () => {
 		const operationIds = emailOperationsSpec.operations.map(({ id }) => id);
-		expect(operationIds).toHaveLength(141);
-		expect(new Set(operationIds).size).toBe(141);
+		expect(operationIds).toHaveLength(143);
+		expect(new Set(operationIds).size).toBe(143);
 		expect(
 			runtimeOperationContractIds.every((operationId) =>
 				operationIds.includes(operationId),
@@ -279,7 +281,7 @@ describe("email operations specification", () => {
 			emailOperationsSpec.operations.filter(
 				(operation) => operation.stability === "stable",
 			),
-		).toHaveLength(137);
+		).toHaveLength(139);
 		expect(coreReadOperationSpecs).toHaveLength(10);
 		expect(
 			coreReadOperationSpecs.every(

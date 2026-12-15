@@ -443,3 +443,186 @@ describe("Template manifest CLI and MCP parity", () => {
 		}
 	});
 });
+
+function runCliTemplates(args: string[], stateDirectory: string): CliResult {
+	const result = Bun.spawnSync(
+		["bun", CLI_ENTRY, "templates", ...args, "--format=json"],
+		{
+			cwd: CLI_DIRECTORY,
+			env: {
+				...process.env,
+				BUN_FORCE_COLOR: "0",
+				LISTMONK_API_URL: TEST_CONFIG.baseUrl,
+				LISTMONK_USERNAME: TEST_CONFIG.username,
+				LISTMONK_API_TOKEN: resolveCliE2eCredential(TEST_CONFIG),
+				LISTMONK_OPS_AUDIT_STORE: join(stateDirectory, "operation-audit.json"),
+				LISTMONK_OPS_WEBHOOK_STORE: join(
+					stateDirectory,
+					"outbound-webhooks.json",
+				),
+				LISTMONK_OPS_WEBHOOK_DATABASE_URL: "",
+			},
+			stdout: "pipe",
+			stderr: "pipe",
+		},
+	);
+	return {
+		exitCode: result.exitCode,
+		stdout: result.stdout.toString().trim(),
+		stderr: result.stderr.toString().trim(),
+	};
+}
+
+function parseCliJson<T>(result: CliResult): T {
+	const jsonStart = result.stdout.indexOf("{");
+	if (jsonStart < 0) {
+		throw new Error(
+			`CLI did not return JSON (exit ${result.exitCode}): ${result.stdout}\n${result.stderr}`,
+		);
+	}
+	return JSON.parse(result.stdout.slice(jsonStart)) as T;
+}
+
+type TemplateCheckReport = {
+	drift: boolean;
+	results: Array<{ name: string; action: string; changed_fields: string[] }>;
+};
+
+describe("Template check and resolve CLI and MCP parity", () => {
+	const { client, utils } = createMCPTestSuite();
+
+	async function applyManifest(templates: unknown[]): Promise<void> {
+		utils.assertSuccess(
+			await client.callTool("listmonk_reconcile_template_manifest", {
+				schema_version: 1,
+				templates,
+				dry_run: false,
+				confirm: true,
+			}),
+			"Failed to apply the fixture manifest",
+		);
+	}
+
+	async function templateIdsByName(): Promise<Map<string, number>> {
+		const templates = utils.assertSuccess<{ results?: Array<TemplateSummary & { name?: string }> }>(
+			await client.callTool("listmonk_get_templates", { page: 1, per_page: 500, no_body: true }),
+			"Failed to list templates",
+		);
+		return new Map((templates.results ?? []).map((template) => [template.name ?? "", template.id]));
+	}
+
+	async function deleteTemplates(names: string[]): Promise<void> {
+		const ids = await templateIdsByName();
+		for (const name of names) {
+			const id = ids.get(name);
+			if (id === undefined) continue;
+			utils.assertSuccess(
+				await client.callTool("listmonk_delete_template", { id, confirm: true }),
+				"Failed to delete a check/resolve fixture template",
+			);
+		}
+	}
+
+	test("checks a match, a missing entry and a subject-only edit without writing", async () => {
+		const stateDirectory = await mkdtemp(join(tmpdir(), "listmonk-ops-template-check-e2e-"));
+		const manifestPath = join(stateDirectory, "templates.json");
+		const name = buildTestName("template-check");
+		const missing = buildTestName("template-check-missing");
+		const entry = { name, type: "tx", subject: "Subject value one", body: "<p>Body value {{ .Tx.Data.code }}</p>" };
+		const check = async (templates: unknown[]) => {
+			const manifest = { schema_version: 1, templates };
+			await writeFile(manifestPath, JSON.stringify(manifest), "utf8");
+			const cli = runCliTemplates(["check", "--manifest-file", manifestPath], stateDirectory);
+			const mcp = utils.assertSuccess<TemplateCheckReport>(
+				await client.callTool("listmonk_check_template_manifest", manifest),
+				"Failed to check the template manifest through MCP",
+			);
+			const report = parseCliJson<TemplateCheckReport>(cli);
+			expect(report).toEqual(mcp);
+			for (const value of ["Subject value", "Body value", "<p>"]) {
+				expect(cli.stdout).not.toContain(value);
+				expect(JSON.stringify(mcp)).not.toContain(value);
+			}
+			return { exitCode: cli.exitCode, report };
+		};
+
+		try {
+			await applyManifest([entry]);
+			expect(await check([entry])).toEqual({
+				exitCode: 0,
+				report: { drift: false, results: [{ name, action: "unchanged", changed_fields: [] }] },
+			});
+			expect(await check([entry, { ...entry, name: missing }])).toEqual({
+				exitCode: 2,
+				report: {
+					drift: true,
+					results: [
+						{ name, action: "unchanged", changed_fields: [] },
+						{ name: missing, action: "create", changed_fields: ["subject", "body"] },
+					],
+				},
+			});
+			expect(await check([{ ...entry, subject: "Subject value two" }])).toEqual({
+				exitCode: 2,
+				report: { drift: true, results: [{ name, action: "update", changed_fields: ["subject"] }] },
+			});
+			// The check never writes: the missing entry stays missing and the
+			// subject edit was not applied.
+			expect((await templateIdsByName()).has(missing)).toBe(false);
+			expect(await check([entry])).toMatchObject({ exitCode: 0 });
+
+			const failed = runCliTemplates(["check", "--manifest-file", join(stateDirectory, "absent.json")], stateDirectory);
+			expect(failed.exitCode).toBe(1);
+		} finally {
+			try {
+				await deleteTemplates([name, missing]);
+			} finally {
+				await rm(stateDirectory, { recursive: true, force: true });
+			}
+		}
+	});
+
+	test("resolves a locale map to tx template IDs and fails without a partial map", async () => {
+		const stateDirectory = await mkdtemp(join(tmpdir(), "listmonk-ops-template-resolve-e2e-"));
+		const mapPath = join(stateDirectory, "locales.json");
+		const en = buildTestName("template-resolve-en");
+		const fr = buildTestName("template-resolve-fr");
+		const body = "<p>{{ .Tx.Data.code }}</p>";
+		try {
+			await applyManifest([
+				{ name: en, type: "tx", subject: "Welcome", body },
+				{ name: fr, type: "tx", subject: "Bienvenue", body },
+			]);
+			const ids = await templateIdsByName();
+			const map = { locales: ["en", "fr"], messages: { welcome: { en, fr } } };
+			await writeFile(mapPath, JSON.stringify(map), "utf8");
+			const cli = runCliTemplates(["resolve", "--map-file", mapPath], stateDirectory);
+			expect(cli.exitCode).toBe(0);
+			const resolved = parseCliJson<{ messages: Record<string, Record<string, number>> }>(cli);
+			expect(resolved).toEqual({ messages: { welcome: { en: ids.get(en)!, fr: ids.get(fr)! } } });
+			expect(
+				utils.assertSuccess<{ messages: Record<string, Record<string, number>> }>(
+					await client.callTool("listmonk_resolve_template_map", map),
+					"Failed to resolve the template map through MCP",
+				),
+			).toEqual(resolved);
+			expect(cli.stdout).not.toContain("Bienvenue");
+
+			await writeFile(
+				mapPath,
+				JSON.stringify({ locales: ["en", "fr", "de"], messages: { welcome: { en, fr, de: `${en}-missing` } } }),
+				"utf8",
+			);
+			const failed = runCliTemplates(["resolve", "--map-file", mapPath], stateDirectory);
+			expect(failed.exitCode).toBe(1);
+			expect(failed.stdout).not.toContain('"messages"');
+			expect(`${failed.stdout}\n${failed.stderr}`).toContain('locale "de"');
+		} finally {
+			try {
+				await deleteTemplates([en, fr]);
+			} finally {
+				await rm(stateDirectory, { recursive: true, force: true });
+			}
+		}
+	});
+});

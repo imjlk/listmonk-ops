@@ -196,7 +196,7 @@ describe("operation catalog MCP adapter", () => {
 			"auditRequired",
 			"dryRunSupported",
 		]);
-		expect(mcpOperationCatalog.entries).toHaveLength(141);
+		expect(mcpOperationCatalog.entries).toHaveLength(143);
 		expect(listMcpOperationCatalogSummaries("ops")).toHaveLength(11);
 		expect(listMcpOperationCatalogSummaries("media")).toHaveLength(4);
 		expect(listMcpOperationCatalogSummaries("bounces")).toHaveLength(6);

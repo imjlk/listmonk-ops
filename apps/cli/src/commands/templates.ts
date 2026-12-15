@@ -11,7 +11,9 @@ import {
 	invokeDeleteTemplateOperation,
 	invokeGetTemplateOperation,
 	invokeGetTemplatesOperation,
+	invokeCheckTemplateManifestOperation,
 	invokeReconcileTemplateManifestOperation,
+	invokeResolveTemplateLocaleMapOperation,
 	invokeSetDefaultTemplateOperation,
 	invokePreviewTemplateOperation,
 	invokeUpdateTemplateOperation,
@@ -315,6 +317,108 @@ export async function handleSetDefaultTemplateCommand({
 	}
 }
 
+/**
+ * Read a manifest file and resolve its body_file and body_source_file
+ * references, checking every entry before Listmonk is contacted.
+ */
+async function loadTemplateManifestFile(
+	path: string,
+): Promise<Record<string, unknown>> {
+	const file = Bun.file(path);
+	if (!(await file.exists())) {
+		throw new Error(`File not found: ${path}`);
+	}
+	if (file.size > MAX_TEMPLATE_MANIFEST_BYTES) {
+		throw new Error(
+			`Template manifest exceeds the ${MAX_TEMPLATE_MANIFEST_BYTES}-byte limit`,
+		);
+	}
+	const parsed = parseJson<unknown>(await file.text(), "template manifest");
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+		throw new Error("Template manifest must contain a JSON object");
+	}
+	return expandTemplateManifestFiles(parsed as Record<string, unknown>, path);
+}
+
+/** Exit code for a completed check that found drift; failures exit 1. */
+export const TEMPLATE_CHECK_DRIFT_EXIT_CODE = 2;
+
+export async function renderCheckTemplateManifest(
+	context: TemplatesCliContext,
+	input: unknown,
+): Promise<boolean> {
+	const result = await invokeCheckTemplateManifestOperation(context, input);
+	const changed = result.results.filter(({ action }) => action !== "unchanged");
+	context.output.info(
+		result.drift
+			? `Template manifest drift: ${changed.length} of ${result.results.length} entries would change`
+			: `Template manifest matches: ${result.results.length} entries unchanged`,
+	);
+	context.output.json(result);
+	return result.drift;
+}
+
+export async function handleCheckTemplateManifestCommand({
+	flags,
+	...args
+}: HandlerArgs<{ "manifest-file": string }>): Promise<void> {
+	let drift: boolean;
+	try {
+		const manifest = await loadTemplateManifestFile(flags["manifest-file"]);
+		const client = await getListmonkClient(args);
+		drift = await renderCheckTemplateManifest(
+			{ client, output: getOutput() },
+			manifest,
+		);
+	} catch (error) {
+		throw createTemplateCommandError(
+			"Failed to check template manifest",
+			error,
+		);
+	}
+	// 0 = match, 2 = drift, 1 = the check itself failed (thrown above).
+	if (drift) process.exitCode = TEMPLATE_CHECK_DRIFT_EXIT_CODE;
+}
+
+/** Upper bound for a locale map file; the map holds names only. */
+export const MAX_TEMPLATE_LOCALE_MAP_BYTES = 256 * 1024;
+
+export async function renderResolveTemplateLocaleMap(
+	context: TemplatesCliContext,
+	input: unknown,
+): Promise<void> {
+	const result = await invokeResolveTemplateLocaleMapOperation(context, input);
+	context.output.json(result);
+}
+
+export async function handleResolveTemplateLocaleMapCommand({
+	flags,
+	...args
+}: HandlerArgs<{ "map-file": string }>): Promise<void> {
+	try {
+		const file = Bun.file(flags["map-file"]);
+		if (!(await file.exists())) {
+			throw new Error(`File not found: ${flags["map-file"]}`);
+		}
+		if (file.size > MAX_TEMPLATE_LOCALE_MAP_BYTES) {
+			throw new Error(
+				`Template locale map exceeds the ${MAX_TEMPLATE_LOCALE_MAP_BYTES}-byte limit`,
+			);
+		}
+		const parsed = parseJson<unknown>(await file.text(), "template locale map");
+		const client = await getListmonkClient(args);
+		await renderResolveTemplateLocaleMap(
+			{ client, output: getOutput() },
+			parsed,
+		);
+	} catch (error) {
+		throw createTemplateCommandError(
+			"Failed to resolve template locale map",
+			error,
+		);
+	}
+}
+
 type ReconcileCommandFlags = {
 	"manifest-file": string;
 	"dry-run": boolean;
@@ -327,27 +431,7 @@ export async function handleReconcileTemplateManifestCommand({
 	try {
 		// defineCommand enforces the operation's destructive safety metadata and
 		// global --confirm flag before this handler can read or apply a manifest.
-		const file = Bun.file(flags["manifest-file"]);
-		if (!(await file.exists())) {
-			throw new Error(`File not found: ${flags["manifest-file"]}`);
-		}
-		if (file.size > MAX_TEMPLATE_MANIFEST_BYTES) {
-			throw new Error(
-				`Template manifest exceeds the ${MAX_TEMPLATE_MANIFEST_BYTES}-byte limit`,
-			);
-		}
-		const parsed = parseJson<unknown>(await file.text(), "template manifest");
-		if (typeof parsed !== "object" || parsed === null || Array.isArray(
-			parsed,
-		)) {
-			throw new Error("Template manifest must contain a JSON object");
-		}
-		// Resolve body_file and body_source_file references, and check every
-		// entry, before contacting Listmonk.
-		const manifest = await expandTemplateManifestFiles(
-			parsed as Record<string, unknown>,
-			flags["manifest-file"],
-		);
+		const manifest = await loadTemplateManifestFile(flags["manifest-file"]);
 		const client = await getListmonkClient(args);
 		await renderReconcileTemplateManifest(
 			{ client, output: getOutput() },
@@ -495,6 +579,32 @@ export default defineGroup({
 				}),
 			},
 			handler: handleReconcileTemplateManifestCommand,
+		}),
+		defineCommand({
+			name: "check",
+			operationId: "templates.check",
+			description:
+				"Compare a template manifest with Listmonk without writing (exit 0 match, 2 drift, 1 failure)",
+			options: {
+				"manifest-file": option(z.string().trim().min(1), {
+					description: "Path to a versioned template manifest JSON file",
+					fileType: "path",
+				}),
+			},
+			handler: handleCheckTemplateManifestCommand,
+		}),
+		defineCommand({
+			name: "resolve",
+			operationId: "templates.resolve",
+			description:
+				"Resolve a message/locale template name map to tx template IDs without writing",
+			options: {
+				"map-file": option(z.string().trim().min(1), {
+					description: "Path to a locale map JSON file",
+					fileType: "path",
+				}),
+			},
+			handler: handleResolveTemplateLocaleMapCommand,
 		}),
 	],
 });

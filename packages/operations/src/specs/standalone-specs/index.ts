@@ -66,6 +66,8 @@ import {
 	templatesSetDefaultOperationSpec,
 	templatesReconcileOperationSpec,
 	templatesPreviewOperationSpec,
+	templatesCheckOperationSpec,
+	templatesResolveOperationSpec,
 } from "./template-specs";
 import {
 	mediaDeleteOperationSpec,
@@ -116,6 +118,8 @@ export const standaloneOperationSpecs = [
 	templatesDeleteOperationSpec,
 	templatesSetDefaultOperationSpec,
 	templatesPreviewOperationSpec,
+	templatesCheckOperationSpec,
+	templatesResolveOperationSpec,
 	listsCreateOperationSpec,
 	listsUpdateOperationSpec,
 	listsDeleteOperationSpec,

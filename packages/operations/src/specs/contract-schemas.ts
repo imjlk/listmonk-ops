@@ -162,6 +162,10 @@ const contracts = generatedContractSchemas as unknown as Readonly<{
 	userRoleManifestReconcileOutputContract: NormalizedContractSchema;
 	templateManifestReconcileInputContract: NormalizedContractSchema;
 	templateManifestReconcileOutputContract: NormalizedContractSchema;
+	templateManifestCheckInputContract: NormalizedContractSchema;
+	templateManifestCheckOutputContract: NormalizedContractSchema;
+	templateLocaleMapInputContract: NormalizedContractSchema;
+	templateLocaleMapOutputContract: NormalizedContractSchema;
 	listCreateInputContract: NormalizedContractSchema;
 	listCreateOutputContract: NormalizedContractSchema;
 	listUpdateInputContract: NormalizedContractSchema;
@@ -491,6 +495,14 @@ export const templateManifestReconcileInputContract =
 	contracts.templateManifestReconcileInputContract;
 export const templateManifestReconcileOutputContract =
 	contracts.templateManifestReconcileOutputContract;
+export const templateManifestCheckInputContract =
+	contracts.templateManifestCheckInputContract;
+export const templateManifestCheckOutputContract =
+	contracts.templateManifestCheckOutputContract;
+export const templateLocaleMapInputContract =
+	contracts.templateLocaleMapInputContract;
+export const templateLocaleMapOutputContract =
+	contracts.templateLocaleMapOutputContract;
 export const listCreateInputContract = contracts.listCreateInputContract;
 export const listCreateOutputContract =
 	contracts.listCreateOutputContract;
