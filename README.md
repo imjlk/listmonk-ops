@@ -765,6 +765,10 @@ bun run ops:smoke
 bun run ops:smoke:full
 ```
 
+The [template release guide](docs/template-release.md) shows the whole flow
+from a manifest to a typed sender: `templates check`, this local test,
+`reconcile`, `resolve` and `defineTransactionalTemplate`.
+
 Test one transactional template with sample data before deploying it (local
 stack only):
 

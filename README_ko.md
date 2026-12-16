@@ -749,6 +749,10 @@ bun run ops:smoke
 bun run ops:smoke:full
 ```
 
+[Template 릴리스 가이드](docs/template-release_ko.md)는 manifest에서 typed sender까지
+전체 흐름(`templates check`, 이 로컬 테스트, `reconcile`, `resolve`,
+`defineTransactionalTemplate`)을 보여 줍니다.
+
 배포 전에 transactional template 하나를 샘플 데이터로 확인합니다(로컬 스택 전용):
 
 ```bash

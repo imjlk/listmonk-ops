@@ -452,6 +452,16 @@ describe("CLI contract", () => {
 		expect(result.exitCode).toBe(0);
 		expect(result.output).toMatch(/abtest create[^\n]*--confirm/);
 		expect(result.output).toMatch(/ops guard[^\n]*--confirm/);
+		expect(result.output).toMatch(/templates reconcile[^\n]*--no-dry-run --confirm/);
+	});
+
+	test("lists the read-only template release commands", () => {
+		const result = runCli(["examples"]);
+
+		expect(result.exitCode).toBe(0);
+		expect(result.output).toContain("listmonk-cli templates check --manifest-file");
+		expect(result.output).toContain("listmonk-cli templates resolve --map-file");
+		expect(result.output).toContain("docs/template-release.md");
 	});
 
 	test("accepts legacy explicit boolean values", () => {

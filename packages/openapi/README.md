@@ -358,7 +358,9 @@ Data the guard rejects, and a guard that throws, are `invalid_message` errors
 before any request (`sendOutcome: "not_started"`), without data values or the
 guard's exception text. Every other check of `sendExternalTransactionalEmail`
 still applies, even when the guard accepts everything. The guard is yours: the
-helper parses no template and loads no schema library.
+helper parses no template and loads no schema library. The
+[template release guide](../../docs/template-release.md) shows how to load the
+IDs from `listmonk-cli templates resolve` into such senders.
 
 Failed sends carry `sendOutcome` on the `ListmonkRuntimeError`, so a worker
 can choose a next step without guessing:

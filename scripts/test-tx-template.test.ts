@@ -1,5 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -183,6 +189,24 @@ describe("test:tx-template argument and input parsing", () => {
 			loadTxEntry({ schema_version: 1, templates: [{ name: "W", type: "tx", subject: "S", body: "x", body_file: "welcome.html" }] }, "W", manifestPath),
 		).rejects.toThrow();
 		await expect(loadTxEntry(fileManifest, "Missing", manifestPath)).rejects.toThrow("no entry");
+	});
+
+	test("accepts the manifest and fixture from docs/template-release.md", async () => {
+		const guide = readFileSync(join(import.meta.dir, "../docs/template-release.md"), "utf8");
+		const blocks = [...guide.matchAll(/```json\n([\s\S]*?)```/gu)].map((match) => JSON.parse(match[1]!));
+		const guideManifest = blocks.find((block) => "schema_version" in block);
+		const guideFixture = blocks.find((block) => "data" in block && "expect" in block);
+		const directory = mkdtempSync(join(tmpdir(), "tx-template-guide-"));
+		try {
+			mkdirSync(join(directory, "html"));
+			writeFileSync(join(directory, "html/welcome-en.html"), "<p>Hello {{ .Tx.Data.name }}</p>\n");
+			writeFileSync(join(directory, "html/welcome-fr.html"), "<p>Bonjour {{ .Tx.Data.name }}</p>\n");
+			const entry = await loadTxEntry(guideManifest, "Welcome EN", join(directory, "templates.json"));
+			expect(entry.subject).toBe("Welcome");
+			expect(parseFixture(guideFixture).expect.subject).toBe(entry.subject);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
 	});
 
 	test("parses fixtures and names failed checks without values", () => {
