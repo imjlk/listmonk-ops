@@ -146,8 +146,8 @@ describe("generated SDK errorBody option", () => {
 			fetch,
 		});
 		// A variable avoids the excess-property check for the request option.
-		const keep = { client: discarding, body: { template_id: 1 }, errorBody: "auto" };
-		const drop = { client: keeping, body: { template_id: 1 }, errorBody: "discard" };
+		const keep = { client: discarding, body: { template_id: 1 }, errorBody: "auto" as const };
+		const drop = { client: keeping, body: { template_id: 1 }, errorBody: "discard" as const };
 
 		expect((await transactWithSubscriber(keep)).error).toBe("detail");
 		expect((await transactWithSubscriber(drop)).error).toEqual({ status: 500 });
