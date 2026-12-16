@@ -63,6 +63,7 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 60_000;
 const POLL_INTERVAL_MS = 500;
 const SETTLE_MS = 1_000;
+const INTERRUPT_MAIL_WAIT_MS = 5_000;
 const MAX_FIXTURE_BYTES = 64 * 1024;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 
@@ -371,10 +372,13 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 		}
 	}
 
-	async function send(url: string, init: RequestInit): Promise<Response> {
+	async function send(url: string, init: RequestInit, interruptible = true): Promise<Response> {
 		checkInterrupted();
 		try {
-			return await deps.fetch(url, cleaningUp ? init : { ...init, signal });
+			return await deps.fetch(
+				url,
+				cleaningUp || !interruptible ? init : { ...init, signal },
+			);
 		} catch (error) {
 			checkInterrupted();
 			throw error;
@@ -396,16 +400,22 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 		checkInterrupted();
 	}
 
+	// Writes are never cut off mid-request: the created template's ID and the
+	// send acknowledgement must be read so cleanup knows what to undo.
 	async function api(method: string, path: string, body?: unknown): Promise<unknown> {
-		const response = await send(`${apiRoot}${path}`, {
-			method,
-			redirect: "manual",
-			headers: {
-				Authorization: authorization,
-				...(body === undefined ? {} : { "Content-Type": "application/json" }),
+		const response = await send(
+			`${apiRoot}${path}`,
+			{
+				method,
+				redirect: "manual",
+				headers: {
+					Authorization: authorization,
+					...(body === undefined ? {} : { "Content-Type": "application/json" }),
+				},
+				body: body === undefined ? undefined : JSON.stringify(body),
 			},
-			body: body === undefined ? undefined : JSON.stringify(body),
-		});
+			method === "GET",
+		);
 		if (!response.ok) {
 			await response.body?.cancel();
 			fail(
@@ -443,7 +453,7 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 	let messageIds: string[] = [];
 	let outcome: TxTemplateOutcome = "error";
 	let failure: unknown;
-	let sendStarted = false;
+	let sendAcknowledged = false;
 
 	async function findMessages(): Promise<string[]> {
 		const query = encodeURIComponent(`to:"${recipient}"`);
@@ -475,7 +485,6 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 			fail("Listmonk did not return the temporary template ID");
 		}
 		templateId = id;
-		sendStarted = true;
 		const acknowledged = await api("POST", "/tx", {
 			subscriber_mode: "external",
 			subscriber_emails: [recipient],
@@ -483,6 +492,8 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 			data: fixture.data,
 		});
 		if (acknowledged !== true) fail("Listmonk did not acknowledge the send");
+		sendAcknowledged = true;
+		deps.log(`Sent (run ${runId}); waiting for Mailpit`);
 
 		// An acknowledgement alone never passes: wait for the captured message.
 		const deadline = deps.now() + options.timeoutMs;
@@ -533,9 +544,20 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 		const cleanupProblems: string[] = [];
 		if (outcome === "interrupted") {
 			deps.log("Interrupted; deleting the temporary template and mail");
-			// A send cut short may still reach Mailpit; give it a moment so the
-			// final search below finds it.
-			if (sendStarted && messageIds.length === 0) await deps.sleep(SETTLE_MS);
+			// An acknowledged send that has not been captured yet will still reach
+			// Mailpit; wait for it (bounded) so the final search below removes it.
+			if (sendAcknowledged && messageIds.length === 0) {
+				const deadline = deps.now() + Math.min(options.timeoutMs, INTERRUPT_MAIL_WAIT_MS);
+				try {
+					while (messageIds.length === 0 && deps.now() < deadline) {
+						await deps.sleep(POLL_INTERVAL_MS);
+						messageIds = await findMessages();
+					}
+					await deps.sleep(SETTLE_MS);
+				} catch {
+					// The final search below reports a Mailpit failure.
+				}
+			}
 		}
 		if (templateId !== undefined) {
 			try {

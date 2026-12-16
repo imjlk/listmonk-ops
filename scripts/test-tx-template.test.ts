@@ -367,6 +367,43 @@ describe("test:tx-template run", () => {
 		expect(stack.messages).toHaveLength(0);
 	});
 
+	test("a signal during template creation still reads the ID and deletes the template", async () => {
+		const controller = new AbortController();
+		const stack = fakeStack();
+		const fetch = stack.deps.fetch;
+		stack.deps.fetch = async (input, init) => {
+			if (input.endsWith("/api/templates") && init?.method === "POST") {
+				controller.abort();
+				expect(init.signal).toBeUndefined();
+			}
+			return fetch(input, init);
+		};
+		stack.deps.signal = controller.signal;
+		expect(await runTxTemplateTest(options, stack.deps)).toBe("interrupted");
+		expect(stack.templates.size).toBe(0);
+		expect(stack.requests.some((request) => request.url.endsWith("/api/tx"))).toBe(false);
+	});
+
+	test("after an acknowledged send, cleanup waits for late mail and removes it", async () => {
+		const controller = new AbortController();
+		const stack = fakeStack({ deliver: () => [] });
+		let sleeps = 0;
+		const sleep = stack.deps.sleep;
+		stack.deps.sleep = async (ms) => {
+			sleeps += 1;
+			if (sleeps === 1) controller.abort();
+			if (sleeps === 3) {
+				stack.messages.push({ ID: "late", To: [{ Address: "tx-template-run-1@example.test" }], Subject: "Welcome", HTML: "", Text: "" });
+			}
+			await sleep(ms);
+		};
+		stack.deps.signal = controller.signal;
+		expect(await runTxTemplateTest({ ...options, keepMail: true }, stack.deps)).toBe("interrupted");
+		expect(stack.messages).toHaveLength(0);
+		expect(stack.templates.size).toBe(0);
+		expect(stack.logs).toContain("Sent (run run-1); waiting for Mailpit");
+	});
+
 	test("a signal before the first write sends nothing", async () => {
 		const controller = new AbortController();
 		controller.abort();
@@ -418,7 +455,7 @@ describe("test:tx-template process signals", () => {
 				writeFileSync(fixturePath, JSON.stringify(fixture));
 				writeFileSync(manifestPath, JSON.stringify({ schema_version: 1, templates: [{ name: "Welcome", type: "tx", subject: "Welcome", body_file: "welcome.html" }] }));
 				child = Bun.spawn(
-					["bun", join(import.meta.dir, "test-tx-template.ts"), "--manifest-file", manifestPath, "--name", "Welcome", "--fixture", fixturePath],
+					["bun", join(import.meta.dir, "test-tx-template.ts"), "--manifest-file", manifestPath, "--name", "Welcome", "--fixture", fixturePath, "--timeout-ms", "1000"],
 					{
 						env: {
 							...process.env,
