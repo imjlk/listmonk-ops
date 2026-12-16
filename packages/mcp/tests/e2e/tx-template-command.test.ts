@@ -82,3 +82,76 @@ describe("test:tx-template against the loopback stack", () => {
 		}
 	});
 });
+
+const MAILPIT_API = (process.env.MAILPIT_API_URL || "http://127.0.0.1:8025/api/v1").replace(
+	/\/$/u,
+	"",
+);
+
+async function mailpitCount(recipient: string): Promise<number> {
+	const response = await fetch(
+		`${MAILPIT_API}/search?query=${encodeURIComponent(`to:"${recipient}"`)}`,
+	);
+	if (!response.ok) throw new Error(`Mailpit search failed with HTTP ${response.status}`);
+	const result = (await response.json()) as { messages?: unknown[] };
+	return result.messages?.length ?? 0;
+}
+
+describe("test:tx-template interrupted against the loopback stack", () => {
+	for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+		test(`${signal} after the send deletes the temporary template and the mail`, async () => {
+			if (!TEST_CONFIG.apiToken) throw new Error("test:tx-template requires a Listmonk API token");
+			const directory = await mkdtemp(join(tmpdir(), "listmonk-ops-tx-template-signal-"));
+			try {
+				await writeFile(join(directory, "welcome.html"), "<p>Hello {{ .Tx.Data.name }}</p>\n");
+				const manifestPath = join(directory, "templates.json");
+				await writeFile(
+					manifestPath,
+					JSON.stringify({
+						schema_version: 1,
+						templates: [{ name: "Welcome", type: "tx", subject: "Welcome", body_file: "welcome.html" }],
+					}),
+				);
+				const fixturePath = join(directory, "fixture.json");
+				await writeFile(fixturePath, JSON.stringify({ data: { name: "Sam" }, expect: { subject: "Welcome" } }));
+				const before = await temporaryTemplateNames();
+
+				const child = Bun.spawn(["bun", SCRIPT, "--manifest-file", manifestPath, "--name", "Welcome", "--fixture", fixturePath], {
+					cwd: PROJECT_ROOT,
+					env: {
+						...process.env,
+						LISTMONK_API_URL: TEST_CONFIG.baseUrl,
+						LISTMONK_USERNAME: TEST_CONFIG.username,
+						LISTMONK_API_TOKEN: TEST_CONFIG.apiToken || "",
+					},
+					stdout: "pipe",
+					stderr: "pipe",
+				});
+				// Signal as soon as Listmonk has acknowledged the send, before the
+				// command has seen the message in Mailpit.
+				const reader = child.stdout.getReader();
+				const decoder = new TextDecoder();
+				let stdout = "";
+				let runId: string | undefined;
+				while (runId === undefined) {
+					const chunk = await reader.read();
+					if (chunk.done) break;
+					stdout += decoder.decode(chunk.value, { stream: true });
+					runId = /Sent \(run ([\w-]+)\)/u.exec(stdout)?.[1];
+				}
+				expect(runId).toBeDefined();
+				child.kill(signal);
+				reader.releaseLock();
+				expect(await child.exited).toBe(code);
+				expect(await new Response(child.stderr).text()).toContain(`Received ${signal}`);
+
+				expect(await temporaryTemplateNames()).toEqual(before);
+				// Give a message that might arrive after the command exited a chance to.
+				await Bun.sleep(2_000);
+				expect(await mailpitCount(`tx-template-${runId}@example.test`)).toBe(0);
+			} finally {
+				await rm(directory, { recursive: true, force: true });
+			}
+		}, 60_000);
+	}
+});

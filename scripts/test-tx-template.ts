@@ -6,6 +6,11 @@
  *   bun run test:tx-template --manifest-file templates.json --name Welcome \
  *     --fixture sample.json [--timeout-ms 15000] [--keep-mail]
  *
+ * The entry may use an inline `body`/`body_source` or load them from
+ * `body_file`/`body_source_file`, relative to the manifest, with the same
+ * rules as the CLI. SIGINT or SIGTERM stops the run and still deletes the
+ * temporary template and the captured mail; a second signal exits at once.
+ *
  * The command only talks to loopback Listmonk and Mailpit, verifies that every
  * enabled Listmonk SMTP server is the local Mailpit route before any write,
  * and sends to a generated address (there is no recipient option). It creates
@@ -14,6 +19,11 @@
  * Output never includes the message, the template or the fixture data.
  */
 
+import {
+	expandTemplateManifestFiles,
+	TemplateManifestFileError,
+} from "../apps/cli/src/lib/template-manifest-files";
+
 export const EXIT_CODES = {
 	pass: 0,
 	error: 1,
@@ -21,6 +31,8 @@ export const EXIT_CODES = {
 	duplicate_mail: 4,
 	content_mismatch: 5,
 	cleanup_failed: 6,
+	/** SIGINT; the command exits 143 instead when SIGTERM stopped it. */
+	interrupted: 130,
 } as const;
 
 export type TxTemplateOutcome = keyof typeof EXIT_CODES;
@@ -51,6 +63,7 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 60_000;
 const POLL_INTERVAL_MS = 500;
 const SETTLE_MS = 1_000;
+const INTERRUPT_MAIL_WAIT_MS = 5_000;
 const MAX_FIXTURE_BYTES = 64 * 1024;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 
@@ -112,7 +125,56 @@ export type TxTemplateEntry = {
 	body_source?: string;
 };
 
-/** Select one inline tx entry by exact name. */
+/** Find the index of exactly one tx entry by exact name, before any file is read. */
+export function findTxEntry(manifest: unknown, name: string): number {
+	if (!isRecord(manifest) || manifest.schema_version !== 1 || !Array.isArray(manifest.templates)) {
+		fail('Manifest must be { "schema_version": 1, "templates": [...] }');
+	}
+	const indexes = manifest.templates.flatMap((entry, index) =>
+		isRecord(entry) && entry.name === name ? [index] : [],
+	);
+	if (indexes.length !== 1) {
+		fail(
+			indexes.length === 0
+				? `Manifest has no entry named ${JSON.stringify(name)}`
+				: `Manifest has ${indexes.length} entries named ${JSON.stringify(name)}`,
+		);
+	}
+	const entry = manifest.templates[indexes[0]!] as Record<string, unknown>;
+	if (entry.type !== "tx") fail(`Entry ${JSON.stringify(name)} is not a tx template`);
+	return indexes[0]!;
+}
+
+/**
+ * Load one tx entry from a manifest file, reading only that entry's
+ * `body_file` and `body_source_file` (relative to the manifest).
+ */
+export async function loadTxEntry(
+	manifest: unknown,
+	name: string,
+	manifestPath: string,
+): Promise<TxTemplateEntry> {
+	const index = findTxEntry(manifest, name);
+	const templates = (manifest as { templates: unknown[] }).templates;
+	let expanded: Record<string, unknown>;
+	try {
+		// Other entries are blanked so their files are never read, while the
+		// index in error messages still matches the manifest.
+		expanded = await expandTemplateManifestFiles(
+			{
+				schema_version: 1,
+				templates: templates.map((entry, at) => (at === index ? entry : {})),
+			},
+			manifestPath,
+		);
+	} catch (error) {
+		if (error instanceof TemplateManifestFileError) fail(error.message);
+		throw error;
+	}
+	return selectTxEntry(expanded, name);
+}
+
+/** Select one inline tx entry by exact name (file fields already expanded). */
 export function selectTxEntry(manifest: unknown, name: string): TxTemplateEntry {
 	if (!isRecord(manifest) || manifest.schema_version !== 1 || !Array.isArray(manifest.templates)) {
 		fail('Manifest must be { "schema_version": 1, "templates": [...] }');
@@ -126,7 +188,7 @@ export function selectTxEntry(manifest: unknown, name: string): TxTemplateEntry 
 	if (entry.type !== "tx") fail(`Entry ${JSON.stringify(name)} is not a tx template`);
 	if ("body_file" in entry || "body_source_file" in entry) {
 		fail(
-			`Entry ${JSON.stringify(name)} must use an inline body; body_file is not supported here`,
+			`Entry ${JSON.stringify(name)} still has body_file or body_source_file; load it with loadTxEntry`,
 		);
 	}
 	if (typeof entry.subject !== "string" || entry.subject.trim() === "") {
@@ -241,6 +303,8 @@ export type Dependencies = {
 	randomId: () => string;
 	env: Record<string, string | undefined>;
 	readText: (path: string, maxBytes: number) => Promise<string>;
+	/** Aborting stops the run at the next step; cleanup still runs. */
+	signal?: AbortSignal;
 };
 
 export type RunResult = { outcome: TxTemplateOutcome; lines: string[] };
@@ -261,9 +325,10 @@ async function readJson(deps: Dependencies, path: string, maxBytes: number, labe
 }
 
 export async function runTxTemplateTest(options: CliOptions, deps: Dependencies): Promise<TxTemplateOutcome> {
-	const entry = selectTxEntry(
+	const entry = await loadTxEntry(
 		await readJson(deps, options.manifestFile, MAX_MANIFEST_BYTES, "Manifest"),
 		options.name,
+		options.manifestFile,
 	);
 	const fixture = parseFixture(
 		await readJson(deps, options.fixtureFile, MAX_FIXTURE_BYTES, "Fixture"),
@@ -297,17 +362,60 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 	}
 	if (!token) fail("Set LISTMONK_API_TOKEN or run bun run stack:bootstrap-auth");
 	const authorization = `token ${username}:${token}`;
+	const signal = deps.signal;
+	// Cleanup requests ignore the signal; everything before them honors it.
+	let cleaningUp = false;
 
+	function checkInterrupted(): void {
+		if (!cleaningUp && signal?.aborted) {
+			throw new TxTemplateTestError("interrupted", "Interrupted by a signal");
+		}
+	}
+
+	async function send(url: string, init: RequestInit, interruptible = true): Promise<Response> {
+		checkInterrupted();
+		try {
+			return await deps.fetch(
+				url,
+				cleaningUp || !interruptible ? init : { ...init, signal },
+			);
+		} catch (error) {
+			checkInterrupted();
+			throw error;
+		}
+	}
+
+	async function pause(ms: number): Promise<void> {
+		checkInterrupted();
+		if (!signal) return deps.sleep(ms);
+		let onAbort = () => {};
+		await Promise.race([
+			deps.sleep(ms),
+			new Promise<void>((resolve) => {
+				onAbort = () => resolve();
+				signal.addEventListener("abort", onAbort, { once: true });
+			}),
+		]);
+		signal.removeEventListener("abort", onAbort);
+		checkInterrupted();
+	}
+
+	// Writes are never cut off mid-request: the created template's ID and the
+	// send acknowledgement must be read so cleanup knows what to undo.
 	async function api(method: string, path: string, body?: unknown): Promise<unknown> {
-		const response = await deps.fetch(`${apiRoot}${path}`, {
-			method,
-			redirect: "manual",
-			headers: {
-				Authorization: authorization,
-				...(body === undefined ? {} : { "Content-Type": "application/json" }),
+		const response = await send(
+			`${apiRoot}${path}`,
+			{
+				method,
+				redirect: "manual",
+				headers: {
+					Authorization: authorization,
+					...(body === undefined ? {} : { "Content-Type": "application/json" }),
+				},
+				body: body === undefined ? undefined : JSON.stringify(body),
 			},
-			body: body === undefined ? undefined : JSON.stringify(body),
-		});
+			method === "GET",
+		);
 		if (!response.ok) {
 			await response.body?.cancel();
 			fail(
@@ -319,7 +427,7 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 	}
 
 	async function mailpit(method: string, path: string, body?: unknown): Promise<unknown> {
-		const response = await deps.fetch(`${mailpitRoot}${path}`, {
+		const response = await send(`${mailpitRoot}${path}`, {
 			method,
 			redirect: "manual",
 			headers: body === undefined ? {} : { "Content-Type": "application/json" },
@@ -335,8 +443,13 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 	}
 
 	// Verify every route before the first write.
-	await mailpit("GET", "/info");
-	verifySmtpRoute(await api("GET", "/settings"));
+	try {
+		await mailpit("GET", "/info");
+		verifySmtpRoute(await api("GET", "/settings"));
+	} catch (error) {
+		checkInterrupted();
+		throw error;
+	}
 
 	const runId = deps.randomId();
 	const recipient = `tx-template-${runId}@example.test`;
@@ -345,6 +458,7 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 	let messageIds: string[] = [];
 	let outcome: TxTemplateOutcome = "error";
 	let failure: unknown;
+	let sendAcknowledged = false;
 
 	async function findMessages(): Promise<string[]> {
 		const query = encodeURIComponent(`to:"${recipient}"`);
@@ -383,11 +497,13 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 			data: fixture.data,
 		});
 		if (acknowledged !== true) fail("Listmonk did not acknowledge the send");
+		sendAcknowledged = true;
+		deps.log(`Sent (run ${runId}); waiting for Mailpit`);
 
 		// An acknowledgement alone never passes: wait for the captured message.
 		const deadline = deps.now() + options.timeoutMs;
 		while (messageIds.length === 0 && deps.now() < deadline) {
-			await deps.sleep(POLL_INTERVAL_MS);
+			await pause(POLL_INTERVAL_MS);
 			messageIds = await findMessages();
 		}
 		if (messageIds.length === 0) {
@@ -396,7 +512,7 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 				`No message reached Mailpit within ${options.timeoutMs} ms`,
 			);
 		}
-		await deps.sleep(SETTLE_MS);
+		await pause(SETTLE_MS);
 		messageIds = await findMessages();
 		if (messageIds.length !== 1) {
 			throw new TxTemplateTestError(
@@ -426,10 +542,32 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 			);
 		}
 	} catch (error) {
-		failure = error;
-		outcome = error instanceof TxTemplateTestError ? error.outcome : "error";
+		// A signal can surface as any error, for example an AbortError while a
+		// response body is read after fetch resolved; report it as interrupted.
+		failure = signal?.aborted
+			? new TxTemplateTestError("interrupted", "Interrupted by a signal")
+			: error;
+		outcome = failure instanceof TxTemplateTestError ? failure.outcome : "error";
 	} finally {
+		cleaningUp = true;
 		const cleanupProblems: string[] = [];
+		if (outcome === "interrupted") {
+			deps.log("Interrupted; deleting the temporary template and mail");
+			// An acknowledged send that has not been captured yet will still reach
+			// Mailpit; wait for it (bounded) so the final search below removes it.
+			if (sendAcknowledged && messageIds.length === 0) {
+				const deadline = deps.now() + Math.min(options.timeoutMs, INTERRUPT_MAIL_WAIT_MS);
+				try {
+					while (messageIds.length === 0 && deps.now() < deadline) {
+						await deps.sleep(POLL_INTERVAL_MS);
+						messageIds = await findMessages();
+					}
+					await deps.sleep(SETTLE_MS);
+				} catch {
+					// The final search below reports a Mailpit failure.
+				}
+			}
+		}
 		if (templateId !== undefined) {
 			try {
 				await api("DELETE", `/templates/${templateId}`);
@@ -440,14 +578,21 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 		try {
 			// Re-search so late duplicates are removed too; only this run's IDs.
 			const ids = [...new Set([...messageIds, ...(await findMessages())])];
-			const keep = options.keepMail && outcome === "pass"
+			const keep = options.keepMail && outcome === "pass" && !signal?.aborted
 				? new Set(messageIds)
 				: new Set<string>();
 			const remove = ids.filter((id) => !keep.has(id));
 			if (remove.length > 0) await mailpit("DELETE", "/messages", { IDs: remove });
+			// A signal during cleanup still means "clean up": drop kept mail too.
+			if (keep.size > 0 && signal?.aborted) {
+				await mailpit("DELETE", "/messages", { IDs: [...keep] });
+			}
 		} catch {
 			cleanupProblems.push("captured mail");
 		}
+		// A signal that arrived during a successful run's cleanup still stops the
+		// command with 130/143 rather than reporting a pass.
+		if (outcome === "pass" && signal?.aborted) outcome = "interrupted";
 		if (cleanupProblems.length > 0) {
 			deps.log(
 				`Cleanup failed for: ${cleanupProblems.join(", ")} (run ${runId})`,
@@ -465,7 +610,22 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 }
 
 if (import.meta.main) {
+	const controller = new AbortController();
+	let stoppedBy: "SIGINT" | "SIGTERM" | undefined;
+	const exitCodeFor = (signal: "SIGINT" | "SIGTERM") =>
+		signal === "SIGTERM" ? 143 : EXIT_CODES.interrupted;
+	for (const signal of ["SIGINT", "SIGTERM"] as const) {
+		process.on(signal, () => {
+			if (stoppedBy !== undefined) process.exit(exitCodeFor(signal));
+			stoppedBy = signal;
+			console.error(
+				`Received ${signal}; cleaning up. Send it again to exit without cleanup.`,
+			);
+			controller.abort();
+		});
+	}
 	const deps: Dependencies = {
+		signal: controller.signal,
 		fetch: (input, init) => fetch(input, init),
 		sleep: (ms) => Bun.sleep(ms),
 		now: () => Date.now(),
@@ -488,7 +648,11 @@ if (import.meta.main) {
 				? error.message
 				: "Unexpected failure",
 		);
-		outcome = "error";
+		outcome = stoppedBy !== undefined
+			? "interrupted"
+			: error instanceof TxTemplateTestError ? error.outcome : "error";
 	}
-	process.exitCode = EXIT_CODES[outcome];
+	process.exitCode = outcome === "interrupted" && stoppedBy !== undefined
+		? exitCodeFor(stoppedBy)
+		: EXIT_CODES[outcome];
 }
