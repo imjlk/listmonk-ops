@@ -45,15 +45,13 @@ instead. The CLI README lists the path and size rules.
 `templates check` compares the manifest with a server using template reads
 only and needs no `--confirm`. It exits 0 when everything matches, 2 when
 anything would be created or updated, and 1 when the check itself fails, so a
-CI step can tell drift from an outage:
+CI step fails on drift and can still tell it from an outage:
 
 ```bash
-set +e
-listmonk-cli templates check --manifest-file templates/templates.json --format json
-status=$?
-set -e
-if [ "$status" -eq 2 ]; then echo "Templates differ from the server; apply after review"; fi
-if [ "$status" -eq 1 ]; then exit 1; fi
+status=0
+listmonk-cli templates check --manifest-file templates/templates.json --format json || status=$?
+if [ "$status" -eq 2 ]; then echo "Templates differ from the server; apply after review" >&2; fi
+exit "$status"
 ```
 
 The report names fields (`subject`, `body`, `body_source`), never values.

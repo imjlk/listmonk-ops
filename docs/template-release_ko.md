@@ -44,15 +44,13 @@ templates/
 
 `templates check`는 template 읽기만으로 manifest와 서버를 비교하며 `--confirm`이
 필요 없습니다. 모두 일치하면 0, 생성이나 수정이 필요하면 2, 검사 자체가 실패하면
-1로 끝나므로 CI 단계에서 drift와 장애를 구분할 수 있습니다:
+1로 끝나므로 CI 단계는 drift에서 실패하면서도 drift와 장애를 구분할 수 있습니다:
 
 ```bash
-set +e
-listmonk-cli templates check --manifest-file templates/templates.json --format json
-status=$?
-set -e
-if [ "$status" -eq 2 ]; then echo "Templates differ from the server; apply after review"; fi
-if [ "$status" -eq 1 ]; then exit 1; fi
+status=0
+listmonk-cli templates check --manifest-file templates/templates.json --format json || status=$?
+if [ "$status" -eq 2 ]; then echo "Templates differ from the server; apply after review" >&2; fi
+exit "$status"
 ```
 
 보고서는 값이 아니라 필드 이름(`subject`, `body`, `body_source`)만 담습니다.
