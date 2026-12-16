@@ -1,8 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	compareMessage,
 	type Dependencies,
 	EXIT_CODES,
+	loadTxEntry,
 	parseArgs,
 	parseFixture,
 	requireLoopbackUrl,
@@ -34,6 +38,18 @@ const options = {
 	timeoutMs: 3_000,
 	keepMail: false,
 };
+
+const fileDir = mkdtempSync(join(tmpdir(), "tx-template-test-"));
+const manifestPath = join(fileDir, "manifest.json");
+writeFileSync(
+	join(fileDir, "welcome.html"),
+	"<p>Hello {{ .Tx.Data.name }}</p>\n",
+);
+writeFileSync(
+	join(fileDir, "welcome.mjml"),
+	"<mjml>{{ .Tx.Data.name }}</mjml>\n",
+);
+afterAll(() => rmSync(fileDir, { recursive: true, force: true }));
 
 type Captured = { ID: string; To: Array<{ Address: string }>; Subject: string; HTML: string; Text: string };
 
@@ -100,6 +116,9 @@ function fakeStack(config: {
 		env: { LISTMONK_API_TOKEN: "secret-token" },
 		async readText(path) {
 			if (path === "m.json") return JSON.stringify(manifest);
+			if (path === manifestPath) {
+				return JSON.stringify({ schema_version: 1, templates: [{ name: "Welcome", type: "tx", subject: "Welcome", body_file: "welcome.html" }] });
+			}
 			if (path === "f.json") return JSON.stringify(fixture);
 			throw new Error("missing");
 		},
@@ -138,8 +157,32 @@ describe("test:tx-template argument and input parsing", () => {
 			"2 entries",
 		);
 		expect(() => selectTxEntry({ schema_version: 1, templates: [{ name: "W", type: "tx", subject: "S", body_file: "w.html" }] }, "W")).toThrow(
-			"inline body",
+			"still has body_file",
 		);
+	});
+
+	test("loads body_file and body_source_file relative to the manifest, for the selected entry only", async () => {
+		const fileManifest = {
+			schema_version: 1,
+			templates: [
+				{ name: "Other", type: "tx", subject: "O", body_file: "missing.html" },
+				{ name: "Welcome", type: "tx", subject: "Welcome", body_file: "welcome.html", body_source_file: "welcome.mjml" },
+			],
+		};
+		expect(await loadTxEntry(fileManifest, "Welcome", manifestPath)).toEqual({
+			name: "Welcome",
+			subject: "Welcome",
+			body: "<p>Hello {{ .Tx.Data.name }}</p>\n",
+			body_source: "<mjml>{{ .Tx.Data.name }}</mjml>\n",
+		});
+		await expect(loadTxEntry(fileManifest, "Other", manifestPath)).rejects.toThrow("templates[0]");
+		await expect(
+			loadTxEntry({ schema_version: 1, templates: [{ name: "W", type: "tx", subject: "S", body_file: "../escape.html" }] }, "W", manifestPath),
+		).rejects.toThrow("templates[0]");
+		await expect(
+			loadTxEntry({ schema_version: 1, templates: [{ name: "W", type: "tx", subject: "S", body: "x", body_file: "welcome.html" }] }, "W", manifestPath),
+		).rejects.toThrow();
+		await expect(loadTxEntry(fileManifest, "Missing", manifestPath)).rejects.toThrow("no entry");
 	});
 
 	test("parses fixtures and names failed checks without values", () => {
@@ -284,9 +327,118 @@ describe("test:tx-template run", () => {
 		expect(stack.messages).toHaveLength(0);
 	});
 
+	test("sends a body loaded from body_file", async () => {
+		const stack = fakeStack();
+		expect(await runTxTemplateTest({ ...options, manifestFile: manifestPath }, stack.deps)).toBe("pass");
+		const created = stack.requests.find((request) => request.url.endsWith("/api/templates"))!;
+		expect((created.body as { body: string }).body).toBe("<p>Hello {{ .Tx.Data.name }}</p>\n");
+		expect(stack.templates.size).toBe(0);
+		expect(stack.messages).toHaveLength(0);
+	});
+
+	test("a signal while waiting for mail stops the run and still cleans up", async () => {
+		const controller = new AbortController();
+		const stack = fakeStack({ deliver: () => [] });
+		const sleep = stack.deps.sleep;
+		stack.deps.sleep = async (ms) => {
+			controller.abort();
+			await sleep(ms);
+		};
+		stack.deps.signal = controller.signal;
+		expect(await runTxTemplateTest({ ...options, keepMail: true }, stack.deps)).toBe("interrupted");
+		expect(stack.templates.size).toBe(0);
+		expect(stack.requests.some((request) => request.method === "DELETE" && request.url.includes("/api/templates/77"))).toBe(true);
+		expect(stack.logs.join("\n")).toContain("Interrupted; deleting");
+		expect(EXIT_CODES.interrupted).toBe(130);
+	});
+
+	test("a signal during the send removes mail that arrives late, even with --keep-mail", async () => {
+		const controller = new AbortController();
+		const stack = fakeStack();
+		const fetch = stack.deps.fetch;
+		stack.deps.fetch = async (input, init) => {
+			const response = await fetch(input, init);
+			if (input.endsWith("/api/tx")) controller.abort();
+			return response;
+		};
+		stack.deps.signal = controller.signal;
+		expect(await runTxTemplateTest({ ...options, keepMail: true }, stack.deps)).toBe("interrupted");
+		expect(stack.templates.size).toBe(0);
+		expect(stack.messages).toHaveLength(0);
+	});
+
+	test("a signal before the first write sends nothing", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		const stack = fakeStack();
+		stack.deps.signal = controller.signal;
+		await expect(runTxTemplateTest(options, stack.deps)).rejects.toMatchObject({ outcome: "interrupted" });
+		expect(stack.requests).toHaveLength(0);
+	});
+
 	test("a rejected send fails without passing on the acknowledgement", async () => {
 		const stack = fakeStack({ ack: false });
 		expect(await runTxTemplateTest(options, stack.deps)).toBe("error");
 		expect(stack.templates.size).toBe(0);
 	});
+});
+
+describe("test:tx-template process signals", () => {
+	for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+		test(`${signal} deletes the temporary template and exits ${code}`, async () => {
+			const seen: string[] = [];
+			let child: ReturnType<typeof Bun.spawn> | undefined;
+			const listmonk = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch(request) {
+					const path = new URL(request.url).pathname;
+					seen.push(`${request.method} ${path}`);
+					if (path === "/api/settings") return Response.json({ data: { smtp: [{ host: "mailpit", port: 1025, enabled: true }] } });
+					if (path === "/api/templates") return Response.json({ data: { id: 91 } });
+					if (path === "/api/tx") {
+						child?.kill(signal);
+						return Response.json({ data: true });
+					}
+					return Response.json({ data: true });
+				},
+			});
+			const mailpit = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch(request) {
+					const path = new URL(request.url).pathname;
+					seen.push(`${request.method} mailpit${path}`);
+					if (path.endsWith("/search")) return Response.json({ messages: [] });
+					return Response.json({});
+				},
+			});
+			try {
+				const fixturePath = join(fileDir, "fixture.json");
+				writeFileSync(fixturePath, JSON.stringify(fixture));
+				writeFileSync(manifestPath, JSON.stringify({ schema_version: 1, templates: [{ name: "Welcome", type: "tx", subject: "Welcome", body_file: "welcome.html" }] }));
+				child = Bun.spawn(
+					["bun", join(import.meta.dir, "test-tx-template.ts"), "--manifest-file", manifestPath, "--name", "Welcome", "--fixture", fixturePath],
+					{
+						env: {
+							...process.env,
+							LISTMONK_API_URL: `http://127.0.0.1:${listmonk.port}/api`,
+							MAILPIT_API_URL: `http://127.0.0.1:${mailpit.port}/api/v1`,
+							LISTMONK_API_TOKEN: "test-token",
+						},
+						stdout: "pipe",
+						stderr: "pipe",
+					},
+				);
+				expect(await child.exited).toBe(code);
+				expect(seen).toContain("DELETE /api/templates/91");
+				expect(seen.filter((line) => line === "POST /api/tx")).toHaveLength(1);
+				expect(await new Response(child.stderr as ReadableStream).text()).toContain(`Received ${signal}`);
+			} finally {
+				child?.kill("SIGKILL");
+				await listmonk.stop(true);
+				await mailpit.stop(true);
+			}
+		}, 20_000);
+	}
 });

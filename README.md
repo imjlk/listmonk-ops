@@ -777,7 +777,9 @@ bun run test:tx-template --manifest-file templates.json --name Welcome \
 {"data":{"name":"Sam"},"expect":{"subject":"Welcome","html_contains":"Hello Sam"}}
 ```
 
-The command takes one inline `tx` entry from the manifest, creates a uniquely
+The command takes one `tx` entry from the manifest (an inline `body` /
+`body_source`, or `body_file` / `body_source_file` relative to the manifest,
+as in `templates reconcile`), creates a uniquely
 named temporary copy, sends it in external mode to a generated
 `@example.test` address using the returned template ID, and checks the message
 Mailpit captured: the subject, and optional `html_contains` / `text_contains`
@@ -787,10 +789,11 @@ server is the local Mailpit route (`mailpit:1025`, set by `./setup-smtp.sh`);
 no remote override is honored and there is no recipient option. Exit codes: 0
 pass, 1 setup or request error, 3 no mail within `--timeout-ms` (default
 15000), 4 more than one message for the send, 5 content mismatch, 6 cleanup
-failed. Failures name the failed check, never the message or fixture values.
-The temporary template and the captured mail are deleted afterwards; pass
-`--keep-mail` to keep a passing message and print its Mailpit link for visual
-review.
+failed, 130 / 143 stopped by SIGINT / SIGTERM. Failures name the failed check, never the message or fixture values.
+The temporary template and the captured mail are deleted afterwards, also when
+the run is stopped with Ctrl-C or SIGTERM (a second signal exits without
+cleanup); pass `--keep-mail` to keep a passing message and print its Mailpit
+link for visual review.
 
 Smoke script details:
 - File: `scripts/ops-smoke.sh`
