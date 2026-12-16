@@ -404,6 +404,31 @@ describe("test:tx-template run", () => {
 		expect(stack.logs).toContain("Sent (run run-1); waiting for Mailpit");
 	});
 
+	test("an abort while a response body is read is reported as interrupted", async () => {
+		const controller = new AbortController();
+		const stack = fakeStack({ deliver: () => [] });
+		const fetch = stack.deps.fetch;
+		stack.deps.fetch = async (input, init) => {
+			const response = await fetch(input, init);
+			if (input.includes("/search") && !controller.signal.aborted && init?.signal) {
+				controller.abort();
+				// The body fails the way an aborted stream does after fetch resolved.
+				return new Response(
+					new ReadableStream({
+						start(stream) {
+							stream.error(new DOMException("aborted", "AbortError"));
+						},
+					}),
+					{ headers: { "content-type": "application/json" } },
+				);
+			}
+			return response;
+		};
+		stack.deps.signal = controller.signal;
+		expect(await runTxTemplateTest(options, stack.deps)).toBe("interrupted");
+		expect(stack.templates.size).toBe(0);
+	});
+
 	test("a signal before the first write sends nothing", async () => {
 		const controller = new AbortController();
 		controller.abort();

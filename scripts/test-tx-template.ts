@@ -443,8 +443,13 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 	}
 
 	// Verify every route before the first write.
-	await mailpit("GET", "/info");
-	verifySmtpRoute(await api("GET", "/settings"));
+	try {
+		await mailpit("GET", "/info");
+		verifySmtpRoute(await api("GET", "/settings"));
+	} catch (error) {
+		checkInterrupted();
+		throw error;
+	}
 
 	const runId = deps.randomId();
 	const recipient = `tx-template-${runId}@example.test`;
@@ -537,8 +542,12 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 			);
 		}
 	} catch (error) {
-		failure = error;
-		outcome = error instanceof TxTemplateTestError ? error.outcome : "error";
+		// A signal can surface as any error, for example an AbortError while a
+		// response body is read after fetch resolved; report it as interrupted.
+		failure = signal?.aborted
+			? new TxTemplateTestError("interrupted", "Interrupted by a signal")
+			: error;
+		outcome = failure instanceof TxTemplateTestError ? failure.outcome : "error";
 	} finally {
 		cleaningUp = true;
 		const cleanupProblems: string[] = [];
@@ -632,7 +641,9 @@ if (import.meta.main) {
 				? error.message
 				: "Unexpected failure",
 		);
-		outcome = error instanceof TxTemplateTestError ? error.outcome : "error";
+		outcome = stoppedBy !== undefined
+			? "interrupted"
+			: error instanceof TxTemplateTestError ? error.outcome : "error";
 	}
 	process.exitCode = outcome === "interrupted" && stoppedBy !== undefined
 		? exitCodeFor(stoppedBy)
