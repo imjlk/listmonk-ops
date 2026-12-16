@@ -185,6 +185,8 @@ with a valid ID across the full template list. Any missing locale, missing or
 duplicated name, wrong template type or invalid ID fails the whole command with
 exit 1, naming the message and locale, and no partial map is printed. There is
 no implicit language fallback; keep language selection in the application.
+The [template release guide](../../docs/template-release.md) walks through
+`check`, `reconcile`, `resolve` and a typed runtime sender end to end.
 
 Versioned user-role manifests use the same normalized 1 MiB payload limit and
 500-role cap. The command plans by default, never manages the protected Super
