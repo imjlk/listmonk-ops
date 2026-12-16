@@ -27,12 +27,9 @@ import {
 	type HandlerArgs,
 	option,
 } from "../lib/command";
-import {
-	parseJson,
-	positiveIntegerIdSchema,
-	toErrorMessage,
-} from "../lib/command-utils";
+import { positiveIntegerIdSchema, toErrorMessage } from "../lib/command-utils";
 import { getListmonkClient, resolveListmonkSession } from "../lib/listmonk";
+import { readJsonFlagFile } from "../lib/bounded-file";
 import { expandTemplateManifestFiles } from "../lib/template-manifest-files";
 
 type TemplatesOutput = Pick<
@@ -324,16 +321,11 @@ export async function handleSetDefaultTemplateCommand({
 async function loadTemplateManifestFile(
 	path: string,
 ): Promise<Record<string, unknown>> {
-	const file = Bun.file(path);
-	if (!(await file.exists())) {
-		throw new Error(`File not found: ${path}`);
-	}
-	if (file.size > MAX_TEMPLATE_MANIFEST_BYTES) {
-		throw new Error(
-			`Template manifest exceeds the ${MAX_TEMPLATE_MANIFEST_BYTES}-byte limit`,
-		);
-	}
-	const parsed = parseJson<unknown>(await file.text(), "template manifest");
+	const parsed = await readJsonFlagFile(
+		path,
+		"template manifest",
+		MAX_TEMPLATE_MANIFEST_BYTES,
+	);
 	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
 		throw new Error("Template manifest must contain a JSON object");
 	}
@@ -396,16 +388,11 @@ export async function handleResolveTemplateLocaleMapCommand({
 	...args
 }: HandlerArgs<{ "map-file": string }>): Promise<void> {
 	try {
-		const file = Bun.file(flags["map-file"]);
-		if (!(await file.exists())) {
-			throw new Error(`File not found: ${flags["map-file"]}`);
-		}
-		if (file.size > MAX_TEMPLATE_LOCALE_MAP_BYTES) {
-			throw new Error(
-				`Template locale map exceeds the ${MAX_TEMPLATE_LOCALE_MAP_BYTES}-byte limit`,
-			);
-		}
-		const parsed = parseJson<unknown>(await file.text(), "template locale map");
+		const parsed = await readJsonFlagFile(
+			flags["map-file"],
+			"template locale map",
+			MAX_TEMPLATE_LOCALE_MAP_BYTES,
+		);
 		const client = await getListmonkClient(args);
 		await renderResolveTemplateLocaleMap(
 			{ client, output: getOutput() },

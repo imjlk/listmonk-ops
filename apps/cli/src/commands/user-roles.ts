@@ -13,7 +13,8 @@ import {
 	type HandlerArgs,
 	option,
 } from "../lib/command";
-import { parseJson, toErrorMessage } from "../lib/command-utils";
+import { toErrorMessage } from "../lib/command-utils";
+import { readJsonFlagFile } from "../lib/bounded-file";
 import { getListmonkClient } from "../lib/listmonk";
 
 type UserRolesOutput = Pick<
@@ -61,16 +62,11 @@ export async function handleReconcileUserRoleManifestCommand({
 	try {
 		// defineCommand enforces the operation's destructive safety metadata and
 		// global --confirm flag before this handler can read or apply a manifest.
-		const file = Bun.file(flags["manifest-file"]);
-		if (!(await file.exists())) {
-			throw new Error(`File not found: ${flags["manifest-file"]}`);
-		}
-		if (file.size > MAX_USER_ROLE_MANIFEST_BYTES) {
-			throw new Error(
-				`User role manifest exceeds the ${MAX_USER_ROLE_MANIFEST_BYTES}-byte limit`,
-			);
-		}
-		const parsed = parseJson<unknown>(await file.text(), "user role manifest");
+		const parsed = await readJsonFlagFile(
+			flags["manifest-file"],
+			"user role manifest",
+			MAX_USER_ROLE_MANIFEST_BYTES,
+		);
 		if (
 			typeof parsed !== "object" ||
 			parsed === null ||
