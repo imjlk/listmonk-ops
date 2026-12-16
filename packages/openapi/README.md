@@ -234,8 +234,9 @@ is cancelled without being read: `result.response.status` and the headers
 (for example `Retry-After`) are kept, `result.error` is `{ status }`, and success
 bodies are untouched. The default, `"auto"`, keeps the generated behavior. Set
 it for a whole client, or for one request by adding `errorBody` to the call's
-options (the generated option types do not list it, so pass the options as a
-variable or a spread rather than an object literal).
+options, for example `getLists({ client, errorBody: "discard" })`. Importing
+`/sdk` adds the option to the generated option types, but only clients made by
+this `createClient` act on it; the default generated client ignores it.
 
 ```ts
 import { createClient, transactWithSubscriber } from "@listmonk-ops/openapi/sdk";

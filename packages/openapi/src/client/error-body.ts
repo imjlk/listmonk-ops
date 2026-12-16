@@ -1,5 +1,9 @@
 import { createClient as createGeneratedClient } from "../../generated/client/client.gen";
-import type { Client, Config } from "../../generated/client/types.gen";
+import type {
+	Client,
+	ClientOptions,
+	Config,
+} from "../../generated/client/types.gen";
 
 /**
  * How the SDK client treats the body of a non-success response.
@@ -15,6 +19,22 @@ export type ErrorBodyMode = "auto" | "discard";
 /** Client-level and per-request option added by this package's `createClient`. */
 export interface ErrorBodyConfig {
 	errorBody?: ErrorBodyMode;
+}
+
+// The generated option types are augmented rather than edited, so
+// `bun run generate` cannot undo this. Every generated call's options and
+// `client.setConfig` extend `Config`, so an object literal such as
+// `getLists({ client, errorBody: "discard" })` type-checks. Only clients made
+// by this package's `createClient` act on the option.
+declare module "../../generated/client/types.gen" {
+	interface Config<T extends ClientOptions = ClientOptions> {
+		/**
+		 * How a non-success response body is handled: `"auto"` (default) or
+		 * `"discard"`. Honored only by clients from `@listmonk-ops/openapi/sdk`'s
+		 * `createClient`.
+		 */
+		errorBody?: ErrorBodyMode;
+	}
 }
 
 /** The value `error` takes for a response whose body was discarded. */
