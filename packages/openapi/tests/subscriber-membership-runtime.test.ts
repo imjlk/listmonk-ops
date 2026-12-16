@@ -395,12 +395,12 @@ describe("Fetch subscriber membership inspection", () => {
 		]) {
 			await errorCode(
 				inspectSubscriberMembership({ ...inspectInput(f), ...invalid } as SubscriberMembershipInspectionInput),
-				"invalid_reconciliation",
+				"invalid_inspection",
 			);
 		}
 		await errorCode(
 			inspectSubscriberMembership({ ...inspectInput(f), get email(): string { throw new Error(EMAIL); } }),
-			"invalid_reconciliation",
+			"invalid_inspection",
 		);
 		await errorCode(inspectSubscriberMembership({ ...inspectInput(f), signal: AbortSignal.abort(EMAIL) }), "aborted");
 		expect(f.calls).toHaveLength(0);
