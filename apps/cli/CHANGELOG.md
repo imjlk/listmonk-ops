@@ -1,5 +1,24 @@
 # @listmonk-ops/cli
 
+## 0.24.0 — 2026-12-16
+
+### Changed
+
+- [7dbd5e44](https://github.com/imjlk/listmonk-ops/commit/7dbd5e4426cf35ccb68f985fd76f6fa03b273556) A new guide, docs/template-release.md (Korean: docs/template-release_ko.md), follows one transactional template from a versioned manifest with `body_file` through `templates check` as a CI drift gate (exit 0, 2 or 1), the local `test:tx-template` render, `templates reconcile`, `templates resolve` for per-environment IDs, and a `defineTransactionalTemplate` sender with `idempotencyKey` and `sendOutcome` handling. The CLI and openapi READMEs link it, and `listmonk-cli examples` now lists the template release commands. No behavior changes. — Thanks @imjlk!
+
+### Fixed
+
+- [8b3d46bf](https://github.com/imjlk/listmonk-ops/commit/8b3d46bff5c0d3afe4335da8cb18aca5fb66a4a2) `templates reconcile`, `templates check` and `user-roles reconcile` (`--manifest-file`) and `templates resolve` (`--map-file`) now read their JSON file through one shared bounded reader. The size limit is enforced on the bytes actually read, so a file that grows after the size check is rejected instead of being read past the limit; a FIFO, device or directory is rejected as "must be a regular file" instead of blocking or failing later; and invalid UTF-8 is reported as such instead of being replaced and parsed. Existing messages ("File not found", "exceeds the N-byte limit", "Invalid JSON for ...") are unchanged, and errors never include file contents. Template `body_file` reads use the same reader with their existing rules. — Thanks @imjlk!
+
+### Added
+
+- [00ca3929](https://github.com/imjlk/listmonk-ops/commit/00ca392943df163508c6c40fec7cea3d94135800) `templates reconcile` manifests can load an entry's `body` or `body_source` from a file with `body_file` or `body_source_file`. Paths are relative to the manifest's directory, so the same manifest works from any working directory, and the file text is sent unchanged. Absolute paths, paths that leave the manifest directory through `..` or a symlink, missing or unreadable files, invalid UTF-8 and entries that set both the inline and the file field are rejected before Listmonk is contacted; errors name the entry and field without printing file contents. Referenced files may total at most 1 MiB, and the existing 500-entry and 1 MiB payload limits apply after expansion. Inline manifests, confirmation rules, summaries and the MCP tool are unchanged. — Thanks @imjlk!
+- [f495f3ea](https://github.com/imjlk/listmonk-ops/commit/f495f3eaa4c7da43890da3a113a711359700e7cb) Two read-only template release operations. `templates.check` (CLI `templates check --manifest-file`, MCP `listmonk_check_template_manifest`) compares a versioned template manifest with the server through the same planner as `templates.reconcile` and returns `{ drift, results: [{ name, action, changed_fields }] }`, with field names (`subject`, `body`, `body_source`) but never values; it needs no confirmation, accepts no apply controls and never writes. The CLI exits 0 on a match, 2 on drift and 1 on failure. `templates.resolve` (CLI `templates resolve --map-file`, MCP `listmonk_resolve_template_map`) turns `{ locales, messages: { key: { locale: name } } }` into `{ messages: { key: { locale: id } } }` against exact, unique `tx` template names, failing as a whole with the message and locale named on any missing, ambiguous, wrong-type or invalid entry. Plan results from `reconcileTemplate` and `reconcileTemplateManifest` now also carry `changedFields`; the `templates.reconcile` output is unchanged. — Thanks @imjlk!
+
+### Patch changes
+
+- Updated dependencies: abtest@0.10.6, automation@0.15.0, openapi@0.12.0, operations@0.24.0
+
 ## 0.23.0 — 2026-12-08
 
 ### Fixed

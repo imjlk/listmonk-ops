@@ -1,5 +1,19 @@
 # @listmonk-ops/automation
 
+## 0.15.0 — 2026-12-16
+
+### Changed
+
+- [f87af900](https://github.com/imjlk/listmonk-ops/commit/f87af9003fd9d4a0c0c81be7d857c4b8a9a34b8d) The runtime and automation READMEs link a new guide, docs/external-recipient-events.md, that follows one external transactional send to a later bounce: API acceptance versus provider delivery, why the send returns no provider message ID, why the fallback message key cannot recover one, duplicate notifications, redacted event data, and unsubscribes with and without a verified subscriber UUID. Documentation only; no code changes. — Thanks @imjlk!
+
+### Fixed
+
+- [e1ecaec7](https://github.com/imjlk/listmonk-ops/commit/e1ecaec7d36aef1657728277984900dac11d8f99) `ingestInboundDeliveryEvent()` no longer gives two different provider events the same id. The event id, and the fallback message key used when no `messageId` is given, now hash the lowercased provider and the provider event id as separate fields instead of joining them with `:event:` or `:message:`, so pairs such as `("mail", "one:event:two")` and `("mail:event:one", "two")` both reach the queue. Provider casing is still normalized. A delivery queued by an earlier version under the old id still suppresses a retry of the same pair in the file and Postgres stores, but only when its stored `provider` and `provider_event_id` match, so a distinct pair sharing the old id is no longer dropped; an old record whose identity cannot be verified (a redacted provider event id, or a custom repository that ignores the option) is not treated as a match. This adds the `convergeLegacyEvents` enqueue option for `enqueueOutboundWebhookEvent()` and `OutboundWebhookRepository.enqueue()`, and the `OutboundWebhookConvergeLegacyEvent` type. Events without a `messageId` get a different fallback `subject.key` than before. — Thanks @imjlk!
+
+### Patch changes
+
+- Updated dependencies: openapi@0.12.0, operations@0.24.0
+
 ## 0.14.0 — 2026-12-08
 
 ### Fixed
