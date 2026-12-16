@@ -44,7 +44,10 @@ templates/
 ```
 
 `body_file`과 `body_source_file`은 manifest 기준 상대 경로이며 CLI와
-`test:tx-template`이 읽습니다. MCP 클라이언트는 대신 inline `body` 텍스트를 보냅니다.
+`test:tx-template`이 읽습니다. MCP 클라이언트는 기본적으로 inline `body` 텍스트를 보내며,
+운영자가 MCP 서버에서 `LISTMONK_MCP_TEMPLATE_ROOT` 또는 `--template-root`로 template
+root를 지정한 경우에만 파일 참조를 쓸 수 있습니다. 이때 MCP 경로는 그 root 기준 상대
+경로입니다. MCP README의 "Template body files"를 참고하세요.
 경로와 크기 규칙은 CLI README에 있습니다.
 
 ## 2. PR을 drift로 검사
