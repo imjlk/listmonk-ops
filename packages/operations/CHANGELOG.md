@@ -1,5 +1,15 @@
 # @listmonk-ops/operations
 
+## 0.25.0 — 2026-12-16
+
+### Added
+
+- [efe1237b](https://github.com/imjlk/listmonk-ops/commit/efe1237b1a5bbc337af22b324a2d9b1dc38b9bbe) Added the typed playbook `template.release`, which agents and MCP discovery (`playbooks.list`, `playbooks.get`) can find. It follows the template release guide: check the manifest for drift, render it locally with `test:tx-template`, plan and apply it with human approval, verify that no drift remains, and resolve the per-environment template IDs for a `defineTransactionalTemplate` sender. The template release guide links it in English and Korean. — Thanks @imjlk!
+
+### Patch changes
+
+- Updated dependencies: openapi@0.13.0
+
 ## 0.24.0 — 2026-12-16
 
 ### Added

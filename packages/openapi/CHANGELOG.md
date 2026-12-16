@@ -1,5 +1,11 @@
 # @listmonk-ops/openapi
 
+## 0.13.0 — 2026-12-16
+
+### Added
+
+- [2805b07f](https://github.com/imjlk/listmonk-ops/commit/2805b07fd3d14999d3a533024b3a19af71103a2b) The OpenAPI overlay now documents the Listmonk 6.2 user role routes that upstream's spec omits: `GET /roles/users`, `POST /roles/users` and `PUT /roles/users/{id}`, taken from the tagged `cmd/handlers.go`, `cmd/roles.go` and `auth.Role` model. The SDK now generates `getUserRoles`, `createUserRole` and `updateUserRoleById` with the new `UserRole`, `UserRoleInput` and `RoleListPermission` types. `client.userRole` keeps its validating behaviour, and its `UserRoleInput` is now an alias of the generated type with the same shape. — Thanks @imjlk!
+
 ## 0.12.0 — 2026-12-16
 
 ### Added
