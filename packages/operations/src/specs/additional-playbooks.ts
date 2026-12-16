@@ -520,18 +520,25 @@ export const templateReleasePlaybook = defineOperationPlaybook({
 		"Take versioned templates from a reviewed manifest to application code that sends them: check the manifest for drift, render it locally with sample data, plan and apply it after human approval, verify that nothing is left to change, and resolve the per-environment template IDs that a typed sender binds. Authoring the manifest (step 1 of the template release guide) happens before this playbook; sending through defineTransactionalTemplate (step 6) happens in the application afterwards.",
 	inputs: [
 		{
-			name: "manifest",
+			name: "templates",
 			type: "string",
 			required: true,
 			description:
-				"JSON of the versioned template manifest (schema_version 1) with inline body text, as accepted by templates.check and templates.reconcile; CLI body_file entries must be inlined for MCP",
+				"The templates array of the versioned template manifest (schema_version 1), with inline body text, passed unchanged as the templates parameter of templates.check and templates.reconcile; CLI body_file entries must be inlined for MCP. Playbook inputs are declared as primitives, so this input carries the structured array.",
 		},
 		{
-			name: "locale_map",
+			name: "locales",
 			type: "string",
 			required: true,
 			description:
-				"JSON of the locale map (locales and messages) naming the exact tx template for each message key and locale",
+				"The locales array of the locale map, passed unchanged as the locales parameter of templates.resolve. Playbook inputs are declared as primitives, so this input carries the structured array.",
+		},
+		{
+			name: "messages",
+			type: "string",
+			required: true,
+			description:
+				"The messages record of the locale map, naming the exact tx template for each message key and locale, passed unchanged as the messages parameter of templates.resolve. Playbook inputs are declared as primitives, so this input carries the structured record.",
 		},
 	],
 	steps: [
@@ -549,7 +556,7 @@ export const templateReleasePlaybook = defineOperationPlaybook({
 				},
 				{
 					parameter: "templates",
-					source: { kind: "playbook-input", name: "manifest" },
+					source: { kind: "playbook-input", name: "templates" },
 				},
 			],
 		},
@@ -567,7 +574,7 @@ export const templateReleasePlaybook = defineOperationPlaybook({
 				},
 				{
 					parameter: "templates",
-					source: { kind: "playbook-input", name: "manifest" },
+					source: { kind: "playbook-input", name: "templates" },
 				},
 			],
 		},
@@ -585,7 +592,7 @@ export const templateReleasePlaybook = defineOperationPlaybook({
 				},
 				{
 					parameter: "templates",
-					source: { kind: "playbook-input", name: "manifest" },
+					source: { kind: "playbook-input", name: "templates" },
 				},
 				{
 					parameter: "dry_run",
@@ -614,7 +621,7 @@ export const templateReleasePlaybook = defineOperationPlaybook({
 				},
 				{
 					parameter: "templates",
-					source: { kind: "playbook-input", name: "manifest" },
+					source: { kind: "playbook-input", name: "templates" },
 				},
 				{
 					parameter: "dry_run",
@@ -635,7 +642,7 @@ export const templateReleasePlaybook = defineOperationPlaybook({
 				},
 				{
 					parameter: "templates",
-					source: { kind: "playbook-input", name: "manifest" },
+					source: { kind: "playbook-input", name: "templates" },
 				},
 			],
 			resultGuard: {
@@ -657,11 +664,11 @@ export const templateReleasePlaybook = defineOperationPlaybook({
 			input: [
 				{
 					parameter: "locales",
-					source: { kind: "playbook-input", name: "locale_map" },
+					source: { kind: "playbook-input", name: "locales" },
 				},
 				{
 					parameter: "messages",
-					source: { kind: "playbook-input", name: "locale_map" },
+					source: { kind: "playbook-input", name: "messages" },
 				},
 			],
 		},

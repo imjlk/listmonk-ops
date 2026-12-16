@@ -125,8 +125,9 @@ Take versioned templates from a reviewed manifest to application code that sends
 
 Inputs:
 
-- `manifest` (`string`, required): JSON of the versioned template manifest (schema_version 1) with inline body text, as accepted by templates.check and templates.reconcile; CLI body_file entries must be inlined for MCP
-- `locale_map` (`string`, required): JSON of the locale map (locales and messages) naming the exact tx template for each message key and locale
+- `templates` (`string`, required): The templates array of the versioned template manifest (schema_version 1), with inline body text, passed unchanged as the templates parameter of templates.check and templates.reconcile; CLI body_file entries must be inlined for MCP. Playbook inputs are declared as primitives, so this input carries the structured array.
+- `locales` (`string`, required): The locales array of the locale map, passed unchanged as the locales parameter of templates.resolve. Playbook inputs are declared as primitives, so this input carries the structured array.
+- `messages` (`string`, required): The messages record of the locale map, naming the exact tx template for each message key and locale, passed unchanged as the messages parameter of templates.resolve. Playbook inputs are declared as primitives, so this input carries the structured record.
 
 Steps:
 
