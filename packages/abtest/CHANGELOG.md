@@ -1,5 +1,11 @@
 # @listmonk-ops/abtest
 
+## 0.10.6 — 2026-12-16
+
+### Patch changes
+
+- Updated dependencies: openapi@0.12.0, operations@0.24.0
+
 ## 0.10.5 — 2026-12-08
 
 ### Patch changes
