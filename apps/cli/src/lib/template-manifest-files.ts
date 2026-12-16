@@ -1,5 +1,6 @@
-import { lstat, open, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep, win32 } from "node:path";
+import { BoundedFileError, readBoundedTextFile } from "./bounded-file";
 
 /** Inline fields that a manifest entry may instead load from a file. */
 const FILE_FIELDS = [
@@ -132,62 +133,25 @@ async function readBoundedUtf8(
 	fileField: string,
 	remainingBytes: number,
 ): Promise<string> {
-	const unreadable = () =>
-		new TemplateManifestFileError(
-			`${label}: ${fileField} was not found or cannot be read`,
-		);
-	const tooLarge = () =>
-		new TemplateManifestFileError(
-			`${label}: ${fileField} makes the referenced files exceed the ${MAX_TEMPLATE_MANIFEST_FILE_BYTES}-byte limit`,
-		);
-	let info: Awaited<ReturnType<typeof lstat>>;
 	try {
-		info = await lstat(path);
-	} catch {
-		throw unreadable();
-	}
-	if (!info.isFile()) {
-		throw new TemplateManifestFileError(
-			`${label}: ${fileField} must be a regular file`,
-		);
-	}
-	if (info.size > remainingBytes) throw tooLarge();
-	let handle: Awaited<ReturnType<typeof open>>;
-	try {
-		handle = await open(path, "r");
-	} catch {
-		throw unreadable();
-	}
-	try {
-		// Read through EOF, up to one byte past the remaining budget, so a file
-		// that grows after lstat is read whole or rejected, never truncated.
-		// The lstat size above is only an early rejection.
-		const buffer = Buffer.alloc(remainingBytes + 1);
-		let length = 0;
-		while (length < buffer.length) {
-			const { bytesRead } = await handle.read(
-				buffer,
-				length,
-				buffer.length - length,
-				length,
-			);
-			if (bytesRead === 0) break;
-			length += bytesRead;
-		}
-		if (length > remainingBytes) throw tooLarge();
-		try {
-			return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-				buffer.subarray(0, length),
-			);
-		} catch {
-			throw new TemplateManifestFileError(
-				`${label}: ${fileField} is not valid UTF-8`,
-			);
-		}
+		// The target was resolved with realpath, so lstat sees the file itself.
+		// Template text is kept byte for byte, including a byte order mark.
+		return await readBoundedTextFile(path, {
+			maxBytes: remainingBytes,
+			keepBom: true,
+		});
 	} catch (error) {
-		if (error instanceof TemplateManifestFileError) throw error;
-		throw unreadable();
-	} finally {
-		await handle.close().catch(() => undefined);
+		const failure = error instanceof BoundedFileError
+			? error.failure
+			: "unreadable";
+		throw new TemplateManifestFileError(
+			failure === "too_large"
+				? `${label}: ${fileField} makes the referenced files exceed the ${MAX_TEMPLATE_MANIFEST_FILE_BYTES}-byte limit`
+				: failure === "not_regular"
+					? `${label}: ${fileField} must be a regular file`
+					: failure === "invalid_utf8"
+						? `${label}: ${fileField} is not valid UTF-8`
+						: `${label}: ${fileField} was not found or cannot be read`,
+		);
 	}
 }
