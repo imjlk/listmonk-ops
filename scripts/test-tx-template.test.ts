@@ -429,6 +429,20 @@ describe("test:tx-template run", () => {
 		expect(stack.templates.size).toBe(0);
 	});
 
+	test("a signal during a passing run's cleanup reports interrupted and keeps no mail", async () => {
+		const controller = new AbortController();
+		const stack = fakeStack();
+		const fetch = stack.deps.fetch;
+		stack.deps.fetch = async (input, init) => {
+			if (init?.method === "DELETE" && input.includes("/api/templates/")) controller.abort();
+			return fetch(input, init);
+		};
+		stack.deps.signal = controller.signal;
+		expect(await runTxTemplateTest({ ...options, keepMail: true }, stack.deps)).toBe("interrupted");
+		expect(stack.templates.size).toBe(0);
+		expect(stack.messages).toHaveLength(0);
+	});
+
 	test("a signal before the first write sends nothing", async () => {
 		const controller = new AbortController();
 		controller.abort();

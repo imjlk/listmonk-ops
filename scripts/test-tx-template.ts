@@ -578,14 +578,21 @@ export async function runTxTemplateTest(options: CliOptions, deps: Dependencies)
 		try {
 			// Re-search so late duplicates are removed too; only this run's IDs.
 			const ids = [...new Set([...messageIds, ...(await findMessages())])];
-			const keep = options.keepMail && outcome === "pass"
+			const keep = options.keepMail && outcome === "pass" && !signal?.aborted
 				? new Set(messageIds)
 				: new Set<string>();
 			const remove = ids.filter((id) => !keep.has(id));
 			if (remove.length > 0) await mailpit("DELETE", "/messages", { IDs: remove });
+			// A signal during cleanup still means "clean up": drop kept mail too.
+			if (keep.size > 0 && signal?.aborted) {
+				await mailpit("DELETE", "/messages", { IDs: [...keep] });
+			}
 		} catch {
 			cleanupProblems.push("captured mail");
 		}
+		// A signal that arrived during a successful run's cleanup still stops the
+		// command with 130/143 rather than reporting a pass.
+		if (outcome === "pass" && signal?.aborted) outcome = "interrupted";
 		if (cleanupProblems.length > 0) {
 			deps.log(
 				`Cleanup failed for: ${cleanupProblems.join(", ")} (run ${runId})`,
