@@ -144,7 +144,7 @@ non-UTF-8 files, and an entry that sets both `body` and `body_file` (or
 `body_source` and `body_source_file`). It checks every entry before it contacts
 Listmonk, and errors name the entry and field without printing file contents.
 Referenced files may total at most 1 MiB, and the 500-entry and 1 MiB payload
-limits apply to the expanded manifest. MCP clients keep sending inline content.
+limits apply to the expanded manifest. MCP clients send inline content unless the operator enables a template root on the MCP server (see the MCP README).
 
 Release checks can compare a manifest with the server without writing.
 `templates check` needs only template reads and no `--confirm`, accepts the same

@@ -10,6 +10,11 @@ import {
 import type { CallToolRequest, CallToolResult, MCPTool } from "../types/mcp.js";
 import { createOperationResult, toMcpTool } from "./operation-adapter.js";
 import { createErrorResult } from "../utils/response.js";
+import {
+	expandMcpTemplateManifestFiles,
+	MCP_TEMPLATE_MANIFEST_TOOLS,
+	McpTemplateFileError,
+} from "../template-manifest-files.js";
 
 export const templatesTools: MCPTool[] = templateOperations.map(toMcpTool);
 
@@ -25,8 +30,30 @@ export async function handleTemplatesTools(
 	request: CallToolRequest,
 	client: ListmonkClient,
 	target: { baseUrl?: string; username?: string } = {},
+	/** Real path of the configured template root; undefined keeps body files disabled. */
+	templateRoot?: string,
 ): Promise<CallToolResult> {
-	const { name, arguments: args = {} } = request.params;
+	const { name, arguments: rawArgs = {} } = request.params;
+
+	let args: typeof rawArgs = rawArgs;
+	if (MCP_TEMPLATE_MANIFEST_TOOLS.has(name)) {
+		try {
+			args = (await expandMcpTemplateManifestFiles(
+				rawArgs,
+				templateRoot,
+			)) as typeof rawArgs;
+		} catch (error) {
+			if (error instanceof McpTemplateFileError) {
+				return {
+					...createErrorResult(`[${error.code}] ${error.message}`),
+					structuredContent: {
+						error: { code: error.code, message: error.message },
+					},
+				};
+			}
+			throw error;
+		}
+	}
 
 	try {
 		const operationInvocation = await invokeTemplateOperationByMcpName(

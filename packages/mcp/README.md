@@ -124,6 +124,9 @@ Legacy tools that bypassed confirmation and audit were removed:
   1 MiB. `dry_run` defaults to `true`; pass `dry_run: false` and `confirm: true`
   to apply. Results omit template bodies and expose only names, actions, and
   apply state.
+  Both manifest tools accept `body_file` / `body_source_file` only when the
+  operator enables a template root; see
+  [Template body files](#template-body-files).
 - `listmonk_check_template_manifest` - Read-only comparison of the same inline
   manifest with the server: `{ drift, results: [{ name, action, changed_fields }] }`.
   Drift is a successful report. It takes no `dry_run` or confirmation, never
@@ -323,6 +326,44 @@ npm install -g @listmonk-ops/mcp
 
 This package is published on npm, but the executable itself targets the Bun runtime.
 
+## Template body files
+
+`listmonk_reconcile_template_manifest` and `listmonk_check_template_manifest`
+take the manifest inline. By default they accept only inline `body` and
+`body_source` text, because the MCP server may run on a different machine
+from the files. `body_file` and `body_source_file` are **disabled by
+default**: a manifest that uses them fails before Listmonk is contacted with
+an `isError` result whose text starts with `[template_files_disabled]` and
+whose `structuredContent` is
+`{ "error": { "code": "template_files_disabled", "message": ... } }`.
+The message explains how to enable the feature.
+
+To enable it, the operator names a directory on the server, either with the
+`LISTMONK_MCP_TEMPLATE_ROOT` environment variable or with
+`listmonk-mcp --template-root <dir>` (the flag wins). Embedders can pass the
+`templateRoot` server option, which also wins over the environment. The
+directory must exist at startup; otherwise the server refuses to start. A
+relative root is resolved from the server's working directory.
+
+When enabled:
+
+- Relative paths are resolved against the configured root, not the client's
+  working directory or the manifest's location.
+- Absolute paths are accepted only when they resolve inside the root.
+- Paths that leave the root through `..` or a symlink are rejected. Both the
+  path and its `realpath` must stay inside the root.
+- Only regular files are read, as strict UTF-8, and the referenced files may
+  total at most 1 MiB. The text is used byte for byte.
+- An entry that sets both `body` and `body_file` (or `body_source` and
+  `body_source_file`) is rejected.
+
+Every entry is checked before Listmonk is contacted. A rejected file fails
+with `[template_file_rejected]`, and a root that became unavailable after
+startup fails with `[template_root_unavailable]`, both in the same structured
+shape. Errors name the entry and field without printing file contents.
+`listmonk_resolve_template_map` takes a locale map of template names, not
+bodies, so it never reads files.
+
 ## Configuration
 
 Create a `.env` file with your Listmonk configuration:
@@ -363,6 +404,10 @@ LISTMONK_OPS_SEQUENCE_STORE=/absolute/path/to/sequences.json
 
 # Optional versioned provider profile JSON for read-only diagnostics
 LISTMONK_OPS_PROVIDER_CONFIG=/absolute/path/to/providers.json
+
+# Optional: let template manifest tools read body_file / body_source_file
+# from this directory on the MCP server (disabled when unset)
+# LISTMONK_MCP_TEMPLATE_ROOT=/srv/listmonk-templates
 
 # MCP Server Configuration
 MCP_SERVER_PORT=3000

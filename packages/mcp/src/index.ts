@@ -23,12 +23,14 @@ interface RuntimeArgs {
 	password?: string;
 	apiToken?: string;
 	host?: string;
+	templateRoot?: string;
 	port?: number;
 	help?: boolean;
 	transport?: "http" | "stdio";
 }
 
 type MCPServerConfig = {
+	templateRoot?: string;
 	baseUrl: string;
 	username: string;
 	password: string;
@@ -171,6 +173,9 @@ Options:
   --port <port>                MCP server port (default: 3000)
   --transport <http|stdio>     MCP transport (default: http)
   --stdio                      Alias for --transport stdio
+  --template-root <dir>        Directory that manifest body_file paths resolve
+                               against (default: LISTMONK_MCP_TEMPLATE_ROOT;
+                               unset disables body files)
   --help                       Show this help
 
 Environment fallback:
@@ -195,6 +200,7 @@ Environment fallback:
   LISTMONK_OPS_SEQUENCE_DATABASE_URL
                                Postgres sequence runtime URL (exclusive with file store)
   LISTMONK_OPS_PROVIDER_CONFIG Versioned provider profile JSON for read-only diagnostics
+  LISTMONK_MCP_TEMPLATE_ROOT   Directory enabling manifest body_file reads for template tools
 `);
 }
 
@@ -210,6 +216,7 @@ function parseArgs(argv: string[]): RuntimeArgs {
 		"--config": "configFile",
 		"--token-file": "tokenFile",
 		"--host": "host",
+		"--template-root": "templateRoot",
 	} as const;
 	for (let index = 0; index < argv.length; index++) {
 		const argument = argv[index]!;
@@ -280,6 +287,7 @@ async function startRuntime(argv: string[]): Promise<void> {
 		apiToken: initialCredential ?? "",
 		credentialProvider: resolved.readCredential,
 		configuration: resolved.summary,
+		templateRoot: runtimeArgs.templateRoot,
 		httpAuthToken:
 			transport === "http" ? process.env.MCP_HTTP_AUTH_TOKEN : undefined,
 		allowedHttpHosts:

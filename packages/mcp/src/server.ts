@@ -74,6 +74,7 @@ import {
 	getMcpOperationExecution,
 	type McpOperationExecution,
 } from "./operation-execution.js";
+import { resolveMcpTemplateRoot } from "./template-manifest-files.js";
 import { createErrorResult, toErrorMessage } from "./utils/response.js";
 import { createMCPProtocolServer, MCP_SERVER_INFO } from "./protocol.js";
 
@@ -281,6 +282,7 @@ export class ListmonkMCPServer {
 	private opsHealthContext: OpsHealthContext;
 	private sequenceHandler: ReturnType<typeof createSequenceToolsHandler>;
 	private transactionalStore: TransactionalIdempotencyStore | undefined;
+	private templateRoot: string | undefined;
 
 	constructor(config: {
 		baseUrl: string;
@@ -298,8 +300,15 @@ export class ListmonkMCPServer {
 		httpAuthToken?: string;
 		allowedHttpHosts?: readonly string[];
 		allowedHttpOrigins?: readonly string[];
+		/**
+		 * Directory that manifest body_file paths resolve against. The
+		 * constructor resolves it (falling back to
+		 * LISTMONK_MCP_TEMPLATE_ROOT); undefined keeps body files disabled.
+		 */
+		templateRoot?: string;
 	}) {
 		this.app = new Hono();
+		this.templateRoot = resolveMcpTemplateRoot(config.templateRoot);
 		this.tools = new Map();
 		// Canonicalize baseUrl via the shared utility so the CLI and MCP
 		// compute identical idempotency target hashes and send to the same
@@ -743,10 +752,15 @@ export class ListmonkMCPServer {
 					username: this.username,
 				});
 			} else if (toolNameSets.templates.has(name)) {
-				result = await handleTemplatesTools(operationRequest, client, {
-					baseUrl: this.baseUrl,
-					username: this.username,
-				});
+				result = await handleTemplatesTools(
+					operationRequest,
+					client,
+					{
+						baseUrl: this.baseUrl,
+						username: this.username,
+					},
+					this.templateRoot,
+				);
 			} else if (toolNameSets.catalog.has(name)) {
 				result = await handleOperationCatalogTools(
 					operationRequest,
@@ -887,6 +901,7 @@ export function createListmonkMCPServer(config: {
 	httpAuthToken?: string;
 	allowedHttpHosts?: readonly string[];
 	allowedHttpOrigins?: readonly string[];
+	templateRoot?: string;
 }) {
 	return new ListmonkMCPServer({
 		baseUrl: config.baseUrl,
@@ -904,5 +919,6 @@ export function createListmonkMCPServer(config: {
 		httpAuthToken: config.httpAuthToken,
 		allowedHttpHosts: config.allowedHttpHosts,
 		allowedHttpOrigins: config.allowedHttpOrigins,
+		templateRoot: config.templateRoot,
 	});
 }

@@ -37,8 +37,11 @@ templates/
 ```
 
 `body_file` and `body_source_file` are relative to the manifest and are read
-by the CLI and by `test:tx-template`; MCP clients send inline `body` text
-instead. The CLI README lists the path and size rules.
+by the CLI and by `test:tx-template`. MCP clients send inline `body` text
+unless the operator enables a template root on the MCP server with
+`LISTMONK_MCP_TEMPLATE_ROOT` or `--template-root`; MCP paths are then
+relative to that root. See "Template body files" in the MCP README. The CLI
+README lists the path and size rules.
 
 ## 2. Gate pull requests on drift
 
