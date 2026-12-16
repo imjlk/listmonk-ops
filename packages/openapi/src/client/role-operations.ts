@@ -157,8 +157,11 @@ async function requestRoleEndpoint<T>(
 }
 
 /**
- * Handwritten facade for Listmonk 6.2 user-role endpoints, which are not
- * represented in the upstream OpenAPI document used to generate the SDK.
+ * Validating facade for the Listmonk 6.2 user-role endpoints. Upstream's
+ * OpenAPI document omits them; the local overlay now documents them, so the
+ * raw `getUserRoles`, `createUserRole` and `updateUserRoleById` operations
+ * are also generated. This facade keeps its stricter input and response
+ * validation on top of the same routes.
  */
 export function createUserRoleOperations(
 	options: RoleOperationOptions,

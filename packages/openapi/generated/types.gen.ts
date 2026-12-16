@@ -1164,6 +1164,33 @@ export type TransactionalMessage = {
     altbody?: string;
 };
 
+export type UserRole = {
+    id: number;
+    type?: 'user' | 'list';
+    name: string;
+    permissions: Array<string>;
+    /**
+     * always null on user-role responses in Listmonk 6.2
+     */
+    lists?: Array<RoleListPermission> | null;
+    created_at?: string | null;
+    updated_at?: string | null;
+};
+
+export type RoleListPermission = {
+    id?: number;
+    name?: string;
+    permissions?: Array<string>;
+};
+
+export type UserRoleInput = {
+    name: string;
+    /**
+     * permission names from Listmonk's permissions.json; an empty array creates a no-access role
+     */
+    permissions: Array<string>;
+};
+
 export type GetHealthCheckData = {
     body?: never;
     path?: never;
@@ -3038,3 +3065,68 @@ export type HandlePublicSubscriptionResponses = {
 };
 
 export type HandlePublicSubscriptionResponse = HandlePublicSubscriptionResponses[keyof HandlePublicSubscriptionResponses];
+
+export type GetUserRolesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/roles/users';
+};
+
+export type GetUserRolesResponses = {
+    /**
+     * list of user roles
+     */
+    200: {
+        data?: Array<UserRole>;
+    };
+};
+
+export type GetUserRolesResponse = GetUserRolesResponses[keyof GetUserRolesResponses];
+
+export type CreateUserRoleData = {
+    /**
+     * user role name and permissions
+     */
+    body: UserRoleInput;
+    path?: never;
+    query?: never;
+    url: '/roles/users';
+};
+
+export type CreateUserRoleResponses = {
+    /**
+     * the created user role
+     */
+    200: {
+        data?: UserRole;
+    };
+};
+
+export type CreateUserRoleResponse = CreateUserRoleResponses[keyof CreateUserRoleResponses];
+
+export type UpdateUserRoleByIdData = {
+    /**
+     * user role name and permissions
+     */
+    body: UserRoleInput;
+    path: {
+        /**
+         * ID of the user role
+         */
+        id: number;
+    };
+    query?: never;
+    url: '/roles/users/{id}';
+};
+
+export type UpdateUserRoleByIdResponses = {
+    /**
+     * the updated user role
+     */
+    200: {
+        data?: UserRole;
+    };
+};
+
+export type UpdateUserRoleByIdResponse = UpdateUserRoleByIdResponses[keyof UpdateUserRoleByIdResponses];
