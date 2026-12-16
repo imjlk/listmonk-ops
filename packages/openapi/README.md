@@ -315,7 +315,10 @@ redirect the runtime can observe (a visible 3xx status) is reported as
 `reason: "http_error"` with its `status` (for example 302), so it can be told
 apart from a connection failure (`network_error`) that a caller may retry; the
 body and the `Location` destination are discarded. An opaque or already
-followed redirect remains a `network_error` without a status. Acknowledgement
+followed redirect remains a `network_error` without a status. Before this
+release a visible redirect was also a `network_error`; code that detected
+redirects that way should now match `http_error` with a 3xx `status` and treat
+it as a configuration error rather than retrying it. Acknowledgement
 bodies must be valid UTF-8: damaged bytes, or a character cut off at the end,
 are reported as `response_parse_failed` with the original HTTP status, and
 delivery should be treated as uncertain.
