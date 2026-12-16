@@ -53,6 +53,8 @@ tags:
       url: https://listmonk.app/docs/apis/transactional/
   - name: Maintenance
     description: Maintenance API
+  - name: Roles
+    description: User role management (Listmonk 6.2 registers these admin routes in cmd/handlers.go)
   - name: Public
     description: Listmonk Public API
 
@@ -2198,6 +2200,78 @@ paths:
                 properties:
                   has_optin:
                     type: boolean
+
+  /roles/users:
+    get:
+      tags:
+        - Roles
+      description: returns all user roles
+      operationId: getUserRoles
+      responses:
+        "200":
+          description: list of user roles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/UserRole"
+    post:
+      tags:
+        - Roles
+      description: creates a new user role
+      operationId: createUserRole
+      requestBody:
+        description: user role name and permissions
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserRoleInput"
+      responses:
+        "200":
+          description: the created user role
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/UserRole"
+
+  "/roles/users/{id}":
+    put:
+      tags:
+        - Roles
+      description: replaces the name and permissions of a user role. Role ID 1 (Super Admin) is rejected.
+      operationId: updateUserRoleById
+      parameters:
+        - in: path
+          name: id
+          required: true
+          description: ID of the user role
+          schema:
+            type: integer
+      requestBody:
+        description: user role name and permissions
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserRoleInput"
+      responses:
+        "200":
+          description: the updated user role
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/UserRole"
 
 components:
   schemas:
@@ -4409,3 +4483,64 @@ components:
           type: string
         altbody:
           type: string
+
+    UserRole:
+      type: object
+      required:
+        - id
+        - name
+        - permissions
+      properties:
+        id:
+          type: integer
+        type:
+          type: string
+          enum: [user, list]
+        name:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        lists:
+          type: array
+          nullable: true
+          description: always null on user-role responses in Listmonk 6.2
+          items:
+            $ref: "#/components/schemas/RoleListPermission"
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    RoleListPermission:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+
+    UserRoleInput:
+      type: object
+      required:
+        - name
+        - permissions
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        permissions:
+          type: array
+          description: permission names from Listmonk's permissions.json; an empty array creates a no-access role
+          items:
+            type: string

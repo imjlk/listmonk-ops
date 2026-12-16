@@ -39,5 +39,8 @@ The overlay currently:
   only the query string of a JSON request);
 - aligns transactional messages with the tagged `TxMessage` model, including
   recipient arrays, subscriber mode, subject, headers, and `altbody`.
+- documents the user role routes `GET`/`POST /roles/users` and
+  `PUT /roles/users/{id}` that the tagged `cmd/handlers.go` registers, with
+  `UserRole`/`UserRoleInput` schemas taken from the tagged `auth.Role` model.
 
 The upstream specification does not cover every registered `/api` handler.

@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createListmonkClient } from "../index";
 import {
+	createClient,
+	createUserRole,
 	getAboutInfo,
 	getImportSubscriberLogs,
+	getUserRoles,
 	patchSubscriberById,
 	setDefaultTemplateById,
 	updateTemplateById,
+	updateUserRoleById,
 } from "../sdk";
 
 type CapturedRequest = {
@@ -58,6 +62,36 @@ describe("Listmonk v6.2 contracts", () => {
 				) {
 					return Response.json({ data: true });
 				}
+				if (url.pathname === "/api/roles/users" && request.method === "GET") {
+					return Response.json({
+						data: [
+							{
+								id: 1,
+								type: "user",
+								name: "Super Admin",
+								permissions: [],
+								lists: null,
+								created_at: "2026-01-01T00:00:00Z",
+								updated_at: "2026-01-01T00:00:00Z",
+							},
+						],
+					});
+				}
+				if (
+					(request.method === "POST" && url.pathname === "/api/roles/users") ||
+					(request.method === "PUT" && url.pathname === "/api/roles/users/3")
+				) {
+					return Response.json({
+						data: {
+							id: 3,
+							type: "user",
+							...(body as object),
+							lists: null,
+							created_at: "2026-01-01T00:00:00Z",
+							updated_at: "2026-01-02T00:00:00Z",
+						},
+					});
+				}
 				if (
 					request.method === "GET" &&
 					url.pathname === "/api/import/subscribers/logs"
@@ -85,6 +119,44 @@ describe("Listmonk v6.2 contracts", () => {
 		expect(typeof patchSubscriberById).toBe("function");
 		expect(typeof updateTemplateById).toBe("function");
 		expect(typeof setDefaultTemplateById).toBe("function");
+		expect(typeof getUserRoles).toBe("function");
+		expect(typeof createUserRole).toBe("function");
+		expect(typeof updateUserRoleById).toBe("function");
+	});
+
+	test("exposes the v6.2 user role routes as generated operations", async () => {
+		const sdkClient = createClient({
+			baseUrl: `http://127.0.0.1:${server.port}/api`,
+		});
+
+		const listed = await getUserRoles({ client: sdkClient });
+		expect(listed.data?.data?.[0]).toMatchObject({
+			id: 1,
+			type: "user",
+			permissions: [],
+			lists: null,
+		});
+
+		const role = { name: "Template provisioner", permissions: ["templates:get"] };
+		const created = await createUserRole({ client: sdkClient, body: role });
+		expect(created.data?.data).toMatchObject({ id: 3, ...role });
+
+		const updated = await updateUserRoleById({
+			client: sdkClient,
+			path: { id: 3 },
+			body: { name: "Template provisioner", permissions: [] },
+		});
+		expect(updated.data?.data).toMatchObject({ id: 3, permissions: [] });
+
+		expect(requests).toMatchObject([
+			{ method: "GET", pathname: "/api/roles/users" },
+			{ method: "POST", pathname: "/api/roles/users", body: role },
+			{
+				method: "PUT",
+				pathname: "/api/roles/users/3",
+				body: { name: "Template provisioner", permissions: [] },
+			},
+		]);
 	});
 
 	test("reads the running Listmonk version from /about", async () => {

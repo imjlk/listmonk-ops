@@ -82,10 +82,8 @@ export interface UserRole {
 	permissions: string[];
 }
 
-export interface UserRoleInput {
-	name: string;
-	permissions: string[];
-}
+/** Request body for the overlay-documented `/roles/users` routes. */
+export type UserRoleInput = t.UserRoleInput;
 
 export interface UserRoleOperations {
 	list(): Promise<ListResult<UserRole>>;
