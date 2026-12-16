@@ -364,6 +364,11 @@ shape. Errors name the entry and field without printing file contents.
 `listmonk_resolve_template_map` takes a locale map of template names, not
 bodies, so it never reads files.
 
+The `tools/list` input schemas of both manifest tools advertise `body_file`
+and `body_source_file` and accept an entry with either `body` or
+`body_file`. The shared operations still validate the expanded manifest,
+which must contain inline text.
+
 ## Configuration
 
 Create a `.env` file with your Listmonk configuration:

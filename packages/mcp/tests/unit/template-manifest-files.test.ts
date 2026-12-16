@@ -321,3 +321,38 @@ describe("MCP template tools with body_file", () => {
 		expect(result.structuredContent).toEqual({ messages: { welcome: { en: 1 } } });
 	});
 });
+
+test("advertised MCP manifest schemas accept body_file instead of body", async () => {
+	const { templatesTools } = await import("../../src/handlers/templates.js");
+	for (const tool of templatesTools.filter((tool) =>
+		tool.name.endsWith("_template_manifest"),
+	)) {
+		const schema = tool.inputSchema as unknown as {
+			properties: { templates: { items: { anyOf: Record<string, unknown>[] } } };
+		};
+		for (const variant of schema.properties.templates.items.anyOf) {
+			const properties = variant.properties as Record<string, unknown>;
+			expect(properties.body_file).toBeDefined();
+			expect(properties.body_source_file).toBeDefined();
+			expect(variant.required as string[]).not.toContain("body");
+			expect(variant.anyOf).toEqual([
+				{ required: ["body"] },
+				{ required: ["body_file"] },
+			]);
+		}
+	}
+});
+
+test("a root replaced by a symlink after startup is refused", async () => {
+	const { base, root } = await fixture();
+	const resolved = resolveMcpTemplateRoot(root, {});
+	const { rename } = await import("node:fs/promises");
+	await rename(root, join(base, "moved"));
+	await mkdir(join(base, "elsewhere"));
+	await writeFile(join(base, "elsewhere", "secret.txt"), "outside");
+	await symlink(join(base, "elsewhere"), root);
+	const error = await failure(
+		expandMcpTemplateManifestFiles(manifest({ body_file: "secret.txt" }), resolved),
+	);
+	expect(error.code).toBe("template_root_unavailable");
+});

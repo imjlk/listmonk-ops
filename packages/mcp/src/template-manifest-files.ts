@@ -214,6 +214,10 @@ export async function expandMcpTemplateManifestFiles(
 	let realRoot: string;
 	try {
 		realRoot = await realpath(root);
+		// The root was resolved at startup and is the containment boundary.
+		// If its path now resolves elsewhere (for example it was replaced by a
+		// symlink), refuse instead of adopting the new destination.
+		if (realRoot !== root) throw new Error("template root moved");
 		if (!(await stat(realRoot)).isDirectory()) throw new Error("not a directory");
 	} catch {
 		throw new McpTemplateFileError(

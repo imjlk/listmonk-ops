@@ -7,6 +7,7 @@ import {
 	invokeTemplateOperationByMcpName,
 	templateOperations,
 } from "@listmonk-ops/operations";
+import type { ObjectJsonSchema } from "@listmonk-ops/operations";
 import type { CallToolRequest, CallToolResult, MCPTool } from "../types/mcp.js";
 import { createOperationResult, toMcpTool } from "./operation-adapter.js";
 import { createErrorResult } from "../utils/response.js";
@@ -16,7 +17,69 @@ import {
 	McpTemplateFileError,
 } from "../template-manifest-files.js";
 
-export const templatesTools: MCPTool[] = templateOperations.map(toMcpTool);
+const FILE_FIELD_DESCRIPTIONS = {
+	body_file:
+		"Path of a UTF-8 file whose text becomes body, instead of body. Relative to the operator-configured MCP template root; disabled unless the operator configured one.",
+	body_source_file:
+		"Path of a UTF-8 file whose text becomes body_source, instead of body_source. Relative to the operator-configured MCP template root; disabled unless the operator configured one.",
+} as const;
+
+/**
+ * Advertises body_file and body_source_file on MCP manifest entries and
+ * lets an entry give body_file instead of the otherwise required body.
+ * The shared operation still validates the expanded inline manifest.
+ */
+export function withManifestFileFields(schema: ObjectJsonSchema): ObjectJsonSchema {
+	const templates = schema.properties?.templates as
+		| { items?: { anyOf?: Record<string, unknown>[] } }
+		| undefined;
+	const variants = templates?.items?.anyOf;
+	if (!templates || !variants) return schema;
+	return {
+		...schema,
+		properties: {
+			...schema.properties,
+			templates: {
+				...templates,
+				items: {
+					...templates.items,
+					anyOf: variants.map((variant) => ({
+						...variant,
+						properties: {
+							...(variant.properties as Record<string, unknown>),
+							body_file: {
+								type: "string",
+								minLength: 1,
+								description: FILE_FIELD_DESCRIPTIONS.body_file,
+							},
+							body_source_file: {
+								type: "string",
+								minLength: 1,
+								description: FILE_FIELD_DESCRIPTIONS.body_source_file,
+							},
+						},
+						required: ((variant.required as string[] | undefined) ?? []).filter(
+							(field) => field !== "body",
+						),
+						anyOf: [{ required: ["body"] }, { required: ["body_file"] }],
+					})),
+				},
+			},
+		},
+	};
+}
+
+export const templatesTools: MCPTool[] = templateOperations.map((operation) => {
+	const tool = toMcpTool(operation);
+	return MCP_TEMPLATE_MANIFEST_TOOLS.has(tool.name)
+		? {
+				...tool,
+				inputSchema: withManifestFileFields(
+					tool.inputSchema as ObjectJsonSchema,
+				),
+			}
+		: tool;
+});
 
 function hashCreatePayload(serialized: string): string {
 	return createHash("sha256").update(serialized).digest("hex");

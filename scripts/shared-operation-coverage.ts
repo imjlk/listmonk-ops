@@ -17,7 +17,11 @@ import { opsTools } from "../packages/mcp/src/handlers/ops";
 import { providerTools } from "../packages/mcp/src/handlers/providers";
 import { sequenceTools } from "../packages/mcp/src/handlers/sequences";
 import { subscribersTools } from "../packages/mcp/src/handlers/subscribers";
-import { templatesTools } from "../packages/mcp/src/handlers/templates";
+import {
+	templatesTools,
+	withManifestFileFields,
+} from "../packages/mcp/src/handlers/templates";
+import { MCP_TEMPLATE_MANIFEST_TOOLS } from "../packages/mcp/src/template-manifest-files";
 import { transactionalTools } from "../packages/mcp/src/handlers/transactional";
 import { webhookTools } from "../packages/mcp/src/handlers/webhooks";
 import { withMcpOperationConfirmationInputSchema } from "../packages/mcp/src/operation-execution";
@@ -71,6 +75,20 @@ const serverTools: readonly MCPTool[] = toolRegistrations.flatMap(
 	(registration) => registration.tools,
 );
 
+/**
+ * Template manifest tools advertise the MCP-only body_file and
+ * body_source_file fields, which the handler expands before validation.
+ */
+function expectedMcpInputSchema(operation: SharedOperation) {
+	const schema = withMcpOperationConfirmationInputSchema(
+		operation.inputJsonSchema,
+		operation.safety,
+	);
+	return MCP_TEMPLATE_MANIFEST_TOOLS.has(operation.mcp.name)
+		? withManifestFileFields(schema)
+		: schema;
+}
+
 function assertToolMatchesOperation(
 	operation: SharedOperation,
 	tool: MCPTool,
@@ -84,10 +102,7 @@ function assertToolMatchesOperation(
 	if (
 		JSON.stringify(tool.inputSchema) !==
 			JSON.stringify(
-				withMcpOperationConfirmationInputSchema(
-					operation.inputJsonSchema,
-					operation.safety,
-				),
+				expectedMcpInputSchema(operation),
 			) ||
 		JSON.stringify(tool.outputSchema) !==
 			JSON.stringify(operation.outputJsonSchema)
