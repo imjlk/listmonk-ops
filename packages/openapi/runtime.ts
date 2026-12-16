@@ -560,6 +560,11 @@ async function sendExternalTransactionalEmailWith(
 			);
 		}
 		const message = snapshotTransactionalInput(input);
+		// Keep a valid callback before any later validation, so a rejection such
+		// as a bound sender's template ID override still reports completion.
+		if (typeof message.onComplete === "function") {
+			onComplete = message.onComplete;
+		}
 		if (binding !== undefined) {
 			if (message.templateId !== undefined) {
 				throw new ListmonkRuntimeError(
@@ -637,11 +642,17 @@ function withSendOutcome(
 		: runtimeError.code === "delivery_rejected"
 			? "rejected"
 			: "unknown";
-	return new ListmonkRuntimeError(runtimeError.code, runtimeError.message, {
-		...(runtimeError.reason === undefined ? {} : { reason: runtimeError.reason }),
-		...(runtimeError.status === undefined ? {} : { status: runtimeError.status }),
-		sendOutcome,
-	});
+	return new ListmonkRuntimeError(
+		runtimeError.code,
+		runtimeError.code === "aborted" && sendOutcome === "not_started"
+			? TRANSACTIONAL_ABORTED_NOT_STARTED_MESSAGE
+			: runtimeError.message,
+		{
+			...(runtimeError.reason === undefined ? {} : { reason: runtimeError.reason }),
+			...(runtimeError.status === undefined ? {} : { status: runtimeError.status }),
+			sendOutcome,
+		},
+	);
 }
 
 function notifyTransactionalCompletion(
@@ -939,6 +950,9 @@ function resolveRuntimeClientConfiguration(
 	}
 	return registered;
 }
+
+const TRANSACTIONAL_ABORTED_NOT_STARTED_MESSAGE =
+	"Request was aborted before it was sent.";
 
 function transactionalAbortedError(): ListmonkRuntimeError {
 	return new ListmonkRuntimeError(
