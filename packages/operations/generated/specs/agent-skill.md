@@ -2122,3 +2122,23 @@ Steps:
 2. `delete` → `webhooks.prune` (human approval). Delete exactly the previewed delivery ids inside the previewed cutoff; repeating the same request is a no-op.
 
 Recovery operation: `webhooks.delivery.list`
+
+## `template.release` — Release templates from a manifest to a typed sender
+
+Take versioned templates from a reviewed manifest to application code that sends them: check the manifest for drift, render it locally with sample data, plan and apply it after human approval, verify that nothing is left to change, and resolve the per-environment template IDs that a typed sender binds. Authoring the manifest (step 1 of the template release guide) happens before this playbook; sending through defineTransactionalTemplate (step 6) happens in the application afterwards.
+
+Inputs:
+
+- `manifest` (`string`, required): JSON of the versioned template manifest (schema_version 1) with inline body text, as accepted by templates.check and templates.reconcile; CLI body_file entries must be inlined for MCP
+- `locale_map` (`string`, required): JSON of the locale map (locales and messages) naming the exact tx template for each message key and locale
+
+Steps:
+
+1. `check` → `templates.check` (none approval). Compare the manifest with the server using template reads only. No drift means the manifest already matches; drift lists the entries and fields that an apply would create or update.
+2. `render-locally` → `templates.check` (none approval). Before applying, render the changed entries with sample data using the repository's local 'bun run test:tx-template' command against the loopback Compose stack and Mailpit. It is a local repository command, not an operations call, so this step repeats the read-only manifest check and does not replace the local render.
+3. `plan` → `templates.reconcile` (human approval). Plan the manifest as a dry run and review which templates would be created or updated. Guard: `dry_run equals true`; on failure: The release plan must stay a dry run.
+4. `apply` → `templates.reconcile` (human approval). Apply the reviewed manifest after explicit human approval. Listmonk has no multi-template transaction: if an apply fails part way, inspect the result, fix the cause, and run the same manifest again.
+5. `verify` → `templates.check` (none approval). Confirm that the server now matches the manifest. Guard: `drift equals false`; on failure: Stop and inspect the apply result while the server still differs from the manifest.
+6. `resolve` → `templates.resolve` (none approval). Resolve the locale map to exact tx template IDs for this environment. The application binds each resolved ID with defineTransactionalTemplate and sends through it.
+
+Recovery operation: `templates.check`

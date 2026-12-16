@@ -1921,7 +1921,7 @@ describe("email operations specification", () => {
 	});
 
 	test("defines a guarded human-approved campaign start playbook", () => {
-		expect(emailOperationsSpec.playbooks).toHaveLength(7);
+		expect(emailOperationsSpec.playbooks).toHaveLength(8);
 		const deliverabilityPlaybook = emailOperationsSpec.playbooks.find(
 			(playbook) => playbook.id === "campaign.deliverability-guard",
 		);

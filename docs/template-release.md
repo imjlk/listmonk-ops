@@ -13,6 +13,13 @@ this page shows how they fit together and which step may write.
 | 5. Publish IDs for workers | `listmonk-cli templates resolve` | no |
 | 6. Send with a typed sender | `defineTransactionalTemplate` | sends mail |
 
+Agents and MCP clients can discover the same flow as the typed playbook
+`template.release` (`listmonk-cli playbooks get --id template.release`, or the
+MCP tools `listmonk_list_playbooks` and `listmonk_playbook_get`). Its steps
+cover the drift check, the local render, a dry-run plan, the approved apply, a
+post-apply drift check, and resolving the template map. Authoring the manifest
+happens before it, and the typed send happens in the application afterwards.
+
 ## 1. Keep templates in a manifest
 
 Keep the HTML next to the manifest so reviews show real diffs:

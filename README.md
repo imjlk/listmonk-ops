@@ -1471,10 +1471,10 @@ matches, so the retry converges instead of selecting the next backlog
 batch. The sequences ambiguous-send resolution mode is independently
 convergent (it requires the enrollment to still be ambiguous).
 
-The spec publishes seven typed playbooks: `campaign.safe-start`,
+The spec publishes eight typed playbooks: `campaign.safe-start`,
 `campaign.safe-schedule`, `template.safe-promote`, `abtest.safe-run`,
-`campaign.deliverability-guard`, `provider.health-check`, and
-`webhook.retention`.
+`campaign.deliverability-guard`, `provider.health-check`,
+`webhook.retention`, and `template.release`.
 Every public shared operation binds a descriptor, and the migration exemption
 manifest is empty. Coverage rejects missing, dangling, overlapping, or
 mismatched declarations.

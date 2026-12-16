@@ -48344,6 +48344,204 @@
         }
       ],
       "title": "Prune terminal webhook delivery history"
+    },
+    {
+      "goal": "Take versioned templates from a reviewed manifest to application code that sends them: check the manifest for drift, render it locally with sample data, plan and apply it after human approval, verify that nothing is left to change, and resolve the per-environment template IDs that a typed sender binds. Authoring the manifest (step 1 of the template release guide) happens before this playbook; sending through defineTransactionalTemplate (step 6) happens in the application afterwards.",
+      "id": "template.release",
+      "inputs": [
+        {
+          "description": "JSON of the versioned template manifest (schema_version 1) with inline body text, as accepted by templates.check and templates.reconcile; CLI body_file entries must be inlined for MCP",
+          "name": "manifest",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "description": "JSON of the locale map (locales and messages) naming the exact tx template for each message key and locale",
+          "name": "locale_map",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "recoveryOperation": "templates.check",
+      "steps": [
+        {
+          "approval": "none",
+          "dependsOn": [],
+          "description": "Compare the manifest with the server using template reads only. No drift means the manifest already matches; drift lists the entries and fields that an apply would create or update.",
+          "id": "check",
+          "input": [
+            {
+              "parameter": "schema_version",
+              "source": {
+                "kind": "literal",
+                "value": 1
+              }
+            },
+            {
+              "parameter": "templates",
+              "source": {
+                "kind": "playbook-input",
+                "name": "manifest"
+              }
+            }
+          ],
+          "operation": "templates.check"
+        },
+        {
+          "approval": "none",
+          "dependsOn": [
+            "check"
+          ],
+          "description": "Before applying, render the changed entries with sample data using the repository's local 'bun run test:tx-template' command against the loopback Compose stack and Mailpit. It is a local repository command, not an operations call, so this step repeats the read-only manifest check and does not replace the local render.",
+          "id": "render-locally",
+          "input": [
+            {
+              "parameter": "schema_version",
+              "source": {
+                "kind": "literal",
+                "value": 1
+              }
+            },
+            {
+              "parameter": "templates",
+              "source": {
+                "kind": "playbook-input",
+                "name": "manifest"
+              }
+            }
+          ],
+          "operation": "templates.check"
+        },
+        {
+          "approval": "human",
+          "dependsOn": [
+            "render-locally"
+          ],
+          "description": "Plan the manifest as a dry run and review which templates would be created or updated.",
+          "id": "plan",
+          "input": [
+            {
+              "parameter": "schema_version",
+              "source": {
+                "kind": "literal",
+                "value": 1
+              }
+            },
+            {
+              "parameter": "templates",
+              "source": {
+                "kind": "playbook-input",
+                "name": "manifest"
+              }
+            },
+            {
+              "parameter": "dry_run",
+              "source": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          ],
+          "operation": "templates.reconcile",
+          "resultGuard": {
+            "expected": true,
+            "message": "The release plan must stay a dry run.",
+            "onFailure": "stop",
+            "operator": "equals",
+            "path": "dry_run"
+          }
+        },
+        {
+          "approval": "human",
+          "dependsOn": [
+            "plan"
+          ],
+          "description": "Apply the reviewed manifest after explicit human approval. Listmonk has no multi-template transaction: if an apply fails part way, inspect the result, fix the cause, and run the same manifest again.",
+          "id": "apply",
+          "input": [
+            {
+              "parameter": "schema_version",
+              "source": {
+                "kind": "literal",
+                "value": 1
+              }
+            },
+            {
+              "parameter": "templates",
+              "source": {
+                "kind": "playbook-input",
+                "name": "manifest"
+              }
+            },
+            {
+              "parameter": "dry_run",
+              "source": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          ],
+          "operation": "templates.reconcile"
+        },
+        {
+          "approval": "none",
+          "dependsOn": [
+            "apply"
+          ],
+          "description": "Confirm that the server now matches the manifest.",
+          "id": "verify",
+          "input": [
+            {
+              "parameter": "schema_version",
+              "source": {
+                "kind": "literal",
+                "value": 1
+              }
+            },
+            {
+              "parameter": "templates",
+              "source": {
+                "kind": "playbook-input",
+                "name": "manifest"
+              }
+            }
+          ],
+          "operation": "templates.check",
+          "resultGuard": {
+            "expected": false,
+            "message": "Stop and inspect the apply result while the server still differs from the manifest.",
+            "onFailure": "stop",
+            "operator": "equals",
+            "path": "drift"
+          }
+        },
+        {
+          "approval": "none",
+          "dependsOn": [
+            "verify"
+          ],
+          "description": "Resolve the locale map to exact tx template IDs for this environment. The application binds each resolved ID with defineTransactionalTemplate and sends through it.",
+          "id": "resolve",
+          "input": [
+            {
+              "parameter": "locales",
+              "source": {
+                "kind": "playbook-input",
+                "name": "locale_map"
+              }
+            },
+            {
+              "parameter": "messages",
+              "source": {
+                "kind": "playbook-input",
+                "name": "locale_map"
+              }
+            }
+          ],
+          "operation": "templates.resolve"
+        }
+      ],
+      "title": "Release templates from a manifest to a typed sender"
     }
   ],
   "resources": [
