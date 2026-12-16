@@ -8,6 +8,7 @@ import {
 	campaignDeliverabilityGuardPlaybook,
 	campaignSafeSchedulePlaybook,
 	providerHealthCheckPlaybook,
+	templateReleasePlaybook,
 	templateSafePromotePlaybook,
 	webhookRetentionPlaybook,
 } from "./additional-playbooks";
@@ -99,5 +100,6 @@ export const emailOperationsSpec =
 			campaignDeliverabilityGuardPlaybook,
 			providerHealthCheckPlaybook,
 			webhookRetentionPlaybook,
+			templateReleasePlaybook,
 		],
 	});

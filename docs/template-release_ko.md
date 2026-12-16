@@ -13,6 +13,13 @@
 | 5. worker용 ID 게시 | `listmonk-cli templates resolve` | 없음 |
 | 6. typed sender로 발송 | `defineTransactionalTemplate` | 메일 발송 |
 
+에이전트와 MCP 클라이언트는 같은 흐름을 타입드 플레이북 `template.release`로
+찾을 수 있습니다(`listmonk-cli playbooks get --id template.release` 또는 MCP 도구
+`listmonk_list_playbooks`, `listmonk_playbook_get`). 이 플레이북의 단계는 drift
+검사, 로컬 렌더링, dry-run 계획, 승인 후 적용, 적용 후 drift 확인, template 맵
+resolve를 다룹니다. manifest 작성은 플레이북 전에, typed send는 이후 애플리케이션에서
+진행합니다.
+
 ## 1. manifest로 template 관리
 
 리뷰에서 실제 diff가 보이도록 HTML을 manifest 옆에 둡니다:
