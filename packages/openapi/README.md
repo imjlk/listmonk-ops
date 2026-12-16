@@ -497,7 +497,8 @@ whether to send a message, remain separate decisions. Absence is reported only
 after an exact email lookup; a stale cached ID falls back to that lookup.
 Ambiguous, inaccessible or malformed responses throw (`provider_state_unknown` or
 `request_failed`) and must never be read as absence or permission to send. Invalid
-input, including passing `eligible` or `consented`, uses `invalid_reconciliation`.
+input, including passing `eligible` or `consented`, uses its own
+`invalid_inspection` code.
 
 A reconciliation is a bounded multi-request operation, not a provider transaction.
 A failure may occur after account creation or a membership change. Retried adds

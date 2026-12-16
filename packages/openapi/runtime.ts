@@ -87,6 +87,7 @@ export type ListmonkRuntimeErrorCode =
 	| "aborted"
 	| "delivery_rejected"
 	| "invalid_configuration"
+	| "invalid_inspection"
 	| "invalid_message"
 	| "invalid_reconciliation"
 	| "provider_state_unknown"
@@ -1694,7 +1695,7 @@ export interface SubscriberMembershipInspectionInput extends SubscriberMembershi
 
 function invalidMembershipInput(operation: "reconciliation" | "inspection"): ListmonkRuntimeError {
 	return new ListmonkRuntimeError(
-		"invalid_reconciliation",
+		operation === "inspection" ? "invalid_inspection" : "invalid_reconciliation",
 		`Invalid subscriber membership ${operation} input.`,
 	);
 }
