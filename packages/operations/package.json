@@ -1,6 +1,6 @@
 {
 	"name": "@listmonk-ops/operations",
-	"version": "0.25.0",
+	"version": "0.25.1",
 	"type": "module",
 	"description": "Shared typed operations for listmonk-ops CLI and MCP adapters",
 	"license": "MIT",
@@ -50,7 +50,7 @@
 	},
 	"dependencies": {
 		"@listmonk-ops/common": "workspace:^0.8.0",
-		"@listmonk-ops/openapi": "workspace:^0.13.0",
+		"@listmonk-ops/openapi": "workspace:^0.13.1",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {

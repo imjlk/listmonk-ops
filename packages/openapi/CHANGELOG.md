@@ -1,5 +1,11 @@
 # @listmonk-ops/openapi
 
+## 0.13.1 — 2026-12-16
+
+### Fixed
+
+- [34c64b8e](https://github.com/imjlk/listmonk-ops/commit/34c64b8e5db7c1f11e2ef83b3e8839ff6fe5715b) Fixed two transactional send errors in the runtime client. A bound sender from `defineTransactionalTemplate` now calls `onComplete` once with `invalid_message` and `not_started` when it rejects a per-call template ID override, and a throwing or rejecting callback cannot replace that error. A cancellation before Fetch started, such as an already aborted signal, now reports "Request was aborted before it was sent." instead of saying that delivery is unknown; a cancellation after Fetch started still says that delivery is unknown. Neither message includes the abort reason or input values. — Thanks @imjlk!
+
 ## 0.13.0 — 2026-12-16
 
 ### Added
