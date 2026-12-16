@@ -377,3 +377,67 @@ describe("transactional completion hook", () => {
 		expect(fetch).toHaveBeenCalledTimes(0);
 	});
 });
+
+describe("transactional cancellation message", () => {
+	test("does not say delivery is unknown when the signal was already aborted", async () => {
+		const { client, fetch } = runtimeClient(async () => Response.json({ data: true }));
+		const error = await failure(
+			sendExternalTransactionalEmail({
+				client,
+				...message,
+				signal: AbortSignal.abort("secret-abort-reason"),
+			}),
+		);
+		expect(error).toMatchObject({ code: "aborted", sendOutcome: "not_started" });
+		expect(error.message.toLowerCase()).not.toContain("unknown");
+		expect(error.message).not.toContain("secret-abort-reason");
+		expect(error.message).not.toContain(message.recipient);
+		expect(error.message).not.toContain(BASE_URL);
+		expect(fetch).toHaveBeenCalledTimes(0);
+	});
+
+	test("does not say delivery is unknown when the signal aborts during setup", async () => {
+		const { client, fetch } = runtimeClient(async () => Response.json({ data: true }));
+		const controller = new AbortController();
+		let reads = 0;
+		const signal = new Proxy(controller.signal, {
+			get(target, property) {
+				if (property === "aborted") {
+					reads += 1;
+					if (reads === 2) controller.abort("setup-abort-reason");
+				}
+				const value = Reflect.get(target, property, target);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		const error = await failure(
+			sendExternalTransactionalEmail({ client, ...message, signal }),
+		);
+		expect(error.code).toBe("aborted");
+		expect(error.sendOutcome).toBe("not_started");
+		expect(error.message.toLowerCase()).not.toContain("unknown");
+		expect(error.message).not.toContain("setup-abort-reason");
+		expect(fetch).toHaveBeenCalledTimes(0);
+	});
+
+	test("still reports unknown delivery when the caller aborts inside Fetch", async () => {
+		const controller = new AbortController();
+		const { client, fetch } = runtimeClient(
+			(request) =>
+				new Promise((_resolve, reject) => {
+					request.signal.addEventListener("abort", () => reject(request.signal.reason));
+					controller.abort("mid-flight-reason");
+				}),
+		);
+		const error = await failure(
+			sendExternalTransactionalEmail({ client, ...message, signal: controller.signal }),
+		);
+		expect(error).toMatchObject({ code: "aborted", sendOutcome: "unknown" });
+		expect(error.message).toContain("delivery is unknown");
+		expect(error.message.toLowerCase()).not.toContain("withheld");
+		expect(error.message.toLowerCase()).not.toContain("not sent");
+		expect(error.message).not.toContain("mid-flight-reason");
+		expect(error.message).not.toContain(message.recipient);
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+});

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	createListmonkRuntimeClient,
 	defineTransactionalTemplate,
+	type ExternalTransactionalEmailCompletion,
 	ListmonkRuntimeError,
 } from "../runtime";
 import { mockFetch } from "./support/mock-fetch";
@@ -158,5 +159,83 @@ describe("defineTransactionalTemplate", () => {
 		]) {
 			expect(() => defineTransactionalTemplate(definition as never)).toThrow(ListmonkRuntimeError);
 		}
+	});
+	test("calls onComplete once when a bound sender rejects a template ID override", async () => {
+		const { client, fetch } = setup();
+		const sendCode = defineTransactionalTemplate({ templateId: 42, validate: isCode });
+		const completions: ExternalTransactionalEmailCompletion[] = [];
+		const error = await sendCode({
+			client,
+			recipient: "reader@example.com",
+			data: { code: "1234" },
+			templateId: 7 as never,
+			onComplete(completion) {
+				completions.push(completion);
+			},
+		}).catch((cause: unknown) => cause);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(error).toMatchObject({ code: "invalid_message", sendOutcome: "not_started" });
+		expect(completions).toHaveLength(1);
+		expect(completions[0]).toMatchObject({ code: "invalid_message", sendOutcome: "not_started" });
+		expect(fetch).toHaveBeenCalledTimes(0);
+	});
+
+	test("keeps the template ID override error when onComplete throws", async () => {
+		const { client, fetch } = setup();
+		const sendCode = defineTransactionalTemplate({ templateId: 42, validate: isCode });
+		let calls = 0;
+		const error = await sendCode({
+			client,
+			recipient: "reader@example.com",
+			data: { code: "1234" },
+			templateId: 7 as never,
+			onComplete() {
+				calls += 1;
+				throw new Error("callback failed");
+			},
+		}).catch((cause: unknown) => cause);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(error).toBeInstanceOf(ListmonkRuntimeError);
+		expect(error).toMatchObject({
+			code: "invalid_message",
+			sendOutcome: "not_started",
+			message: "Transactional template ID is bound by the template definition.",
+		});
+		expect(calls).toBe(1);
+		expect(fetch).toHaveBeenCalledTimes(0);
+	});
+
+	test("keeps the template ID override error when onComplete rejects", async () => {
+		const { client, fetch } = setup();
+		const sendCode = defineTransactionalTemplate({ templateId: 42, validate: isCode });
+		let calls = 0;
+		const error = await sendCode({
+			client,
+			recipient: "reader@example.com",
+			data: { code: "1234" },
+			templateId: 7 as never,
+			onComplete: async () => {
+				calls += 1;
+				throw new Error("callback rejected");
+			},
+		}).catch((cause: unknown) => cause);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(error).toMatchObject({ code: "invalid_message", sendOutcome: "not_started" });
+		expect(calls).toBe(1);
+		expect(fetch).toHaveBeenCalledTimes(0);
+	});
+
+	test("does not call a non-function onComplete on a template ID override", async () => {
+		const { client, fetch } = setup();
+		const sendCode = defineTransactionalTemplate({ templateId: 42, validate: isCode });
+		const error = await sendCode({
+			client,
+			recipient: "reader@example.com",
+			data: { code: "1234" },
+			templateId: 7 as never,
+			onComplete: "nope" as never,
+		}).catch((cause: unknown) => cause);
+		expect(error).toMatchObject({ code: "invalid_message", sendOutcome: "not_started" });
+		expect(fetch).toHaveBeenCalledTimes(0);
 	});
 });
