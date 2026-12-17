@@ -190,6 +190,11 @@ jobs:
 
       - name: Configure Mailpit SMTP
         timeout-minutes: 2
+        env:
+          # setup-smtp.sh waits for Listmonk twice, up to this many seconds
+          # each, around a restart and 15 s of sleeps. A shorter wait than its
+          # 120 s default lets it report its own timeout before the step's.
+          LISTMONK_WAIT_TIMEOUT: "40"
         run: ./setup-smtp.sh
 
       - name: Provision Listmonk API token

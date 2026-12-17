@@ -896,6 +896,7 @@ type LocalStackSmokeJob = {
 		name?: string;
 		if?: unknown;
 		"timeout-minutes"?: unknown;
+		env?: Record<string, unknown>;
 		with?: Record<string, unknown>;
 	}>;
 };
@@ -988,6 +989,16 @@ test("local-stack-smoke keeps its required check on the default image and tries 
 		0,
 	);
 	expect(stackMinutes + 5).toBeLessThanOrEqual(Number(job?.["timeout-minutes"]));
+
+	// setup-smtp.sh waits for Listmonk twice, up to LISTMONK_WAIT_TIMEOUT
+	// seconds each, around a restart and 15 seconds of sleeps. Its own
+	// timeout message must come before the step timeout cuts it off.
+	const smtp = steps.find((step) => step.name === "Configure Mailpit SMTP");
+	const waitSeconds = Number(smtp?.env?.LISTMONK_WAIT_TIMEOUT);
+	expect(Number.isInteger(waitSeconds) && waitSeconds > 0).toBe(true);
+	expect(2 * waitSeconds + 30).toBeLessThan(
+		Number(smtp?.["timeout-minutes"]) * 60,
+	);
 	const report = steps.findIndex(
 		(step) => step.name === "Report a tried Listmonk release failure",
 	);
