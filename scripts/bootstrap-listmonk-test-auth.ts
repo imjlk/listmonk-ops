@@ -257,8 +257,33 @@ function readCachedToken(): string | undefined {
 	return cachedToken || undefined;
 }
 
+const expectedVersion = expectedListmonkVersion();
+
+/**
+ * Fail unless the stack runs the expected release. Every run checks, including
+ * one that reuses a valid token, so a LISTMONK_IMAGE change without a
+ * restart is caught.
+ */
+async function assertExpectedRelease(auth?: TokenAuth): Promise<void> {
+	const about = await requestJson<{
+		version?: string;
+		data?: { version?: string };
+	}>("/about", {}, auth);
+	// Listmonk returns /about without the usual `data` envelope; accept both.
+	const version = about.version ?? about.data?.version;
+	if (version?.replace(/^v/, "") !== expectedVersion) {
+		throw new Error(
+			`Expected Listmonk ${expectedVersion}, received ${version || "unknown"}; set LISTMONK_IMAGE (or LISTMONK_EXPECTED_VERSION) to the release this stack runs`,
+		);
+	}
+}
+
 const suppliedToken = process.env.LISTMONK_API_TOKEN?.trim();
 if (suppliedToken && (await tokenIsValid(suppliedToken))) {
+	await assertExpectedRelease({
+		username: targetUsername,
+		token: suppliedToken,
+	});
 	persistToken(suppliedToken);
 	console.log(`Validated Listmonk API token for ${targetUsername}`);
 	process.exit(0);
@@ -266,18 +291,13 @@ if (suppliedToken && (await tokenIsValid(suppliedToken))) {
 
 const cachedToken = readCachedToken();
 if (cachedToken && (await tokenIsValid(cachedToken))) {
+	await assertExpectedRelease({ username: targetUsername, token: cachedToken });
 	persistToken(cachedToken);
 	console.log(`Reused local Listmonk API token for ${targetUsername}`);
 	process.exit(0);
 }
 
-const expectedVersion = expectedListmonkVersion();
-const about = await requestJson<{ version?: string }>("/about");
-if (about.version?.replace(/^v/, "") !== expectedVersion) {
-	throw new Error(
-		`Expected Listmonk ${expectedVersion}, received ${about.version || "unknown"}; set LISTMONK_IMAGE (or LISTMONK_EXPECTED_VERSION) to the release this stack runs`,
-	);
-}
+await assertExpectedRelease();
 
 const usersResponse = await requestJson<{ data?: ApiUser[] }>("/users");
 const existingUser = usersResponse.data?.find(

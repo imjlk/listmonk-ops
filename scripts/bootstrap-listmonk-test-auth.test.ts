@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -88,10 +88,15 @@ describe("local test-auth bootstrap target guard", () => {
 				fetch(request) {
 					const url = new URL(request.url);
 					requests.push(`${request.method} ${url.pathname}${url.search}`);
-					return request.headers.get("authorization") ===
+					if (
+						request.headers.get("authorization") !==
 						"token api-admin:test-token"
-						? Response.json({ data: { results: [] } })
-						: Response.json({ message: "Invalid API token" }, { status: 403 });
+					) {
+						return Response.json({ message: "Invalid API token" }, { status: 403 });
+					}
+					return url.pathname === "/api/about"
+						? Response.json({ version: composeDefaultTag })
+						: Response.json({ data: { results: [] } });
 				},
 			});
 			try {
@@ -104,7 +109,10 @@ describe("local test-auth bootstrap target guard", () => {
 				expect(result.stdout).toContain(
 					"Validated Listmonk API token for api-admin",
 				);
-				expect(requests).toEqual(["GET /api/lists?page=1&per_page=1"]);
+				expect(requests).toEqual([
+					"GET /api/lists?page=1&per_page=1",
+					"GET /api/about",
+				]);
 				expect(await readFile(join(directory, "token"), "utf8")).toBe(
 					"test-token\n",
 				);
@@ -197,6 +205,39 @@ describe("local test-auth bootstrap version check", () => {
 			}
 		},
 	);
+
+	test("checks the release behind a reused token", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "listmonk-bootstrap-"));
+		const requests: string[] = [];
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(request) {
+				const url = new URL(request.url);
+				requests.push(`${request.method} ${url.pathname}`);
+				// The supplied token is valid, but the stack runs another release.
+				return url.pathname === "/api/about"
+					? Response.json({ version: "v99.0.0" })
+					: Response.json({ data: { results: [] } });
+			},
+		});
+		try {
+			const result = await runBootstrap(
+				directory,
+				`http://127.0.0.1:${server.port}/api`,
+			);
+
+			expect(result.exitCode).not.toBe(0);
+			expect(result.stderr).toContain(
+				`Expected Listmonk ${composeDefaultTag?.replace(/^v/, "")}, received v99.0.0`,
+			);
+			expect(requests).toEqual(["GET /api/lists", "GET /api/about"]);
+			expect(existsSync(join(directory, "token"))).toBe(false);
+		} finally {
+			await server.stop(true);
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
 
 	test("names the expected release when the stack runs another one", async () => {
 		const directory = await mkdtemp(join(tmpdir(), "listmonk-bootstrap-"));
