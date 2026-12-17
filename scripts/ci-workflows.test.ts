@@ -968,22 +968,26 @@ test("local-stack-smoke keeps its required check on the default image and tries 
 	const artifactNames = entries.map((entry) => entry["artifact-name"]);
 	expect(new Set(artifactNames).size).toBe(entries.length);
 
-	// A hang must fail a step, which continue-on-error covers, before the job
-	// timeout cancels the job. A tried release's failure is then reported in
-	// the run summary.
+	// A tried release that hangs or slows down must fail a step, which
+	// continue-on-error covers, and never time out the job: a timed-out job
+	// fails the CI run. Each stack step may run up to its own timeout without
+	// failing, so together the step timeouts must leave five minutes of the
+	// job timeout for setup and failure reports. A tried release's failure is
+	// then reported in the run summary.
 	const steps = job?.steps ?? [];
 	const first = steps.findIndex((step) => step.name === "Start local stack");
 	const last = steps.findIndex((step) => step.name === "Run MCP E2E tests");
 	expect([first >= 0, last > first]).toEqual([true, true]);
 	const stackSteps = steps.slice(first, last + 1);
 	for (const step of stackSteps) {
-		expect(typeof step["timeout-minutes"], step.name).toBe("number");
+		expect(Number.isInteger(step["timeout-minutes"]), step.name).toBe(true);
+		expect(step["timeout-minutes"] as number, step.name).toBeGreaterThan(0);
 	}
-	const longestStep = Math.max(
-		...stackSteps.map((step) => Number(step["timeout-minutes"])),
+	const stackMinutes = stackSteps.reduce(
+		(total, step) => total + Number(step["timeout-minutes"]),
+		0,
 	);
-	// Leave five minutes for the setup steps that run before the stack.
-	expect(longestStep + 5).toBeLessThan(Number(job?.["timeout-minutes"]));
+	expect(stackMinutes + 5).toBeLessThanOrEqual(Number(job?.["timeout-minutes"]));
 	const report = steps.findIndex(
 		(step) => step.name === "Report a tried Listmonk release failure",
 	);
