@@ -498,7 +498,9 @@ function toErrorMessage(error: unknown): string {
  * Listmonk 7 checks subscriber access on a transactional send that looks up a
  * subscriber, which Listmonk 6.2 did not. A role that sent fine on 6.2 then
  * fails with a bare "Permission denied", so name the grant it lacks. Matching
- * relies on Listmonk's English message; other languages get no hint.
+ * relies on Listmonk's English message; other languages get no hint. Both
+ * messages were checked against Listmonk v7.0.0-beta.3, and the
+ * least-privilege E2E asserts them on CI's Listmonk 7 entry.
  */
 function transactionalPermissionHint(
 	status: number | undefined,
