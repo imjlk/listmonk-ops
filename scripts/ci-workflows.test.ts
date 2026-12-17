@@ -878,6 +878,7 @@ test("diagnostic and intermediate artifacts have bounded retention", () => {
 
 type LocalStackSmokeJob = {
 	name?: unknown;
+	"timeout-minutes"?: unknown;
 	"continue-on-error"?: unknown;
 	env?: Record<string, unknown>;
 	strategy?: {
@@ -891,7 +892,12 @@ type LocalStackSmokeJob = {
 			}>;
 		};
 	};
-	steps?: Array<{ name?: string; with?: Record<string, unknown> }>;
+	steps?: Array<{
+		name?: string;
+		if?: unknown;
+		"timeout-minutes"?: unknown;
+		with?: Record<string, unknown>;
+	}>;
 };
 
 function localStackSmokeJob(): LocalStackSmokeJob | undefined {
@@ -961,6 +967,28 @@ test("local-stack-smoke keeps its required check on the default image and tries 
 	}
 	const artifactNames = entries.map((entry) => entry["artifact-name"]);
 	expect(new Set(artifactNames).size).toBe(entries.length);
+
+	// A hang must fail a step, which continue-on-error covers, before the job
+	// timeout cancels the job. A tried release's failure is then reported in
+	// the run summary.
+	const steps = job?.steps ?? [];
+	const first = steps.findIndex((step) => step.name === "Start local stack");
+	const last = steps.findIndex((step) => step.name === "Run MCP E2E tests");
+	expect([first >= 0, last > first]).toEqual([true, true]);
+	const stackSteps = steps.slice(first, last + 1);
+	for (const step of stackSteps) {
+		expect(typeof step["timeout-minutes"], step.name).toBe("number");
+	}
+	const longestStep = Math.max(
+		...stackSteps.map((step) => Number(step["timeout-minutes"])),
+	);
+	// Leave five minutes for the setup steps that run before the stack.
+	expect(longestStep + 5).toBeLessThan(Number(job?.["timeout-minutes"]));
+	const report = steps.findIndex(
+		(step) => step.name === "Report a tried Listmonk release failure",
+	);
+	expect(report).toBeGreaterThan(last);
+	expect(steps[report]?.if).toBe("failure() && matrix.experimental");
 });
 
 test("every CI job has a bounded timeout", () => {

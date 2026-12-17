@@ -69,8 +69,8 @@ PR validation:
 
 The `local-stack-smoke` job of `CI` also runs as
 `local-stack-smoke (Listmonk v7 beta)` against the next Listmonk release.
-That check can fail without failing `CI`, and the release checks below do
-not copy it.
+A failure there does not fail `CI`. The job reports it in its run summary,
+and the release checks below do not copy it.
 
 After a merge to `main`:
 
