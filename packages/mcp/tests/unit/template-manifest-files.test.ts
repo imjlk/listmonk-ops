@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	realpath,
+	rm,
+	symlink,
+	unlink,
+	writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { ListmonkClient } from "@listmonk-ops/openapi";
 import { createListmonkMCPServer } from "../../src/server.js";
 import {
@@ -42,6 +50,23 @@ async function fixture(): Promise<{ base: string; root: string }> {
 	await writeFile(join(root, "source.txt"), "source {{ .Tx.Data.name }}");
 	await writeFile(join(base, "secret.html"), "outside");
 	return { base, root };
+}
+
+/**
+ * fixture() reached through a symlinked prefix, as /tmp and /var are on
+ * macOS: the root is configured as <alias>/templates, and alias links to the
+ * fixture's base directory.
+ */
+async function aliasedFixture(): Promise<{
+	base: string;
+	root: string;
+	alias: string;
+	configured: string;
+}> {
+	const { base, root } = await fixture();
+	const alias = join(await tempDir("mcp-template-alias-"), "alias");
+	await symlink(base, alias);
+	return { base, root, alias, configured: join(alias, "templates") };
 }
 
 function manifest(entry: Record<string, unknown>) {
@@ -87,7 +112,15 @@ describe("MCP template root configuration", () => {
 		const { root } = await fixture();
 		expect(
 			resolveMcpTemplateRoot(root, { [MCP_TEMPLATE_ROOT_ENV]: "/nonexistent" }),
-		).toBe(resolveMcpTemplateRoot(root, {}));
+		).toEqual(resolveMcpTemplateRoot(root, {}));
+	});
+
+	test("keeps the configured path of a root behind a symlinked prefix", async () => {
+		const { root, configured } = await aliasedFixture();
+		expect(resolveMcpTemplateRoot(configured + "/", {})).toEqual({
+			realPath: await realpath(root),
+			configuredPath: configured,
+		});
 	});
 });
 
@@ -146,6 +179,9 @@ describe("expandMcpTemplateManifestFiles", () => {
 			"../secret.html",
 			"html/../../secret.html",
 			join(base, "secret.html"),
+			// Rejected before it is looked up, so a missing file outside the
+			// root gets the same answer as an existing one.
+			join(base, "missing.html"),
 			"link.html",
 			"outdir/secret.html",
 		]) {
@@ -182,6 +218,74 @@ describe("expandMcpTemplateManifestFiles", () => {
 			expect(error.code).toBe("template_file_rejected");
 			expect(error.message).toContain(message);
 		}
+	});
+});
+
+describe("a root configured through a symlinked prefix", () => {
+	test("accepts absolute paths under the configured path or the real path", async () => {
+		const { root, configured } = await aliasedFixture();
+		const resolved = resolveMcpTemplateRoot(configured, {});
+		for (const reference of [
+			join(configured, "html", "welcome.html"),
+			join(await realpath(root), "html", "welcome.html"),
+			"html/welcome.html",
+		]) {
+			const result = (await expandMcpTemplateManifestFiles(
+				manifest({ body_file: reference }),
+				resolved,
+			)) as { templates: { body: string }[] };
+			expect(result.templates[0]?.body).toBe("<p>Hello</p>\n");
+		}
+	});
+
+	test("rejects .., symlink escapes and other spellings of the root", async () => {
+		const { base, root, alias, configured } = await aliasedFixture();
+		await symlink(join(base, "secret.html"), join(root, "link.html"));
+		const other = join(await tempDir("mcp-template-other-"), "other");
+		await symlink(base, other);
+		const resolved = resolveMcpTemplateRoot(configured, {});
+		for (const reference of [
+			join(alias, "secret.html"),
+			configured + "/../secret.html",
+			join(configured, "link.html"),
+			// A relative path cannot leave the real root and come back in
+			// through the configured path.
+			relative(await realpath(root), join(configured, "html", "welcome.html")),
+			// Only the configured path and the real path count; any other
+			// spelling is rejected without being looked up.
+			join(other, "templates", "html", "welcome.html"),
+			join(other, "templates", "missing.html"),
+		]) {
+			const error = await failure(
+				expandMcpTemplateManifestFiles(manifest({ body_file: reference }), resolved),
+			);
+			expect(error.code).toBe("template_file_rejected");
+			expect(error.message).toContain("must stay inside the MCP template root");
+		}
+	});
+
+	test("bounds paths under the configured path by the real root from startup", async () => {
+		const { alias, configured } = await aliasedFixture();
+		const resolved = resolveMcpTemplateRoot(configured, {});
+		// Re-point the prefix, as a deploy that switches a "current" link does.
+		const next = await tempDir("mcp-template-next-");
+		await mkdir(join(next, "templates", "html"), { recursive: true });
+		await writeFile(join(next, "templates", "html", "welcome.html"), "<p>Next</p>");
+		await unlink(alias);
+		await symlink(next, alias);
+		const error = await failure(
+			expandMcpTemplateManifestFiles(
+				manifest({ body_file: join(configured, "html", "welcome.html") }),
+				resolved,
+			),
+		);
+		expect(error.code).toBe("template_file_rejected");
+		expect(error.message).toContain("must stay inside the MCP template root");
+		const result = (await expandMcpTemplateManifestFiles(
+			manifest({ body_file: "html/welcome.html" }),
+			resolved,
+		)) as { templates: { body: string }[] };
+		expect(result.templates[0]?.body).toBe("<p>Hello</p>\n");
 	});
 });
 
@@ -272,6 +376,18 @@ describe("MCP template tools with body_file", () => {
 			manifest({ body_file: "html/welcome.html" }),
 		);
 		expect(drifted.structuredContent).toMatchObject({ drift: true });
+	});
+
+	test("enabled through a symlinked prefix: absolute paths written under it work", async () => {
+		const { configured } = await aliasedFixture();
+		process.env[MCP_TEMPLATE_ROOT_ENV] = configured;
+		const result = await call(
+			serverWith(undefined, ["<p>Hello</p>\n"]),
+			"listmonk_check_template_manifest",
+			manifest({ body_file: join(configured, "html", "welcome.html") }),
+		);
+		expect(result.isError).not.toBe(true);
+		expect(result.structuredContent).toMatchObject({ drift: false });
 	});
 
 	test("enabled through the templateRoot option: reconcile plans from the file", async () => {

@@ -349,9 +349,15 @@ When enabled:
 
 - Relative paths are resolved against the configured root, not the client's
   working directory or the manifest's location.
-- Absolute paths are accepted only when they resolve inside the root.
+- Absolute paths must be written under the root, either as configured or as
+  its real path, and must resolve inside it. With
+  `LISTMONK_MCP_TEMPLATE_ROOT=/tmp/templates` on macOS, where `/tmp` links to
+  `/private/tmp`, both `/tmp/templates/welcome.html` and
+  `/private/tmp/templates/welcome.html` work. Other absolute paths are
+  rejected without being looked up.
 - Paths that leave the root through `..` or a symlink are rejected. Both the
-  path and its `realpath` must stay inside the root.
+  path and its `realpath` must stay inside the root, whose real path is
+  resolved once at startup.
 - Only regular files are read, as strict UTF-8, and the referenced files may
   total at most 1 MiB. The text is used byte for byte.
 - An entry that sets both `body` and `body_file` (or `body_source` and
