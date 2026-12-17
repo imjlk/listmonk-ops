@@ -1,7 +1,6 @@
 /**
  * Data of an OpenAPI client result. The client resolves a failed request to
- * an `{ error }` envelope, also from methods whose declared result omits it,
- * so the envelope is checked at runtime.
+ * an `{ error }` envelope instead of rejecting.
  */
 export function expectData<T>(
 	result: { data: T } | { error: unknown },

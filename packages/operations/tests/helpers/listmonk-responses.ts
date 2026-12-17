@@ -1,32 +1,16 @@
-/**
- * Typed builders for the results the handwritten Listmonk client resolves
- * (packages/openapi/src/client/response.ts), so mocks can be typed with the
- * client method they replace instead of being cast to it. Because the mocks
- * are typed that way, a field the client adds to or renames in these shapes
- * fails type-checking at the mock; the commented casts below are the
- * exceptions.
- */
+import type {
+	ErrorEnvelope,
+	FlattenedResponse,
+	ListPayload,
+} from "@listmonk-ops/openapi";
 
 /**
- * Mirrors the client's `FlattenedResponse<T>`, which the
- * `@listmonk-ops/openapi` entry point does not re-export.
+ * Typed builders for the results the handwritten Listmonk client resolves, so
+ * mocks can be typed with the client method they replace instead of being
+ * cast to it. Because the mocks are typed that way, a field the client adds to
+ * or renames in these shapes fails type-checking at the mock; the commented
+ * casts below are the exceptions.
  */
-export interface FlattenedResponse<T> {
-	data: T;
-	request: Request;
-	response: Response;
-}
-
-/**
- * Mirrors the client's normalized `ListPayload<T>`, which the
- * `@listmonk-ops/openapi` entry point does not re-export.
- */
-export interface ListPayload<T> {
-	results: T[];
-	total: number;
-	per_page: number;
-	page: number;
-}
 
 const TEST_API_URL = "http://listmonk.test/api";
 
@@ -72,17 +56,10 @@ export function unnormalizedListResponse<T>(
 
 /**
  * A rejection as the generated client resolves it instead of throwing: the
- * parsed error body and the transport response, without data. Methods such
- * as `create` declare only a successful result, so production code checks
- * for `error` at runtime; the result is typed to fit any method.
+ * parsed error body and the transport response, without data.
  */
-export function undeclaredErrorResponse(
-	error: unknown,
-	status: number,
-): FlattenedResponse<never> {
-	const envelope = { error, ...transport(status) };
-	// The declared result types of these methods omit the error envelope.
-	return envelope as unknown as FlattenedResponse<never>;
+export function errorResponse(error: unknown, status: number): ErrorEnvelope {
+	return { error, ...transport(status) };
 }
 
 /**

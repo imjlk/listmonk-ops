@@ -10,11 +10,11 @@ import {
 import { runSegmentDriftSnapshot } from "../src/segment-drift";
 import { syncTemplateRegistry } from "../src/template-registry";
 import {
+	errorResponse,
 	listErrorResponse,
 	listResponse,
 	missingDataResponse,
 	okResponse,
-	undeclaredErrorResponse,
 } from "./support/listmonk-responses";
 
 // A subscriber whose profile updated_at is far past any inactivity cutoff.
@@ -269,7 +269,7 @@ describe("automation workflows", () => {
 					if (failBlocklistOnce) {
 						failBlocklistOnce = false;
 						// The client resolves HTTP failures as error envelopes.
-						return undeclaredErrorResponse(
+						return errorResponse(
 							{ message: "blocklist endpoint failed" },
 							500,
 						);
@@ -758,11 +758,14 @@ describe("automation workflows", () => {
 	test("counts error envelopes and unacknowledged mutations as hygiene failures", async () => {
 		const blocklisted: number[] = [];
 		const confirmed = [{ id: 1, subscription_status: "confirmed" }];
-		const listAddResponses = new Map<number, typeof acknowledged>([
+		const listAddResponses = new Map<
+			number,
+			Awaited<ReturnType<ListmonkClient["subscriber"]["manageLists"]>>
+		>([
 			[501, acknowledged],
 			[
 				502,
-				undeclaredErrorResponse(
+				errorResponse(
 					{ message: "remote-secret permission denied" },
 					403,
 				),
@@ -771,14 +774,14 @@ describe("automation workflows", () => {
 			[504, okResponse(false)],
 			[
 				505,
-				undeclaredErrorResponse(
+				errorResponse(
 					{ message: "remote-secret permission denied" },
 					403,
 				),
 			],
 			[
 				506,
-				undeclaredErrorResponse(new TypeError("fetch failed remote-secret")),
+				errorResponse(new TypeError("fetch failed remote-secret")),
 			],
 		]);
 		const client = createWorkflowClient({
@@ -796,7 +799,7 @@ describe("automation workflows", () => {
 				},
 				manageBlocklistById: async ({ path }: { path: { id: number } }) => {
 					if (path.id === 503) {
-						return undeclaredErrorResponse(
+						return errorResponse(
 							{ message: "remote-secret database error" },
 							500,
 						);
