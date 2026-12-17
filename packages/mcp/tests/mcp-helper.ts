@@ -227,7 +227,7 @@ export class MCPTestUtils {
  */
 export function createMCPTestSuite() {
 	const client = new MCPTestClient();
-	const fixtures = trackFixtures(createTestClient());
+	const fixtures = trackFixtures(createTestClient);
 	const utils = new MCPTestUtils(client, fixtures);
 
 	return { client, utils, fixtures };

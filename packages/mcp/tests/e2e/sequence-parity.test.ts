@@ -111,7 +111,7 @@ afterAll(async () => {
 });
 
 describe("Sequence CLI and MCP parity", () => {
-	const fixtures = trackFixtures(createTestClient());
+	const fixtures = trackFixtures(createTestClient);
 
 	test("shares durable state and delivers one message through Mailpit", async () => {
 		const recipient = buildTestEmail("sequence");

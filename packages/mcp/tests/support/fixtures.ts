@@ -56,26 +56,50 @@ export type FixtureTracker = {
 };
 
 /**
+ * Request timeout of the client that deletes tracked fixtures. The client does
+ * not retry a DELETE, so one delete ends within this time.
+ */
+const FIXTURE_DELETE_TIMEOUT_MS = 5_000;
+
+/**
+ * Timeout of the cleanup hook. `setDefaultTimeout` in setup.ts applies only in
+ * the first test file that imports it; every later file would give this hook
+ * Bun's 5 s default.
+ */
+const CLEANUP_HOOK_TIMEOUT_MS = 60_000;
+
+/**
  * Track the Listmonk fixtures that a test file creates and delete them in an
  * `afterAll` hook of the scope that calls this (a describe block or the file),
  * so they do not outlive the file even when a test fails between creating and
- * deleting one.
+ * deleting one. `createClient` makes the client for the deletes, with the
+ * request timeout it is given.
  *
  * Release a fixture that a test deletes itself: Listmonk 6.2 rejects a second
  * delete of a campaign, template, or media file. Cleanup is best-effort but
- * visible: a failed delete is reported with `console.warn` and never fails
- * the run.
+ * visible: a delete that fails, times out, or no longer fits in the hook's
+ * time is reported with `console.warn` and never fails the run.
  */
-export function trackFixtures(client: ListmonkClient): FixtureTracker {
+export function trackFixtures(
+	createClient: (options: { timeout: number }) => ListmonkClient,
+): FixtureTracker {
+	const client = createClient({ timeout: FIXTURE_DELETE_TIMEOUT_MS });
 	const tracked = new Map<FixtureKind, Set<number>>(
 		FIXTURE_DELETE_ORDER.map((kind) => [kind, new Set<number>()]),
 	);
 
 	afterAll(async () => {
+		// Start no delete that could outlast the hook, so a slow Listmonk leaves
+		// warnings rather than a hook timeout.
+		const lastStart =
+			Date.now() + CLEANUP_HOOK_TIMEOUT_MS - FIXTURE_DELETE_TIMEOUT_MS - 1_000;
 		for (const kind of FIXTURE_DELETE_ORDER) {
 			const ids = tracked.get(kind) ?? new Set<number>();
 			for (const id of ids) {
 				try {
+					if (Date.now() > lastStart) {
+						throw new Error("the cleanup hook ran out of time");
+					}
 					await deleteFixture(client, kind, id);
 				} catch (error) {
 					console.warn(
@@ -85,7 +109,7 @@ export function trackFixtures(client: ListmonkClient): FixtureTracker {
 			}
 			ids.clear();
 		}
-	});
+	}, CLEANUP_HOOK_TIMEOUT_MS);
 
 	return {
 		track(kind, id) {

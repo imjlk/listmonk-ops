@@ -132,9 +132,11 @@ export function isManagedTestName(name: string | undefined): boolean {
 	);
 }
 
+// `buildTestEmail` starts every managed address with the prefix, so an address
+// that only contains it elsewhere is not a test fixture.
 export function isManagedTestEmail(email: string | undefined): boolean {
 	return (
-		typeof email === "string" && email.includes(`${TEST_RESOURCE_PREFIX}-`)
+		typeof email === "string" && email.startsWith(`${TEST_RESOURCE_PREFIX}-`)
 	);
 }
 
@@ -220,7 +222,8 @@ export const TEST_CONFIG = {
 setDefaultTimeout(30000);
 
 // Create test client
-export function createTestClient() {
+/** A client for the E2E target; `timeout` overrides the request timeout. */
+export function createTestClient(options: { timeout?: number } = {}) {
 	const authString = TEST_CONFIG.apiToken
 		? `${TEST_CONFIG.username}:${TEST_CONFIG.apiToken}`
 		: `${TEST_CONFIG.username}:${TEST_CONFIG.password}`;
@@ -230,6 +233,7 @@ export function createTestClient() {
 		headers: {
 			Authorization: `token ${authString}`,
 		},
+		timeout: options.timeout,
 	});
 }
 
@@ -258,9 +262,9 @@ export async function waitForListmonk(maxRetries = 30) {
 }
 
 // Listmonk reads the subscriber `query` parameter as an SQL expression, so the
-// sweep reads only subscribers whose address holds the managed prefix. The
-// prefix has no LIKE wildcard (`%` or `_`).
-const MANAGED_SUBSCRIBER_QUERY = `subscribers.email LIKE '%${TEST_RESOURCE_PREFIX}-%'`;
+// sweep reads only subscribers whose address starts with the managed prefix.
+// The prefix has no LIKE wildcard (`%` or `_`).
+const MANAGED_SUBSCRIBER_QUERY = `subscribers.email LIKE '${TEST_RESOURCE_PREFIX}-%'`;
 
 type ManagedFixture = { id: number; label: string };
 
@@ -369,6 +373,12 @@ async function readManagedFixtures(
  * Delete every managed (`lmops-e2e-` prefixed) fixture on the stack.
  * Best-effort but visible: a collection that cannot be read or a fixture that
  * cannot be deleted is reported with `console.warn`, and the sweep goes on.
+ *
+ * The sweep cannot tell a live fixture of another run from an abandoned one,
+ * so the suite needs a Listmonk that no other run uses at the same time. It
+ * already needs one for other reasons: maintenance-parity deletes every
+ * subscriber without a list, and templates-parity changes the default
+ * template.
  */
 export async function cleanupTestData(): Promise<void> {
 	if (!isLoopbackListmonkUrl(TEST_CONFIG.baseUrl) && !allowRemoteE2E) {
