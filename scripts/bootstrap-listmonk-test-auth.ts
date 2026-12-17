@@ -273,7 +273,7 @@ async function assertExpectedRelease(auth?: TokenAuth): Promise<void> {
 	const version = about.version ?? about.data?.version;
 	if (version?.replace(/^v/, "") !== expectedVersion) {
 		throw new Error(
-			`Expected Listmonk ${expectedVersion}, received ${version || "unknown"}; set LISTMONK_IMAGE (or LISTMONK_EXPECTED_VERSION) to the release this stack runs`,
+			`Expected Listmonk ${expectedVersion}, received ${version || "unknown"}; recreate the stack with this LISTMONK_IMAGE (docker compose up -d), or set LISTMONK_IMAGE (or LISTMONK_EXPECTED_VERSION) to the release it runs`,
 		);
 	}
 }

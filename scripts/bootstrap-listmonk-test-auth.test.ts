@@ -249,7 +249,7 @@ describe("local test-auth bootstrap version check", () => {
 
 			expect(result.exitCode).not.toBe(0);
 			expect(result.stderr).toContain(
-				"Expected Listmonk 7.0.0-beta.3, received v99.0.0; set LISTMONK_IMAGE (or LISTMONK_EXPECTED_VERSION) to the release this stack runs",
+				"Expected Listmonk 7.0.0-beta.3, received v99.0.0; recreate the stack with this LISTMONK_IMAGE (docker compose up -d), or set LISTMONK_IMAGE (or LISTMONK_EXPECTED_VERSION) to the release it runs",
 			);
 			expect(listmonk.requests).not.toContain("GET /api/users");
 		} finally {
