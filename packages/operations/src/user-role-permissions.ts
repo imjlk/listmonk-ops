@@ -94,7 +94,7 @@ export const MAX_USER_ROLE_PERMISSION_ENTRIES =
  * a send unless the API user has `subscribers:get` and can read one of the
  * subscriber's lists, so also give that user a list role with `list:get` on
  * those lists (or `lists:get_all`). Listmonk 6.2 checks only `tx:send`.
- * Sends to external recipients, which look up no subscriber, need only
+ * Sends in the external subscriber mode look up no subscriber and need only
  * `tx:send`.
  */
 export const LISTMONK_USER_ROLE_PERMISSION_PRESETS = {

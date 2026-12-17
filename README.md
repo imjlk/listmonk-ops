@@ -276,12 +276,12 @@ subscriber unless the API user has `subscribers:get` and can read one of that
 subscriber's lists, so also give the delivery user a list role with `list:get`
 on those lists, or `lists:get_all`. Listmonk 6.2 checks only `tx:send`. When
 Listmonk 7 refuses a send for either reason, the error from `tx send` and
-`listmonk_send_transactional` names the missing grant. Sends to external
-recipients, such as those of the `@listmonk-ops/openapi/runtime` helper, need
-only `tx:send`. The credential
-running role reconciliation is a separate control-plane credential and requires
-`roles:get` plus `roles:manage`; do not grant those permissions to the runtime
-delivery role.
+`listmonk_send_transactional` names the missing grant. Sends in the external
+subscriber mode (`subscriber_mode: "external"`), which the
+`@listmonk-ops/openapi/runtime` helper uses, need only `tx:send`. The
+credential running role reconciliation is a separate control-plane credential
+and requires `roles:get` plus `roles:manage`; do not grant those permissions to
+the runtime delivery role.
 
 The runtime-neutral generated client under `@listmonk-ops/openapi/sdk` uses the
 standard Fetch API and can be consumed from Workers-compatible runtimes;
