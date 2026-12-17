@@ -15,6 +15,7 @@ import {
 	expandMcpTemplateManifestFiles,
 	MCP_TEMPLATE_MANIFEST_TOOLS,
 	McpTemplateFileError,
+	type McpTemplateRoot,
 } from "../template-manifest-files.js";
 
 const FILE_FIELD_DESCRIPTIONS = {
@@ -93,8 +94,8 @@ export async function handleTemplatesTools(
 	request: CallToolRequest,
 	client: ListmonkClient,
 	target: { baseUrl?: string; username?: string } = {},
-	/** Real path of the configured template root; undefined keeps body files disabled. */
-	templateRoot?: string,
+	/** Template root resolved at startup; undefined keeps body files disabled. */
+	templateRoot?: McpTemplateRoot,
 ): Promise<CallToolResult> {
 	const { name, arguments: rawArgs = {} } = request.params;
 

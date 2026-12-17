@@ -74,7 +74,10 @@ import {
 	getMcpOperationExecution,
 	type McpOperationExecution,
 } from "./operation-execution.js";
-import { resolveMcpTemplateRoot } from "./template-manifest-files.js";
+import {
+	type McpTemplateRoot,
+	resolveMcpTemplateRoot,
+} from "./template-manifest-files.js";
 import { createErrorResult, toErrorMessage } from "./utils/response.js";
 import { createMCPProtocolServer, MCP_SERVER_INFO } from "./protocol.js";
 
@@ -282,7 +285,7 @@ export class ListmonkMCPServer {
 	private opsHealthContext: OpsHealthContext;
 	private sequenceHandler: ReturnType<typeof createSequenceToolsHandler>;
 	private transactionalStore: TransactionalIdempotencyStore | undefined;
-	private templateRoot: string | undefined;
+	private templateRoot: McpTemplateRoot | undefined;
 
 	constructor(config: {
 		baseUrl: string;

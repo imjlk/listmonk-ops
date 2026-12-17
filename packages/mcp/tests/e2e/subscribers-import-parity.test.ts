@@ -10,6 +10,7 @@ import {
 	createTestClient,
 	TEST_CONFIG,
 } from "../setup.js";
+import { expectData } from "../support/api-result.js";
 
 const TESTS_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(TESTS_DIRECTORY, "../../../..");
@@ -85,20 +86,42 @@ async function waitForImportCompletion(): Promise<{
 	throw new Error("Subscriber import did not finish within the wait window");
 }
 
+// Listmonk reads the subscriber `query` parameter as an SQL expression over
+// the subscribers table and rejects a bare email with HTTP 400, so match the
+// address as a quoted SQL string literal.
+function subscriberEmailQuery(email: string): string {
+	return `subscribers.email = '${email.replaceAll("'", "''")}'`;
+}
+
+// Best-effort fixture cleanup: a failure must not fail the test, but it is
+// reported instead of silently leaving the imported subscriber behind.
 async function deleteImportedSubscriber(email: string): Promise<void> {
 	try {
-		const listed = await createTestClient().subscriber.list({
-			query: { query: email, page: 1, per_page: 5 },
-		});
-		for (const subscriber of listed.data?.results ?? []) {
-			if (subscriber.email === email) {
-				await createTestClient().subscriber.delete({
-					path: { id: subscriber.id as number },
-				});
-			}
+		const api = createTestClient();
+		const page = expectData(
+			await api.subscriber.list({
+				query: { query: subscriberEmailQuery(email), page: 1, per_page: 5 },
+			}),
+			"Imported subscriber lookup",
+		);
+		const matches = page.results.filter(
+			(subscriber) => subscriber.email === email,
+		);
+		if (matches.length === 0) {
+			throw new Error("the lookup found no subscriber to delete");
 		}
-	} catch {
-		// Best-effort fixture cleanup.
+		for (const subscriber of matches) {
+			expectData(
+				await api.subscriber.delete({ path: { id: subscriber.id as number } }),
+				`Imported subscriber ${subscriber.id} delete`,
+			);
+		}
+	} catch (error) {
+		console.warn(
+			`⚠️ Imported subscriber ${email} was not cleaned up: ${
+				error instanceof Error ? error.message : String(error)
+			}`,
+		);
 	}
 }
 
