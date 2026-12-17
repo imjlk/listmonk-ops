@@ -138,20 +138,23 @@ describe("Subscriber membership runtime against Listmonk 6.2", () => {
 
 	test("re-resolves a cached subscriber ID after an email change", async () => {
 		await withFixture("single", async ({ api, email, targetId, otherId, subscriberId, cleanupIds }) => {
-			await api.subscriber.patch({ path: { id: subscriberId }, body: { email: `changed-${email}` } });
+			// A changed address keeps the managed prefix at the start, so the sweep
+			// in setup.ts finds it if a run stops before the fixture's `finally`.
+			const changedEmail = `${buildTestName("membership-runtime-changed")}@example.test`;
+			await api.subscriber.patch({ path: { id: subscriberId }, body: { email: changedEmail } });
 			const result = await reconcileSubscriberMembership({ client: runtimeClient(), email, ownedListId: targetId, cachedSubscriberId: subscriberId, eligible: true, consented: true });
 			if (result.subscriberId) cleanupIds.push(result.subscriberId);
 			expect(result.subscriberId).not.toBe(subscriberId);
 			expect(result.subscriberCreated).toBe(true);
 			const previous = expectData(await api.subscriber.getById({ path: { id: subscriberId } }), "Subscriber read");
-			expect(previous.email).toBe(`changed-${email}`);
+			expect(previous.email).toBe(changedEmail);
 			expect(previous.lists?.map((list) => list.id)).toEqual([otherId]);
 		});
 	});
 
 	test("resolves an apostrophe-containing email as one exact SQL literal", async () => {
 		await withFixture("single", async ({ api, email, targetId, subscriberId }) => {
-			const quoted = `o'${email}`;
+			const quoted = `${buildTestName("membership-runtime")}-o'neil@example.test`;
 			await api.subscriber.patch({ path: { id: subscriberId }, body: { email: quoted } });
 			const result = await reconcileSubscriberMembership({ client: runtimeClient(), email: quoted, ownedListId: targetId, eligible: true, consented: true });
 			expect(result.subscriberId).toBe(subscriberId);
@@ -229,7 +232,7 @@ describe("Subscriber membership inspection against Listmonk 6.2", () => {
 
 	test("falls back from a stale cached ID and fails closed on malformed reads", async () => {
 		await withFixture("single", async ({ api, email, targetId, subscriberId }) => {
-			await api.subscriber.patch({ path: { id: subscriberId }, body: { email: `changed-${email}` } });
+			await api.subscriber.patch({ path: { id: subscriberId }, body: { email: `${buildTestName("membership-runtime-changed")}@example.test` } });
 			const stale = await inspectSubscriberMembership({ client: runtimeClient(), email, ownedListId: targetId, cachedSubscriberId: subscriberId });
 			expect(stale.subscriberId).toBeNull();
 			expect(stale.provider.subscriber).toBe("absent");

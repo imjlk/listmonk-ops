@@ -69,6 +69,15 @@ const FIXTURE_DELETE_TIMEOUT_MS = 5_000;
 const CLEANUP_HOOK_TIMEOUT_MS = 60_000;
 
 /**
+ * Time after the cleanup hook starts by which its last delete must start. A
+ * delete takes at most `FIXTURE_DELETE_TIMEOUT_MS`, and the same again is spare
+ * time: Bun starts the hook's timer before the hook runs, and an aborted
+ * request needs a moment to settle.
+ */
+const CLEANUP_LAST_START_MS =
+	CLEANUP_HOOK_TIMEOUT_MS - 2 * FIXTURE_DELETE_TIMEOUT_MS;
+
+/**
  * Track the Listmonk fixtures that a test file creates and delete them in an
  * `afterAll` hook of the scope that calls this (a describe block or the file),
  * so they do not outlive the file even when a test fails between creating and
@@ -90,14 +99,14 @@ export function trackFixtures(
 
 	afterAll(async () => {
 		// Start no delete that could outlast the hook, so a slow Listmonk leaves
-		// warnings rather than a hook timeout.
-		const lastStart =
-			Date.now() + CLEANUP_HOOK_TIMEOUT_MS - FIXTURE_DELETE_TIMEOUT_MS - 1_000;
+		// warnings rather than a hook timeout. `performance.now()` does not jump
+		// when the wall clock is set.
+		const lastStart = performance.now() + CLEANUP_LAST_START_MS;
 		for (const kind of FIXTURE_DELETE_ORDER) {
 			const ids = tracked.get(kind) ?? new Set<number>();
 			for (const id of ids) {
 				try {
-					if (Date.now() > lastStart) {
+					if (performance.now() > lastStart) {
 						throw new Error("the cleanup hook ran out of time");
 					}
 					await deleteFixture(client, kind, id);

@@ -132,8 +132,9 @@ export function isManagedTestName(name: string | undefined): boolean {
 	);
 }
 
-// `buildTestEmail` starts every managed address with the prefix, so an address
-// that only contains it elsewhere is not a test fixture.
+// E2E tests start every managed address with the prefix (`buildTestEmail`, or
+// `buildTestName` and a domain), so an address that only contains it elsewhere
+// is not a test fixture.
 export function isManagedTestEmail(email: string | undefined): boolean {
 	return (
 		typeof email === "string" && email.startsWith(`${TEST_RESOURCE_PREFIX}-`)
