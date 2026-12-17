@@ -316,6 +316,10 @@ describe("Transactional sends with least-privilege API users", () => {
 		}
 	}, HOOK_TIMEOUT_MS);
 
+	// Bun runs afterAll hooks in registration order, so this runs after the
+	// tracker's hook has deleted the list. Either order works: Listmonk drops
+	// a list role's entry for a deleted list (ON DELETE CASCADE), and the
+	// list role itself is deleted here.
 	afterAll(deleteUsersAndRoles, HOOK_TIMEOUT_MS);
 
 	test(
