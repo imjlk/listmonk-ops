@@ -300,6 +300,25 @@ export function publicRuntimeFiles(manifest: WorkspaceManifest): string[] {
  * check if the published types stop rejecting the value.
  */
 export const CONSUMER_USAGE_CONTRACTS: Readonly<Record<string, readonly string[]>> = {
+	"@listmonk-ops/openapi": [
+		'import type { CrudResult as RootCrudResult, ErrorEnvelope as RootErrorEnvelope, FlattenedResponse as RootFlattenedResponse, List as RootList, ListmonkClient as RootListmonkClient, ListPayload as RootListPayload, ListResult as RootListResult } from "@listmonk-ops/openapi";',
+		"export async function rootResultContract(client: RootListmonkClient): Promise<void> {",
+		'	const created: RootCrudResult<RootList> = await client.list.create({ body: { name: "Newsletter" } });',
+		"	// @ts-expect-error a failed call resolves { error }, so narrow before reading data.",
+		"	const unchecked: RootList = created.data;",
+		'	if ("error" in created) {',
+		"		const failure: RootErrorEnvelope = created;",
+		"		const status: number | undefined = failure.response?.status;",
+		"		return;",
+		"	}",
+		"	const success: RootFlattenedResponse<RootList> = created;",
+		"	const page: RootListResult<RootList> = await client.list.list();",
+		"	// A failed list read still carries an empty page next to error.",
+		"	const rows: RootListPayload<RootList> = page.data;",
+		"	const smtp = await client.settings.testSmtp({ body: {} });",
+		'	const lines: string[] = "error" in smtp ? [] : smtp.data;',
+		"}",
+	],
 	"@listmonk-ops/openapi/sdk": [
 		'import { createClient as sdkCreateClient, getLists as sdkGetLists } from "@listmonk-ops/openapi/sdk";',
 		"export async function sdkErrorBodyContract(): Promise<void> {",
