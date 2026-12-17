@@ -446,6 +446,62 @@ describe("transactional operations", () => {
 		);
 	});
 
+	test.each([
+		{
+			message: "Permission denied: subscribers:get",
+			hint: "Listmonk 7 requires subscribers:get (or subscribers:get_all) to send to a subscriber; add it to the API user's role",
+		},
+		{
+			message: "Permission denied: subscriber: 42",
+			hint: "Listmonk 7 requires read access to one of the subscriber's lists; give the API user a list role with list:get on that list, or lists:get_all",
+		},
+	])("names the grant behind a Listmonk 7 refusal: $message", async ({
+		message,
+		hint,
+	}) => {
+		const send = mock(async () => ({
+			error: { message },
+			response: { status: 403 },
+		})) as unknown as TransactionalClient["transactional"]["send"];
+
+		await expect(
+			invokeSendTransactionalOperation(context(send), {
+				template_id: 3,
+				subscriber_id: 42,
+			}),
+		).rejects.toEqual(
+			expect.objectContaining({
+				name: "OperationExecutionError",
+				message: `Failed to send transactional message: ${message}. ${hint}`,
+			} satisfies Partial<OperationExecutionError>),
+		);
+	});
+
+	test.each([
+		{ status: 403, message: "Permission denied: tx:send" },
+		{ status: 500, message: "Permission denied: subscriber: 42" },
+		{ status: undefined, message: "Permission denied: subscribers:get" },
+	])("adds no grant hint to other failures: $status $message", async ({
+		status,
+		message,
+	}) => {
+		const send = mock(async () => ({
+			error: { message },
+			...(status === undefined ? {} : { response: { status } }),
+		})) as unknown as TransactionalClient["transactional"]["send"];
+
+		await expect(
+			invokeSendTransactionalOperation(context(send), {
+				template_id: 3,
+				subscriber_id: 42,
+			}),
+		).rejects.toEqual(
+			expect.objectContaining({
+				message: `Failed to send transactional message: ${message}`,
+			} satisfies Partial<OperationExecutionError>),
+		);
+	});
+
 	test("dispatches the registered MCP name through the named invoker", async () => {
 		const send = mock(async () => ({ data: true })) as unknown as TransactionalClient["transactional"]["send"];
 

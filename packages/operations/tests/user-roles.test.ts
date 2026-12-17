@@ -259,7 +259,11 @@ describe("declarative user role reconciliation", () => {
 			"settings:maintain",
 		]);
 		expect(LISTMONK_USER_ROLE_PERMISSION_PRESETS).toEqual({
-			transactionalSubscriberRuntime: ["subscribers:manage", "tx:send"],
+			transactionalSubscriberRuntime: [
+				"subscribers:get",
+				"subscribers:manage",
+				"tx:send",
+			],
 			templateProvisioner: ["templates:get", "templates:manage"],
 		});
 	});

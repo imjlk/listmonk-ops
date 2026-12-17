@@ -86,7 +86,22 @@ export const MAX_USER_ROLE_PERMISSIONS = 28 as const;
 export const MAX_USER_ROLE_PERMISSION_ENTRIES =
 	LISTMONK_USER_PERMISSIONS.length;
 
+/**
+ * Generic separation-of-duty presets for user roles.
+ *
+ * `transactionalSubscriberRuntime` sends transactional messages to existing
+ * subscribers and keeps those subscribers up to date. Listmonk 7 refuses such
+ * a send unless the API user has `subscribers:get` and can read one of the
+ * subscriber's lists, so also give that user a list role with `list:get` on
+ * those lists (or `lists:get_all`). Listmonk 6.2 checks only `tx:send`.
+ * Sends to external recipients, which look up no subscriber, need only
+ * `tx:send`.
+ */
 export const LISTMONK_USER_ROLE_PERMISSION_PRESETS = {
-	transactionalSubscriberRuntime: ["subscribers:manage", "tx:send"],
+	transactionalSubscriberRuntime: [
+		"subscribers:get",
+		"subscribers:manage",
+		"tx:send",
+	],
 	templateProvisioner: ["templates:get", "templates:manage"],
 } as const satisfies Record<string, readonly ListmonkUserRolePermission[]>;

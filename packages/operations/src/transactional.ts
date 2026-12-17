@@ -494,6 +494,26 @@ function toErrorMessage(error: unknown): string {
 	return String(error);
 }
 
+/**
+ * Listmonk 7 checks subscriber access on a transactional send that looks up a
+ * subscriber, which Listmonk 6.2 did not. A role that sent fine on 6.2 then
+ * fails with a bare "Permission denied", so name the grant it lacks. Matching
+ * relies on Listmonk's English message; other languages get no hint.
+ */
+function transactionalPermissionHint(
+	status: number | undefined,
+	message: string,
+): string | undefined {
+	if (status !== 403) return undefined;
+	if (/Permission denied: subscribers:get\b/.test(message)) {
+		return "Listmonk 7 requires subscribers:get (or subscribers:get_all) to send to a subscriber; add it to the API user's role";
+	}
+	if (/Permission denied: subscriber: \d+/.test(message)) {
+		return "Listmonk 7 requires read access to one of the subscriber's lists; give the API user a list role with list:get on that list, or lists:get_all";
+	}
+	return undefined;
+}
+
 function unwrapData<T>(response: DataResponse<T>, context: string): T {
 	if (response.error !== undefined) {
 		const status =
@@ -506,8 +526,10 @@ function unwrapData<T>(response: DataResponse<T>, context: string): T {
 		// (code: "ConnectionRefused", not in the message) would be lost and
 		// a definitive pre-dispatch outage would be misclassified as unknown.
 		const cause = response.error instanceof Error ? response.error : undefined;
+		const message = toErrorMessage(response.error);
+		const hint = transactionalPermissionHint(status, message);
 		throw new TransactionalDispatchError(
-			`${context}: ${toErrorMessage(response.error)}`,
+			`${context}: ${message}${hint === undefined ? "" : `. ${hint}`}`,
 			status,
 			cause,
 		);
