@@ -50,6 +50,8 @@ import {
 import type * as t from "../../generated/types.gen";
 import type {
 	Campaign,
+	CampaignAnalyticsRows,
+	CampaignAnalyticsType,
 	CampaignArchiveBody,
 	CampaignArchiveEcho,
 	CampaignPreviewParams,
@@ -66,7 +68,7 @@ import {
 	unsupportedCrudMethod,
 	type SdkOptions,
 } from "./crud";
-import type { CrudResult, FlattenedResponse } from "./response";
+import type { CrudResult } from "./response";
 import { transformResponse } from "./response";
 
 export function createListOperations(
@@ -120,7 +122,7 @@ export function createSubscriberOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 		async manageListById(options: {
 			path: { id: number };
@@ -135,7 +137,7 @@ export function createSubscriberOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 		async manageBlocklist(options: {
 			body: { action?: "add" | "remove"; query?: string; ids?: number[] };
@@ -144,7 +146,7 @@ export function createSubscriberOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 		async manageBlocklistById(options: {
 			path: { id: number };
@@ -154,14 +156,14 @@ export function createSubscriberOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 		async export(options: { path: { id: number } }) {
 			const result = await exportSubscriberDataById({
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<
+			return (await transformResponse(result)) as CrudResult<
 				Record<string, unknown>
 			>;
 		},
@@ -170,15 +172,15 @@ export function createSubscriberOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 		async getBounces(options: { path: { id: number } }) {
 			const result = await getSubscriberBouncesById({
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<
-				Record<string, unknown>
+			return (await transformResponse(result)) as CrudResult<
+				Record<string, unknown>[]
 			>;
 		},
 		async deleteBounces(options: { path: { id: number } }) {
@@ -186,21 +188,21 @@ export function createSubscriberOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 		async deleteByQuery(options: { body: { query?: string } }) {
 			const result = await deleteSubscriberByQuery({
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 		async blocklistByQuery(options: { body: { query?: string } }) {
 			const result = await blocklistSubscribersQuery({
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 		async manageListsByQuery(options: {
 			body: {
@@ -213,7 +215,7 @@ export function createSubscriberOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 	};
 }
@@ -237,7 +239,7 @@ export function createCampaignOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<string>;
+			return (await transformResponse(result)) as CrudResult<string>;
 		},
 		// Both generated calls already form-encode the body and override the
 		// client's JSON content type, which is what the 6.2 handler reads.
@@ -246,14 +248,14 @@ export function createCampaignOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<string>;
+			return (await transformResponse(result)) as CrudResult<string>;
 		},
 		async previewText(options: CampaignPreviewParams) {
 			const result = await previewCampaignTextById({
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<string>;
+			return (await transformResponse(result)) as CrudResult<string>;
 		},
 		async updateStatus(options: {
 			path: { id: number };
@@ -264,7 +266,7 @@ export function createCampaignOperations(
 				...options,
 			});
 			// Listmonk 6.2 echoes the updated campaign, not `true`.
-			return (await transformResponse(result)) as FlattenedResponse<
+			return (await transformResponse(result)) as CrudResult<
 				Campaign | boolean
 			>;
 		},
@@ -278,7 +280,7 @@ export function createCampaignOperations(
 			});
 			return (await transformResponse(
 				result,
-			)) as FlattenedResponse<CampaignArchiveEcho | boolean>;
+			)) as CrudResult<CampaignArchiveEcho | boolean>;
 		},
 		async createContent(options: {
 			path: { id: number };
@@ -291,23 +293,23 @@ export function createCampaignOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<string>;
 		},
 		async test(options: CampaignTestParams) {
 			const result = await testCampaignById({ ...sdkOptions, ...options });
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 		async getRunningStats(options: { query: { campaign_id: number } }) {
 			const result = await getRunningCampaignStats({
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<
-				Record<string, unknown>
+			return (await transformResponse(result)) as CrudResult<
+				t.CampaignStats[]
 			>;
 		},
-		async getAnalytics(options: {
-			path: { type: "links" | "views" | "clicks" | "bounces" };
+		async getAnalytics<TType extends CampaignAnalyticsType>(options: {
+			path: { type: TType };
 			query: { from: string; to: string; id: string[] };
 		}) {
 			// The generated query type models a single id string, but the
@@ -322,8 +324,8 @@ export function createCampaignOperations(
 					id: options.query.id as unknown as string,
 				},
 			});
-			return (await transformResponse(result)) as FlattenedResponse<
-				Record<string, unknown>
+			return (await transformResponse(result)) as CrudResult<
+				CampaignAnalyticsRows<TType>
 			>;
 		},
 	};
@@ -348,16 +350,15 @@ export function createTemplateOperations(
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<unknown>;
+			// Listmonk 6.2 answers with every template, not the updated one.
+			return (await transformResponse(result)) as CrudResult<t.Template[]>;
 		},
 		async preview(options: { path: { id: number } }) {
 			const result = await previewTemplateById({
 				...sdkOptions,
 				...options,
 			});
-			return (await transformResponse(
-				result,
-			)) as FlattenedResponse<string>;
+			return (await transformResponse(result)) as CrudResult<string>;
 		},
 	};
 }
@@ -394,7 +395,7 @@ export function createMediaOperations(
 			} as unknown as Parameters<typeof uploadMedia>[0]);
 			return (await transformResponse(
 				result,
-			)) as FlattenedResponse<t.MediaFileObject>;
+			)) as CrudResult<t.MediaFileObject>;
 		},
 	};
 }

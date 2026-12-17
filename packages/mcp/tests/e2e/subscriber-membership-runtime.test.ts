@@ -114,7 +114,7 @@ describe("Subscriber membership runtime against Listmonk 6.2", () => {
 				expect(body).not.toHaveProperty("status");
 				for (const action of ["add", "unsubscribe"] as const) {
 					const response = await api.subscriber.manageLists({ body: { ids: [subscriberId], target_list_ids: [targetId], action } });
-					expect(response.data).toBe(true);
+					expect(expectData(response, `Concurrent ${action}`)).toBe(true);
 				}
 			} });
 			const result = await reconcileSubscriberMembership({ client, email, ownedListId: targetId, eligible: true, consented: true });
@@ -204,11 +204,11 @@ describe("Subscriber membership inspection against Listmonk 6.2", () => {
 				const missing = await inspectSubscriberMembership({ client, email, ownedListId: targetId, cachedSubscriberId: subscriberId });
 				expect(missing).toEqual({ subscriberId, listId: targetId, provider: { subscriber: "enabled", membership: "absent", optIn: optin } });
 
-				expect((await api.subscriber.manageLists({ body: { ids: [subscriberId], target_list_ids: [targetId], action: "add" } })).data).toBe(true);
+				expect(expectData(await api.subscriber.manageLists({ body: { ids: [subscriberId], target_list_ids: [targetId], action: "add" } }), "List add")).toBe(true);
 				const pending = await inspectSubscriberMembership({ client, email, ownedListId: targetId });
 				expect(pending.provider).toEqual({ subscriber: "enabled", membership: "unconfirmed", optIn: optin });
 
-				expect((await api.subscriber.manageLists({ body: { ids: [subscriberId], target_list_ids: [targetId], action: "unsubscribe" } })).data).toBe(true);
+				expect(expectData(await api.subscriber.manageLists({ body: { ids: [subscriberId], target_list_ids: [targetId], action: "unsubscribe" } }), "List unsubscribe")).toBe(true);
 				const before = expectData(await api.subscriber.getById({ path: { id: subscriberId } }), "Subscriber read");
 				const optedOut = await inspectSubscriberMembership({ client, email, ownedListId: targetId });
 				expect(optedOut.provider.membership).toBe("unsubscribed");

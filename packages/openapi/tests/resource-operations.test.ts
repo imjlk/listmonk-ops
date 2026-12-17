@@ -7,6 +7,7 @@ import {
 	createCampaignOperations,
 	createMediaOperations,
 } from "../src/client/resource-operations";
+import { successData } from "./support/results";
 
 describe("Resource operation factories", () => {
 	let server: ReturnType<typeof Bun.serve>;
@@ -232,7 +233,7 @@ describe("Campaign preview form encoding", () => {
 			expect(
 				Object.fromEntries(new URLSearchParams(requests[0]?.body)),
 			).toEqual({ ...previewFields, template_id: "12" });
-			expect(result.data).toBe("<p>Hi Demo Subscriber</p>");
+			expect(successData(result)).toBe("<p>Hi Demo Subscriber</p>");
 		});
 	}
 
@@ -305,6 +306,6 @@ describe("Campaign preview form encoding", () => {
 			],
 			["/api/campaigns/7/preview", "template_id=5"],
 		]);
-		expect(plain.data).toBe("Hi Demo Subscriber");
+		expect(successData(plain)).toBe("Hi Demo Subscriber");
 	});
 });

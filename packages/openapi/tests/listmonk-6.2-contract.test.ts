@@ -11,6 +11,7 @@ import {
 	updateTemplateById,
 	updateUserRoleById,
 } from "../sdk";
+import { successData } from "./support/results";
 
 type CapturedRequest = {
 	method: string;
@@ -162,7 +163,7 @@ describe("Listmonk v6.2 contracts", () => {
 	test("reads the running Listmonk version from /about", async () => {
 		const response = await client.system.getAbout();
 
-		expect(response.data.version).toBe("v6.2.0");
+		expect(successData(response).version).toBe("v6.2.0");
 		expect(requests[0]).toMatchObject({
 			method: "GET",
 			pathname: "/api/about",
@@ -196,7 +197,7 @@ describe("Listmonk v6.2 contracts", () => {
 			headers: [{ "X-Request-ID": "request-1" }],
 		});
 
-		expect(response.data).toBe(true);
+		expect(successData(response)).toBe(true);
 		expect(requests[0]?.body).toMatchObject({
 			subscriber_mode: "external",
 			subscriber_emails: ["recipient@example.com"],
@@ -224,7 +225,7 @@ describe("Listmonk v6.2 contracts", () => {
 			},
 		});
 
-		expect(response.data).toBe(true);
+		expect(successData(response)).toBe(true);
 		expect(requests[0]).toMatchObject({
 			method: "POST",
 			pathname: "/api/campaigns/7/test",
@@ -265,7 +266,7 @@ describe("Listmonk v6.2 contracts", () => {
 	test("uses the renamed import logs operation", async () => {
 		const response = await client.import.logs();
 
-		expect(response.data).toBe("import complete");
+		expect(successData(response)).toBe("import complete");
 		expect(requests[0]).toMatchObject({
 			method: "GET",
 			pathname: "/api/import/subscribers/logs",

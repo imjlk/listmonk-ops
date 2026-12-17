@@ -26,7 +26,10 @@ import { OperationExecutionError } from "../src/operation";
 import { okResponse } from "./helpers/listmonk-responses";
 
 type ImportClient = Pick<ListmonkClient, "import">;
-type ImportStatus = Awaited<ReturnType<ImportClient["import"]["get"]>>["data"];
+type ImportStatus = Extract<
+	Awaited<ReturnType<ImportClient["import"]["get"]>>,
+	{ data: unknown }
+>["data"];
 
 function importContext(
 	methods: Partial<ImportClient["import"]>,

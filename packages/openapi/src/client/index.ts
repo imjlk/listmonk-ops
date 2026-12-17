@@ -28,6 +28,13 @@ export {
 	createListmonkClientFromEnv,
 } from "./factory";
 export { transformResponse } from "./response";
+export type {
+	CrudResult,
+	ErrorEnvelope,
+	FlattenedResponse,
+	ListPayload,
+	ListResult,
+} from "./response";
 export { ListmonkRedirectError } from "./transport";
 
 export type {

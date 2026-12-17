@@ -60,16 +60,20 @@ export interface TemplateOperations
 		TemplateTypes["getById"],
 		TemplateTypes["delete"]
 	> {
+	/**
+	 * Makes the template the default. Listmonk 6.2 answers with every
+	 * template, not only the one that changed.
+	 */
 	setAsDefault(options: {
 		path: { id: number };
-	}): Promise<FlattenedResponse<unknown>>;
+	}): Promise<CrudResult<t.Template[]>>;
 	/**
 	 * Renders the stored template to HTML. The endpoint answers with the
 	 * rendered document rather than a JSON envelope.
 	 */
 	preview(options: {
 		path: { id: number };
-	}): Promise<FlattenedResponse<string>>;
+	}): Promise<CrudResult<string>>;
 }
 
 /** Listmonk user role, served by endpoints missing from the upstream OpenAPI document. */
@@ -118,7 +122,7 @@ export interface SubscriberOperations
 			query?: string;
 			ids?: number[];
 		};
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 	manageListById(options: {
 		path: { id: number };
 		body: {
@@ -127,39 +131,44 @@ export interface SubscriberOperations
 			query?: string;
 			ids?: number[];
 		};
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 	manageBlocklist(options: {
 		body: { action?: "add" | "remove"; query?: string; ids?: number[] };
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 	manageBlocklistById(options: {
 		path: { id: number };
 		body: { action?: "add" | "remove" };
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
+	/** The raw data-portability export document, not a `data` envelope. */
 	export(options: {
 		path: { id: number };
-	}): Promise<FlattenedResponse<Record<string, unknown>>>;
+	}): Promise<CrudResult<Record<string, unknown>>>;
 	sendOptin(options: {
 		path: { id: number };
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
+	/**
+	 * The subscriber's bounce records as a flat array (an unknown
+	 * subscriber yields an empty array).
+	 */
 	getBounces(options: {
 		path: { id: number };
-	}): Promise<FlattenedResponse<Record<string, unknown>>>;
+	}): Promise<CrudResult<Record<string, unknown>[]>>;
 	deleteBounces(options: {
 		path: { id: number };
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 	deleteByQuery(options: {
 		body: { query?: string };
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 	blocklistByQuery(options: {
 		body: { query?: string };
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 	manageListsByQuery(options: {
 		body: {
 			action?: "add" | "remove" | "unsubscribe";
 			target_list_ids?: number[];
 			query?: string;
 		};
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 }
 
 export interface CampaignOperations
@@ -173,42 +182,48 @@ export interface CampaignOperations
 	> {
 	preview(options: {
 		path: { id: number };
-	}): Promise<FlattenedResponse<string>>;
+	}): Promise<CrudResult<string>>;
 	/**
 	 * Renders the campaign with the submitted fields instead of the stored
 	 * ones and resolves to the rendered body. Nothing is saved.
 	 */
 	updatePreview(
 		options: CampaignPreviewParams,
-	): Promise<FlattenedResponse<string>>;
+	): Promise<CrudResult<string>>;
 	/**
 	 * Same Listmonk 6.2 handler as `updatePreview`; the body is plain text
 	 * only when `content_type` is `plain`.
 	 */
 	previewText(
 		options: CampaignPreviewParams,
-	): Promise<FlattenedResponse<string>>;
+	): Promise<CrudResult<string>>;
+	/** Listmonk 6.2 echoes the updated campaign. */
 	updateStatus(options: {
 		path: { id: number };
 		body: { status: CampaignStatusTransition };
-	}): Promise<FlattenedResponse<Campaign | boolean>>;
+	}): Promise<CrudResult<Campaign | boolean>>;
 	updateArchive(options: {
 		path: { id: number };
 		body: CampaignArchiveBody;
-	}): Promise<FlattenedResponse<CampaignArchiveEcho | boolean>>;
+	}): Promise<CrudResult<CampaignArchiveEcho | boolean>>;
+	/** Listmonk 6.2 answers with the converted body text. */
 	createContent(options: {
 		path: { id: number };
 		body: {
 			content_type: "html" | "markdown" | "plain" | "richtext" | "visual";
 			body: string;
 		};
-	}): Promise<FlattenedResponse<boolean>>;
-	test(options: CampaignTestParams): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<string>>;
+	test(options: CampaignTestParams): Promise<CrudResult<boolean>>;
+	/**
+	 * Listmonk 6.2 ignores `campaign_id` and answers with the stats of every
+	 * running campaign.
+	 */
 	getRunningStats(options: {
 		query: { campaign_id: number };
-	}): Promise<FlattenedResponse<Record<string, unknown>>>;
-	getAnalytics(options: {
-		path: { type: "links" | "views" | "clicks" | "bounces" };
+	}): Promise<CrudResult<t.CampaignStats[]>>;
+	getAnalytics<TType extends CampaignAnalyticsType>(options: {
+		path: { type: TType };
 		/**
 		 * The upstream document models `id` as a single string, but the
 		 * observed Listmonk 6.2 endpoint only accepts repeated `id` query
@@ -216,8 +231,21 @@ export interface CampaignOperations
 		 * takes the array and lets the query serializer repeat it.
 		 */
 		query: { from: string; to: string; id: string[] };
-	}): Promise<FlattenedResponse<Record<string, unknown>>>;
+	}): Promise<CrudResult<CampaignAnalyticsRows<TType>>>;
 }
+
+/** The series `campaign.getAnalytics` reads. */
+export type CampaignAnalyticsType = "links" | "views" | "clicks" | "bounces";
+
+/**
+ * Rows of one analytics series: daily `{ campaign_id, count, timestamp }`
+ * buckets for views, clicks, and bounces, and per-URL click totals for
+ * links. Listmonk 6.2 always sends every field of both row shapes.
+ */
+export type CampaignAnalyticsRows<TType extends CampaignAnalyticsType> =
+	TType extends "links"
+		? { url: string; count: number }[]
+		: Required<t.CampaignAnalyticsCount>[];
 
 export interface MediaOperations {
 	/**
@@ -230,10 +258,10 @@ export interface MediaOperations {
 	}): Promise<CrudResult<t.MediaFileObject>>;
 	deleteById(options: {
 		path: { id: number };
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 	upload(options: {
 		body: File | Blob;
-	}): Promise<FlattenedResponse<t.MediaFileObject>>;
+	}): Promise<CrudResult<t.MediaFileObject>>;
 }
 
 export interface BounceListOptions {
@@ -328,10 +356,10 @@ export type CampaignPreviewParams = {
 };
 
 export interface ImportOperations {
-	get(): Promise<FlattenedResponse<t.ImportStatus>>;
-	stop(): Promise<FlattenedResponse<t.ImportStatus>>;
-	logs(): Promise<FlattenedResponse<string>>;
-	start(params: ImportStartParams): Promise<FlattenedResponse<t.ImportStatus>>;
+	get(): Promise<CrudResult<t.ImportStatus>>;
+	stop(): Promise<CrudResult<t.ImportStatus>>;
+	logs(): Promise<CrudResult<string>>;
+	start(params: ImportStartParams): Promise<CrudResult<t.ImportStatus>>;
 }
 
 /**
@@ -341,14 +369,14 @@ export interface ImportOperations {
 export interface MaintenanceOperations {
 	gcSubscribers(options: {
 		path: { type: "orphan" | "blocklisted" };
-	}): Promise<FlattenedResponse<{ count?: number }>>;
+	}): Promise<CrudResult<{ count?: number }>>;
 	gcUnconfirmedSubscriptions(options: {
 		query: { before_date: string };
-	}): Promise<FlattenedResponse<{ count?: number }>>;
+	}): Promise<CrudResult<{ count?: number }>>;
 	gcAnalytics(options: {
 		path: { type: "all" | "views" | "clicks" };
 		query: { before_date: string };
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 }
 
 export interface BounceOperations {
@@ -356,53 +384,56 @@ export interface BounceOperations {
 	getById(options: { path: { id: number } }): Promise<CrudResult<t.Bounce>>;
 	delete(options: {
 		query: { all?: boolean; id?: string };
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 	deleteById(options: {
 		path: { id: number };
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean>>;
 }
 
 interface TransactionalOperations {
-	send(options: TransactionalSendParams): Promise<FlattenedResponse<boolean>>;
+	send(options: TransactionalSendParams): Promise<CrudResult<boolean>>;
 }
 
 interface SettingsOperations {
-	get(): Promise<FlattenedResponse<t.Settings>>;
+	get(): Promise<CrudResult<t.Settings>>;
 	/**
 	 * Save the whole settings document. Throws a
 	 * `RedactedSettingsPlaceholderError` naming the offending keys, before
 	 * any request, when a value still holds the "[redacted]" placeholder of
-	 * a redacted settings read.
+	 * a redacted settings read. Listmonk 6.2 restarts to apply the settings
+	 * and answers `true`; while a campaign is running it postpones the
+	 * restart and answers `{ needs_restart: true }` instead.
 	 */
 	update(options: {
 		body: Record<string, unknown>;
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<boolean | { needs_restart: boolean }>>;
 	/**
 	 * Send a test message through one SMTP server. Rejects redaction
-	 * placeholders before any request, like `update`.
+	 * placeholders before any request, like `update`. Listmonk 6.2 answers
+	 * with the server's log lines.
 	 */
 	testSmtp(options: {
 		body: Record<string, unknown>;
-	}): Promise<FlattenedResponse<boolean>>;
+	}): Promise<CrudResult<string[]>>;
 }
 
 interface DashboardOperations {
 	getCharts(options?: {
 		query?: { type?: string };
-	}): Promise<FlattenedResponse<t.DashboardChart>>;
-	getCounts(): Promise<FlattenedResponse<t.DashboardCount>>;
+	}): Promise<CrudResult<t.DashboardChart>>;
+	getCounts(): Promise<CrudResult<t.DashboardCount>>;
 }
 
 interface SystemOperations {
-	getAbout(): Promise<FlattenedResponse<t.About>>;
-	getConfig(): Promise<FlattenedResponse<t.ServerConfig>>;
-	getLogs(): Promise<FlattenedResponse<string[]>>;
+	getAbout(): Promise<CrudResult<t.About>>;
+	getConfig(): Promise<CrudResult<t.ServerConfig>>;
+	getLogs(): Promise<CrudResult<string[]>>;
 	/**
 	 * Restart Listmonk so saved settings apply. Listmonk 6.2 re-executes its
 	 * process shortly after acknowledging, interrupting running campaigns and
 	 * dropping queued transactional messages, so it is not safe to repeat.
 	 */
-	reload(): Promise<FlattenedResponse<boolean>>;
+	reload(): Promise<CrudResult<boolean>>;
 }
 
 export type List = t.List;
@@ -413,6 +444,10 @@ export type About = t.About;
 
 export interface EnhancedListmonkClient {
 	getReadiness(resources?: readonly ReadinessResource[]): Promise<ListmonkReadiness>;
+	/**
+	 * Unlike the other methods, rejects on a failure (an error status or no
+	 * response) instead of resolving an `{ error }` result.
+	 */
 	getHealthCheck(): Promise<FlattenedResponse<boolean>>;
 
 	list: CrudOperations<

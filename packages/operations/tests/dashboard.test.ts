@@ -12,8 +12,9 @@ import { OperationExecutionError } from "../src/operation";
 import { okResponse } from "./helpers/listmonk-responses";
 
 type DashboardClient = Pick<ListmonkClient, "dashboard">;
-type DashboardCount = Awaited<
-	ReturnType<DashboardClient["dashboard"]["getCounts"]>
+type DashboardCount = Extract<
+	Awaited<ReturnType<DashboardClient["dashboard"]["getCounts"]>>,
+	{ data: unknown }
 >["data"];
 
 function dashboardContext(

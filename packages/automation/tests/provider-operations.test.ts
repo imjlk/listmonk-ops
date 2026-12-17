@@ -1416,6 +1416,9 @@ describe("provider and deliverability operations", () => {
 			settings: {
 				async get() {
 					const settings = await context().client!.settings.get();
+					if ("error" in settings) {
+						return settings;
+					}
 					return {
 						...settings,
 						data: {
@@ -1687,6 +1690,9 @@ describe("provider and deliverability operations", () => {
 			},
 		};
 		const settings = await context().client!.settings.get();
+		if ("error" in settings) {
+			throw new Error("The settings fixture returned an error result");
+		}
 		const client = {
 			...context().client!,
 			settings: {

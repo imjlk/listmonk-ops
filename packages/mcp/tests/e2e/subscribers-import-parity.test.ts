@@ -75,7 +75,7 @@ async function waitForImportCompletion(): Promise<{
 	for (let attempt = 0; attempt < 20; attempt += 1) {
 		await new Promise((resolve) => setTimeout(resolve, 500));
 		const response = await createTestClient().import.get();
-		const status = (response.data ?? {}) as {
+		const status = ("error" in response ? {} : (response.data ?? {})) as {
 			status?: string;
 			imported?: number;
 			total?: number;

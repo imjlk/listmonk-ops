@@ -40,6 +40,9 @@ const health = await client.getHealthCheck();
 console.log(health.data); // true, fetched from the Listmonk origin /health endpoint
 
 const lists = await client.list.list({ query: { page: 1, per_page: 10 } });
+if ("error" in lists) {
+  throw new Error(`List read failed: ${JSON.stringify(lists.error)}`);
+}
 console.log(lists.data.results.length);
 ```
 
@@ -161,6 +164,9 @@ const created = await client.list.create({
   },
 });
 
+if ("error" in created) {
+  throw new Error(`List create failed: ${JSON.stringify(created.error)}`);
+}
 console.log(created.data.id);
 ```
 
@@ -537,21 +543,38 @@ The default `createListmonkClient()` entry is ergonomic, but it references the f
 
 ## Error Handling
 
-Most calls return `{ data, request, response }` on success.
-
-Some methods are typed as a union with `{ error }` (`getById`, `update` style methods), so you can handle both patterns safely:
+Client methods resolve a failure instead of rejecting. A success is
+`{ data, request, response }`; an HTTP error status, a refused connection or a
+timeout is `{ error, request?, response? }`, where `error` is the parsed error
+body (Listmonk sends `{ message }`) or the thrown error, and `response` is
+missing when no response arrived. Every method the generated client backs
+declares this as `CrudResult<T>`, so narrow with `"error" in result` before
+reading `data`:
 
 ```ts
-const result = await client.list.getById({ path: { list_id: 1 } });
+import type { CrudResult, List } from "@listmonk-ops/openapi";
+
+const result: CrudResult<List> = await client.list.getById({
+  path: { list_id: 1 },
+});
 
 if ("error" in result) {
-  console.error(result.error);
+  console.error(result.response?.status, result.error);
 } else {
   console.log(result.data.name);
 }
 ```
 
-List-style operations also preserve upstream API errors at runtime. If the server responds with an error, the client no longer normalizes that into an empty `results` payload.
+List-style reads resolve `ListResult<T>`. A failed read keeps its `error` and
+still carries an empty `data` page, so check `"error" in result` before taking
+an empty page to mean "no rows".
+
+`getHealthCheck()` is the exception: it rejects when Listmonk is unreachable
+or answers with an error status.
+
+The package root exports the result types: `CrudResult<T>`,
+`FlattenedResponse<T>` (a success), `ErrorEnvelope` (a failure),
+`ListResult<T>` and `ListPayload<T>` (the normalized page).
 
 ## Regeneration
 
