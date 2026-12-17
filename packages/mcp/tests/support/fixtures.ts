@@ -2,25 +2,21 @@ import { afterAll } from "bun:test";
 import type { ListmonkClient } from "@listmonk-ops/openapi";
 import { expectData } from "./api-result.js";
 
-/** Listmonk resources that E2E tests create as `lmops-e2e-*` fixtures. */
-export type FixtureKind =
-	| "campaign"
-	| "subscriber"
-	| "list"
-	| "template"
-	| "media";
-
 /**
- * Order in which fixtures are deleted. A campaign references lists and a
- * template, so campaigns go first.
+ * Listmonk resources that E2E tests create as `lmops-e2e-*` fixtures, in the
+ * order they are deleted. A campaign references lists and a template, so
+ * campaigns go first. `FixtureKind` comes from this list, so a new kind cannot
+ * be left out of the deletes.
  */
-export const FIXTURE_DELETE_ORDER: readonly FixtureKind[] = [
+export const FIXTURE_DELETE_ORDER = [
 	"campaign",
 	"subscriber",
 	"list",
 	"template",
 	"media",
-];
+] as const;
+
+export type FixtureKind = (typeof FIXTURE_DELETE_ORDER)[number];
 
 /** Delete one fixture, failing with Listmonk's error if the delete fails. */
 export async function deleteFixture(

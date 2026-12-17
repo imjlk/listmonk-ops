@@ -162,6 +162,7 @@ describe("Transactional MCP Tool", () => {
 			"Failed to create external transactional template",
 		).template as { id: number };
 		expect(template?.id).toBeDefined();
+		fixtures.track("template", template.id);
 		try {
 			if (!TEST_CONFIG.apiToken) {
 				throw new Error("External SDK smoke requires a Listmonk API token");
@@ -222,6 +223,7 @@ describe("Transactional MCP Tool", () => {
 				deleteResult,
 				"Failed to delete external transactional template",
 			);
+			fixtures.release("template", template.id);
 		}
 	});
 
