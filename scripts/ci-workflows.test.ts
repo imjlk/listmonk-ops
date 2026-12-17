@@ -683,98 +683,155 @@ test("only the CLI release job gets a token that can write", () => {
 	).toBe(true);
 });
 
+/**
+ * Runs the release-PR check reporter with a fake `gh` that serves `jobs` as
+ * the reusable CI run's job list, and returns the check runs it posts.
+ */
+function runReleaseCheckReport(
+	jobs: Array<Record<string, unknown>>,
+	verifyResult: string,
+) {
+	const step =
+		readWorkflow("sampo-release-publish.yml").jobs[
+			"report-release-pr-ci"
+		]?.steps?.find(
+			(candidate) =>
+				candidate.name === "Publish CI checks on the release commit",
+		) ?? {};
+	const directory = mkdtempSync(join(tmpdir(), "release-pr-checks-"));
+	try {
+		const stubs = join(directory, "stubs");
+		const jobsFile = join(directory, "jobs.jsonl");
+		const ghLog = join(directory, "gh.jsonl");
+		mkdirSync(stubs);
+		writeFileSync(ghLog, "");
+		writeFileSync(
+			jobsFile,
+			jobs.map((job) => `${JSON.stringify(job)}\n`).join(""),
+		);
+		// Serves the job list and records each check-run request.
+		writeFileSync(
+			join(stubs, "gh"),
+			[
+				`#!${process.execPath}`,
+				'const { appendFileSync, readFileSync } = require("node:fs");',
+				"const args = process.argv.slice(2);",
+				'if (args.includes("--paginate")) {',
+				'\tprocess.stdout.write(readFileSync(process.env.FAKE_JOBS, "utf8"));',
+				"} else {",
+				"\tappendFileSync(process.env.GH_LOG, `${JSON.stringify(args)}\\n`);",
+				"}",
+				"",
+			].join("\n"),
+			{ mode: 0o755 },
+		);
+
+		const result = runStepScript(step, {
+			PATH: `${stubs}${delimiter}${process.env.PATH ?? ""}`,
+			FAKE_JOBS: jobsFile,
+			GH_LOG: ghLog,
+			GITHUB_SERVER_URL: "https://github.com",
+			GITHUB_REPOSITORY: "imjlk/listmonk-ops",
+			GITHUB_RUN_ID: "42",
+			RELEASE_SHA: "0123456789abcdef0123456789abcdef01234567",
+			VERIFY_RESULT: verifyResult,
+		});
+		const checks = readFileSync(ghLog, "utf8")
+			.split("\n")
+			.filter((line) => line.length > 0)
+			.map((line) => {
+				const args = JSON.parse(line) as string[];
+				return Object.fromEntries(
+					args.flatMap((arg, index) =>
+						args[index - 1] === "-f"
+							? [[arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]]
+							: [],
+					),
+				) as Record<string, string>;
+			});
+		return { result, checks };
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+}
+
+const jobUrl = (id: number) =>
+	`https://github.com/imjlk/listmonk-ops/actions/runs/42/job/${id}`;
+
 test.skipIf(!Bun.which("jq"))(
 	"posted release-PR checks link the workflow run from their summary",
 	() => {
 		// GitHub ignores details_url on check runs created with GITHUB_TOKEN.
-		const step =
-			readWorkflow("sampo-release-publish.yml").jobs[
-				"report-release-pr-ci"
-			]?.steps?.find(
-				(candidate) =>
-					candidate.name === "Publish CI checks on the release commit",
-			) ?? {};
-		const directory = mkdtempSync(join(tmpdir(), "release-pr-checks-"));
-		try {
-			const stubs = join(directory, "stubs");
-			const jobs = join(directory, "jobs.jsonl");
-			const ghLog = join(directory, "gh.jsonl");
-			mkdirSync(stubs);
-			writeFileSync(ghLog, "");
-			// Only build-and-test ran, so local-stack-smoke takes the
-			// "did not run" path.
-			writeFileSync(
-				jobs,
-				`${JSON.stringify({
+		// Only build-and-test ran, so local-stack-smoke takes the
+		// "did not run" path.
+		const { result, checks } = runReleaseCheckReport(
+			[
+				{
 					name: "verify-release-pr / build-and-test",
 					conclusion: "success",
-					html_url:
-						"https://github.com/imjlk/listmonk-ops/actions/runs/42/job/7",
-				})}\n`,
-			);
-			// Serves the job list and records each check-run request.
-			writeFileSync(
-				join(stubs, "gh"),
-				[
-					`#!${process.execPath}`,
-					'const { appendFileSync, readFileSync } = require("node:fs");',
-					"const args = process.argv.slice(2);",
-					'if (args.includes("--paginate")) {',
-					'\tprocess.stdout.write(readFileSync(process.env.FAKE_JOBS, "utf8"));',
-					"} else {",
-					"\tappendFileSync(process.env.GH_LOG, `${JSON.stringify(args)}\\n`);",
-					"}",
-					"",
-				].join("\n"),
-				{ mode: 0o755 },
-			);
-
-			const result = runStepScript(step, {
-				PATH: `${stubs}${delimiter}${process.env.PATH ?? ""}`,
-				FAKE_JOBS: jobs,
-				GH_LOG: ghLog,
-				GITHUB_SERVER_URL: "https://github.com",
-				GITHUB_REPOSITORY: "imjlk/listmonk-ops",
-				GITHUB_RUN_ID: "42",
-				RELEASE_SHA: "0123456789abcdef0123456789abcdef01234567",
-				VERIFY_RESULT: "failure",
-			});
-			// Both checks are posted before the failed verification fails
-			// the job.
-			expect(result.exitCode, result.stderr).toBe(1);
-			const checks = readFileSync(ghLog, "utf8")
-				.trim()
-				.split("\n")
-				.map((line) => {
-					const args = JSON.parse(line) as string[];
-					return Object.fromEntries(
-						args.flatMap((arg, index) =>
-							args[index - 1] === "-f"
-								? [[arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)]]
-								: [],
-						),
-					) as Record<string, string>;
-				});
-			const runLink =
-				"[Sampo Release Publish run 42](https://github.com/imjlk/listmonk-ops/actions/runs/42)";
-			expect(checks.map((check) => check.name)).toEqual([
-				"build-and-test",
-				"local-stack-smoke",
-			]);
-			expect(checks.map((check) => check.conclusion)).toEqual([
-				"success",
-				"failure",
-			]);
-			for (const check of checks) {
-				expect(check["output[summary]"], check.name).toContain(runLink);
-			}
-			expect(checks[0]?.["output[summary]"]).toContain(
-				"[build-and-test job log](https://github.com/imjlk/listmonk-ops/actions/runs/42/job/7)",
-			);
-			expect(checks[1]?.["output[summary]"]).not.toContain("job log");
-		} finally {
-			rmSync(directory, { recursive: true, force: true });
+					html_url: jobUrl(7),
+				},
+			],
+			"failure",
+		);
+		// Both checks are posted before the failed verification fails
+		// the job.
+		expect(result.exitCode, result.stderr).toBe(1);
+		const runLink =
+			"[Sampo Release Publish run 42](https://github.com/imjlk/listmonk-ops/actions/runs/42)";
+		expect(checks.map((check) => check.name)).toEqual([
+			"build-and-test",
+			"local-stack-smoke",
+		]);
+		expect(checks.map((check) => check.conclusion)).toEqual([
+			"success",
+			"failure",
+		]);
+		for (const check of checks) {
+			expect(check["output[summary]"], check.name).toContain(runLink);
 		}
+		expect(checks[0]?.["output[summary]"]).toContain(
+			`[build-and-test job log](${jobUrl(7)})`,
+		);
+		expect(checks[1]?.["output[summary]"]).not.toContain("job log");
+	},
+);
+
+test.skipIf(!Bun.which("jq"))(
+	"release-PR checks copy the required local-stack-smoke job and never a tried Listmonk release",
+	() => {
+		const tried = localStackSmokeMatrix().filter(
+			(entry) => entry.experimental === true,
+		);
+		expect(tried.length).toBeGreaterThan(0);
+		// The tried releases pass and come last, where the reporter's
+		// `last` match would pick one up if its selector matched them.
+		const { result, checks } = runReleaseCheckReport(
+			[
+				{
+					name: "verify-release-pr / build-and-test",
+					conclusion: "success",
+					html_url: jobUrl(7),
+				},
+				{
+					name: "verify-release-pr / local-stack-smoke",
+					conclusion: "failure",
+					html_url: jobUrl(8),
+				},
+				...tried.map((entry, index) => ({
+					name: `verify-release-pr / ${String(entry["check-name"])}`,
+					conclusion: "success",
+					html_url: jobUrl(20 + index),
+				})),
+			],
+			"success",
+		);
+		expect(result.exitCode, result.stderr).toBe(0);
+		const smoke = checks.find((check) => check.name === "local-stack-smoke");
+		expect(smoke?.conclusion).toBe("failure");
+		expect(smoke?.["output[summary]"]).toContain(
+			`[local-stack-smoke job log](${jobUrl(8)})`,
+		);
 	},
 );
 
@@ -819,6 +876,37 @@ test("diagnostic and intermediate artifacts have bounded retention", () => {
 	);
 });
 
+type LocalStackSmokeJob = {
+	name?: unknown;
+	"continue-on-error"?: unknown;
+	env?: Record<string, unknown>;
+	strategy?: {
+		"fail-fast"?: unknown;
+		matrix?: {
+			include?: Array<{
+				"check-name"?: unknown;
+				"listmonk-image"?: unknown;
+				"artifact-name"?: unknown;
+				experimental?: unknown;
+			}>;
+		};
+	};
+	steps?: Array<{ name?: string; with?: Record<string, unknown> }>;
+};
+
+function localStackSmokeJob(): LocalStackSmokeJob | undefined {
+	return (
+		Bun.YAML.parse(read(".github/workflows/ci.yml")) as {
+			jobs: Record<string, LocalStackSmokeJob>;
+		}
+	).jobs["local-stack-smoke"];
+}
+
+/** The required local-stack-smoke entry and each tried Listmonk release. */
+function localStackSmokeMatrix() {
+	return localStackSmokeJob()?.strategy?.matrix?.include ?? [];
+}
+
 /** An image reference pinned to an explicit tag, optionally with a digest. */
 const PINNED_IMAGE = /^[^\s:@]+:\w[\w.-]*(@sha256:[a-f0-9]{64})?$/;
 
@@ -840,29 +928,7 @@ test("the local stack pins every service image to an explicit tag", () => {
 });
 
 test("local-stack-smoke keeps its required check on the default image and tries newer Listmonk releases without blocking", () => {
-	type MatrixEntry = {
-		"check-name"?: unknown;
-		"listmonk-image"?: unknown;
-		"artifact-name"?: unknown;
-		experimental?: unknown;
-	};
-	const job = (
-		Bun.YAML.parse(read(".github/workflows/ci.yml")) as {
-			jobs: Record<
-				string,
-				{
-					name?: unknown;
-					"continue-on-error"?: unknown;
-					env?: Record<string, unknown>;
-					strategy?: {
-						"fail-fast"?: unknown;
-						matrix?: { include?: MatrixEntry[] };
-					};
-					steps?: Array<{ name?: string; with?: Record<string, unknown> }>;
-				}
-			>;
-		}
-	).jobs["local-stack-smoke"];
+	const job = localStackSmokeJob();
 	expect(job?.name).toBe("${{ matrix.check-name }}");
 	expect(job?.["continue-on-error"]).toBe("${{ matrix.experimental }}");
 	expect(job?.strategy?.["fail-fast"]).toBe(false);
@@ -872,7 +938,7 @@ test("local-stack-smoke keeps its required check on the default image and tries 
 			?.with?.name,
 	).toBe("${{ matrix.artifact-name }}");
 
-	const entries = job?.strategy?.matrix?.include ?? [];
+	const entries = localStackSmokeMatrix();
 	// sampo-release-publish.yml copies the job named exactly
 	// `local-stack-smoke` onto release commits. That entry runs the
 	// docker-compose.yml default image and must not be allowed to fail.
@@ -888,8 +954,7 @@ test("local-stack-smoke keeps its required check on the default image and tries 
 	expect(tried.length).toBeGreaterThan(0);
 	for (const entry of tried) {
 		const checkName = String(entry["check-name"]);
-		// A distinct name that the release copy, which also matches
-		// "<caller> / local-stack-smoke", never selects.
+		// Its own check, which the release copy never selects (tested above).
 		expect(checkName).toMatch(/^local-stack-smoke \(.+\)$/);
 		expect(entry["listmonk-image"], checkName).toMatch(PINNED_IMAGE);
 		expect(entry["listmonk-image"], checkName).not.toMatch(/:latest(@|$)/);

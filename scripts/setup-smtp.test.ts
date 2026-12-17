@@ -13,10 +13,12 @@ const script = readFileSync(
 );
 
 function seededSmtpEntries(): Array<Record<string, unknown>> {
-	const literal = /SET value = '(\[.*\])'/.exec(script)?.[1];
+	const literal = /SET value = '(\[.*\])'\s*WHERE key = 'smtp';/.exec(
+		script,
+	)?.[1];
 	if (literal === undefined) {
 		throw new Error(
-			"setup-smtp.sh must set the smtp value as one single-line JSON literal",
+			"setup-smtp.sh must update the smtp setting with one single-line JSON literal",
 		);
 	}
 	// The JSON sits inside a double-quoted shell string, so its quotes are escaped.
@@ -34,6 +36,7 @@ test("setup-smtp.sh seeds one complete Mailpit SMTP entry", () => {
 	// Listmonk parses these durations at startup. A missing one comes back
 	// from a settings read-and-save as "", and Listmonk 6.2 then fails to start.
 	for (const key of ["idle_timeout", "wait_timeout", "msg_retry_delay"]) {
-		expect(entry?.[key], key).toMatch(/^\d+(?:ns|us|ms|s|m|h)$/);
+		// Go's time.ParseDuration grammar, such as 10ms, 1.5s or 1m30s.
+		expect(entry?.[key], key).toMatch(/^(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+$/);
 	}
 });
