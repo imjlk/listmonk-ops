@@ -21,15 +21,6 @@ const CLI_DIRECTORY = resolve(
 );
 const CLI_ENTRY = resolve(CLI_DIRECTORY, "src/index.ts");
 
-// Credential sources the CLI prefers over LISTMONK_API_TOKEN. They are
-// dropped so that each send runs as the restricted API user under test.
-const PREFERRED_CREDENTIAL_ENV = [
-	"LISTMONK_API_TOKEN_FILE",
-	"LISTMONK_OPS_CONFIG",
-	"LISTMONK_OPS_PROFILE",
-	"LISTMONK_PASSWORD",
-] as const;
-
 type ApiUser = { id: number; username: string; token: string };
 
 type Fixtures = {
@@ -96,8 +87,6 @@ function runCliSendToSubscriber(
 	fixtures: Fixtures,
 	subject: string,
 ): CliResult {
-	const env: Record<string, string | undefined> = { ...process.env };
-	for (const name of PREFERRED_CREDENTIAL_ENV) delete env[name];
 	const result = Bun.spawnSync(
 		[
 			"bun",
@@ -115,8 +104,12 @@ function runCliSendToSubscriber(
 		],
 		{
 			cwd: CLI_DIRECTORY,
+			// setup.ts already points the CLI's config, profile and token-file
+			// selectors at an empty isolated config. Keep them, so that only the
+			// restricted token below can authenticate and the operator's own
+			// profiles cannot redirect the send.
 			env: {
-				...env,
+				...process.env,
 				BUN_FORCE_COLOR: "0",
 				LISTMONK_API_URL: TEST_CONFIG.baseUrl,
 				LISTMONK_USERNAME: user.username,
@@ -299,7 +292,14 @@ describe("Transactional sends with least-privilege API users", () => {
 				txSendOnly: await createApiUser("tx-send", txSendRoleId),
 			};
 		} catch (error) {
-			await cleanUp().catch(() => undefined);
+			try {
+				await cleanUp();
+			} catch (cleanupError) {
+				throw new AggregateError(
+					[error, cleanupError],
+					"Fixture setup failed, and so did its cleanup",
+				);
+			}
 			throw error;
 		}
 	});

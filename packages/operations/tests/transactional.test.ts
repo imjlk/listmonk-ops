@@ -479,6 +479,7 @@ describe("transactional operations", () => {
 
 	test.each([
 		{ status: 403, message: "Permission denied: tx:send" },
+		{ status: 403, message: "Permission denied: subscribers:get_all" },
 		{ status: 500, message: "Permission denied: subscriber: 42" },
 		{ status: undefined, message: "Permission denied: subscribers:get" },
 	])("adds no grant hint to other failures: $status $message", async ({
