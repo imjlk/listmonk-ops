@@ -839,6 +839,65 @@ test("the local stack pins every service image to an explicit tag", () => {
 	}
 });
 
+test("local-stack-smoke keeps its required check on the default image and tries newer Listmonk releases without blocking", () => {
+	type MatrixEntry = {
+		"check-name"?: unknown;
+		"listmonk-image"?: unknown;
+		"artifact-name"?: unknown;
+		experimental?: unknown;
+	};
+	const job = (
+		Bun.YAML.parse(read(".github/workflows/ci.yml")) as {
+			jobs: Record<
+				string,
+				{
+					name?: unknown;
+					"continue-on-error"?: unknown;
+					env?: Record<string, unknown>;
+					strategy?: {
+						"fail-fast"?: unknown;
+						matrix?: { include?: MatrixEntry[] };
+					};
+					steps?: Array<{ name?: string; with?: Record<string, unknown> }>;
+				}
+			>;
+		}
+	).jobs["local-stack-smoke"];
+	expect(job?.name).toBe("${{ matrix.check-name }}");
+	expect(job?.["continue-on-error"]).toBe("${{ matrix.experimental }}");
+	expect(job?.strategy?.["fail-fast"]).toBe(false);
+	expect(job?.env?.LISTMONK_IMAGE).toBe("${{ matrix.listmonk-image }}");
+	expect(
+		job?.steps?.find((step) => step.name === "Upload smoke artifacts on failure")
+			?.with?.name,
+	).toBe("${{ matrix.artifact-name }}");
+
+	const entries = job?.strategy?.matrix?.include ?? [];
+	// sampo-release-publish.yml copies the job named exactly
+	// `local-stack-smoke` onto release commits. That entry runs the
+	// docker-compose.yml default image and must not be allowed to fail.
+	expect(entries.filter((entry) => entry.experimental !== true)).toEqual([
+		{
+			"check-name": "local-stack-smoke",
+			"listmonk-image": "",
+			"artifact-name": "local-stack-smoke",
+			experimental: false,
+		},
+	]);
+	const tried = entries.filter((entry) => entry.experimental === true);
+	expect(tried.length).toBeGreaterThan(0);
+	for (const entry of tried) {
+		const checkName = String(entry["check-name"]);
+		// A distinct name that the release copy, which also matches
+		// "<caller> / local-stack-smoke", never selects.
+		expect(checkName).toMatch(/^local-stack-smoke \(.+\)$/);
+		expect(entry["listmonk-image"], checkName).toMatch(PINNED_IMAGE);
+		expect(entry["listmonk-image"], checkName).not.toMatch(/:latest(@|$)/);
+	}
+	const artifactNames = entries.map((entry) => entry["artifact-name"]);
+	expect(new Set(artifactNames).size).toBe(entries.length);
+});
+
 test("every CI job has a bounded timeout", () => {
 	// Without timeout-minutes a hung step holds a runner for GitHub's six-hour
 	// default. Both jobs usually finish in about seven minutes.

@@ -67,6 +67,11 @@ PR validation:
 - `CI`
 - `Sampo Changeset Check`
 
+The `local-stack-smoke` job of `CI` also runs as
+`local-stack-smoke (Listmonk v7 beta)` against the next Listmonk release.
+That check can fail without failing `CI`, and the release checks below do
+not copy it.
+
 After a merge to `main`:
 
 1. `CI` runs on `main`. `.github/workflows/sampo-release-publish.yml` starts

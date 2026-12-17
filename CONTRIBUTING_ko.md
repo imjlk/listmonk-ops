@@ -67,6 +67,10 @@ PR 검증:
 - `CI`
 - `Sampo Changeset Check`
 
+`CI`의 `local-stack-smoke` 작업은 다음 Listmonk 릴리즈를 대상으로
+`local-stack-smoke (Listmonk v7 beta)`로도 실행됩니다. 이 체크는 실패해도
+`CI`를 실패시키지 않으며, 아래 릴리즈 체크에도 복사되지 않습니다.
+
 `main` 머지 후:
 
 1. `main`에서 `CI`가 실행됩니다. `.github/workflows/sampo-release-publish.yml`는
