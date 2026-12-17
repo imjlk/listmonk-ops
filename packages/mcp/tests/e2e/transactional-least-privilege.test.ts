@@ -14,12 +14,22 @@ import {
 	TEST_CONFIG,
 } from "../setup.js";
 import { expectData } from "../support/api-result.js";
+import { errorMessage, trackFixtures } from "../support/fixtures.js";
 
 const CLI_DIRECTORY = resolve(
 	dirname(fileURLToPath(import.meta.url)),
 	"../../../../apps/cli",
 );
 const CLI_ENTRY = resolve(CLI_DIRECTORY, "src/index.ts");
+
+/**
+ * setup.ts's `setDefaultTimeout` applies only in the first test file that
+ * imports it, so this file sets its own hook and test timeouts.
+ */
+const HOOK_TIMEOUT_MS = 60_000;
+const TEST_TIMEOUT_MS = 30_000;
+/** Timeout of each admin request, as long as a fixture tracker delete. */
+const ADMIN_REQUEST_TIMEOUT_MS = 5_000;
 
 type ApiUser = { id: number; username: string; token: string };
 
@@ -55,6 +65,7 @@ async function adminRequest<T>(
 			...(body === undefined ? {} : { "Content-Type": "application/json" }),
 		},
 		body: body === undefined ? undefined : JSON.stringify(body),
+		signal: AbortSignal.timeout(ADMIN_REQUEST_TIMEOUT_MS),
 	});
 	const text = await response.text();
 	if (!response.ok) {
@@ -139,7 +150,12 @@ function expectCliSent(result: CliResult): void {
 		.map((line) => line.trim())
 		.filter(Boolean)
 		.at(-1);
-	expect(JSON.parse(lastLine ?? "null")).toMatchObject({ sent: true });
+	if (lastLine === undefined) {
+		throw new Error(
+			`CLI transactional send printed no result: ${result.output}`,
+		);
+	}
+	expect(JSON.parse(lastLine)).toMatchObject({ sent: true });
 }
 
 async function expectDelivered(recipient: string, subject: string) {
@@ -157,25 +173,25 @@ async function expectDelivered(recipient: string, subject: string) {
 
 describe("Transactional sends with least-privilege API users", () => {
 	const api = createTestClient();
+	// Deletes the list, subscriber and template after these tests.
+	const tracker = trackFixtures(createTestClient);
 	const prefix = buildTestName("tx-least-privilege");
-	// Undo steps in creation order; cleanup runs them in reverse.
-	const undo: Array<() => Promise<unknown>> = [];
+	// The fixture tracker has no kinds for API users and roles, so this file
+	// deletes them itself, in reverse creation order: users first, because
+	// Listmonk refuses to delete a user role that a user still has.
+	const accessDeletes: Array<{ label: string; path: string }> = [];
 	let fixtures: Fixtures;
 
-	async function cleanUp(): Promise<void> {
-		const failures: string[] = [];
-		for (const step of undo.splice(0).reverse()) {
+	/** Like the fixture tracker, reports a failed delete without failing. */
+	async function deleteUsersAndRoles(): Promise<void> {
+		for (const { label, path } of accessDeletes.splice(0).reverse()) {
 			try {
-				const result = await step();
-				if (result && typeof result === "object" && "error" in result) {
-					failures.push(JSON.stringify(result.error));
-				}
+				await adminRequest("DELETE", path);
 			} catch (error) {
-				failures.push(error instanceof Error ? error.message : String(error));
+				console.warn(
+					`⚠️ E2E ${label} was not cleaned up: ${errorMessage(error)}`,
+				);
 			}
-		}
-		if (failures.length > 0) {
-			throw new Error(`Fixture cleanup failed: ${failures.join("; ")}`);
 		}
 	}
 
@@ -189,7 +205,21 @@ describe("Transactional sends with least-privilege API users", () => {
 			{ name: `${prefix}-${label}`, permissions },
 		);
 		const id = requireId(created.data, `User role ${label}`);
-		undo.push(() => adminRequest("DELETE", `/roles/${id}`));
+		accessDeletes.push({ label: `user role ${id}`, path: `/roles/${id}` });
+		return id;
+	}
+
+	async function createListRole(listId: number): Promise<number> {
+		const created = await adminRequest<{ data?: { id?: number } }>(
+			"POST",
+			"/roles/lists",
+			{
+				name: `${prefix}-list-get`,
+				lists: [{ id: listId, permissions: ["list:get"] }],
+			},
+		);
+		const id = requireId(created.data, "List role");
+		accessDeletes.push({ label: `list role ${id}`, path: `/roles/${id}` });
 		return id;
 	}
 
@@ -210,7 +240,7 @@ describe("Transactional sends with least-privilege API users", () => {
 			...(listRoleId === undefined ? {} : { list_role_id: listRoleId }),
 		});
 		const id = requireId(created.data, `API user ${label}`);
-		undo.push(() => adminRequest("DELETE", `/users/${id}`));
+		accessDeletes.push({ label: `API user ${id}`, path: `/users/${id}` });
 		const token = created.data?.password;
 		if (!token) throw new Error(`Listmonk returned no token for ${label}`);
 		return { id, username, token };
@@ -219,18 +249,18 @@ describe("Transactional sends with least-privilege API users", () => {
 	beforeAll(async () => {
 		try {
 			const listmonkMajor = await readListmonkMajorVersion();
-			const listId = requireId(
+			const listId = tracker.track(
+				"list",
 				expectData(
 					await api.list.create({
 						body: { name: prefix, type: "private", optin: "single" },
 					}),
 					"List fixture",
-				),
-				"List fixture",
+				).id,
 			);
-			undo.push(() => api.list.delete({ path: { list_id: listId } }));
 			const subscriberEmail = buildTestEmail("tx-least-privilege");
-			const subscriberId = requireId(
+			const subscriberId = tracker.track(
+				"subscriber",
 				expectData(
 					await api.subscriber.create({
 						body: {
@@ -242,11 +272,10 @@ describe("Transactional sends with least-privilege API users", () => {
 						},
 					}),
 					"Subscriber fixture",
-				),
-				"Subscriber fixture",
+				).id,
 			);
-			undo.push(() => api.subscriber.delete({ path: { id: subscriberId } }));
-			const templateId = requireId(
+			const templateId = tracker.track(
+				"template",
 				expectData(
 					await api.template.create({
 						body: {
@@ -257,26 +286,15 @@ describe("Transactional sends with least-privilege API users", () => {
 						},
 					}),
 					"Template fixture",
-				),
-				"Template fixture",
+				).id,
 			);
-			undo.push(() => api.template.delete({ path: { id: templateId } }));
 
 			const presetRoleId = await createUserRole(
 				"runtime",
 				LISTMONK_USER_ROLE_PERMISSION_PRESETS.transactionalSubscriberRuntime,
 			);
 			const txSendRoleId = await createUserRole("tx-send", ["tx:send"]);
-			const listRole = await adminRequest<{ data?: { id?: number } }>(
-				"POST",
-				"/roles/lists",
-				{
-					name: `${prefix}-list-get`,
-					lists: [{ id: listId, permissions: ["list:get"] }],
-				},
-			);
-			const listRoleId = requireId(listRole.data, "List role");
-			undo.push(() => adminRequest("DELETE", `/roles/${listRoleId}`));
+			const listRoleId = await createListRole(listId);
 
 			fixtures = {
 				listmonkMajor,
@@ -292,47 +310,49 @@ describe("Transactional sends with least-privilege API users", () => {
 				txSendOnly: await createApiUser("tx-send", txSendRoleId),
 			};
 		} catch (error) {
-			try {
-				await cleanUp();
-			} catch (cleanupError) {
-				throw new AggregateError(
-					[error, cleanupError],
-					"Fixture setup failed, and so did its cleanup",
-				);
-			}
+			// The tracker deletes the list, subscriber and template.
+			await deleteUsersAndRoles();
 			throw error;
 		}
-	});
+	}, HOOK_TIMEOUT_MS);
 
-	afterAll(cleanUp);
+	afterAll(deleteUsersAndRoles, HOOK_TIMEOUT_MS);
 
-	test("the preset with a list role sends to a subscriber by ID through the CLI", async () => {
-		const subject = buildTestName("tx-least-privilege-listed");
-		expectCliSent(
-			runCliSendToSubscriber(fixtures.presetWithListRole, fixtures, subject),
-		);
-		await expectDelivered(fixtures.subscriberEmail, subject);
-	});
+	test(
+		"the preset with a list role sends to a subscriber by ID through the CLI",
+		async () => {
+			const subject = buildTestName("tx-least-privilege-listed");
+			expectCliSent(
+				runCliSendToSubscriber(fixtures.presetWithListRole, fixtures, subject),
+			);
+			await expectDelivered(fixtures.subscriberEmail, subject);
+		},
+		TEST_TIMEOUT_MS,
+	);
 
-	test("an external-recipient send needs only tx:send", async () => {
-		const recipient = buildTestEmail("tx-least-privilege-external");
-		const subject = buildTestName("tx-least-privilege-external");
-		const client = createListmonkRuntimeClient({
-			baseUrl: TEST_CONFIG.baseUrl,
-			username: fixtures.txSendOnly.username,
-			accessToken: fixtures.txSendOnly.token,
-			allowLoopbackHttp: true,
-		});
-		await expect(
-			sendExternalTransactionalEmail({
-				client,
-				templateId: fixtures.templateId,
-				recipient,
-				subject,
-			}),
-		).resolves.toMatchObject({ sent: true });
-		await expectDelivered(recipient, subject);
-	});
+	test(
+		"an external-mode send needs only tx:send",
+		async () => {
+			const recipient = buildTestEmail("tx-least-privilege-external");
+			const subject = buildTestName("tx-least-privilege-external");
+			const client = createListmonkRuntimeClient({
+				baseUrl: TEST_CONFIG.baseUrl,
+				username: fixtures.txSendOnly.username,
+				accessToken: fixtures.txSendOnly.token,
+				allowLoopbackHttp: true,
+			});
+			await expect(
+				sendExternalTransactionalEmail({
+					client,
+					templateId: fixtures.templateId,
+					recipient,
+					subject,
+				}),
+			).resolves.toMatchObject({ sent: true });
+			await expectDelivered(recipient, subject);
+		},
+		TEST_TIMEOUT_MS,
+	);
 
 	// Listmonk 6.2 checks only tx:send on a transactional send. Listmonk 7 also
 	// requires subscribers:get and read access to one of the subscriber's lists,
@@ -348,20 +368,20 @@ describe("Transactional sends with least-privilege API users", () => {
 			denial: () => "Permission denied: subscribers:get",
 			hint: "requires subscribers:get (or subscribers:get_all)",
 		},
-	])("a subscriber send as $user follows the Listmonk release's permission check", async ({
-		user,
-		denial,
-		hint,
-	}) => {
-		const subject = buildTestName("tx-least-privilege-denied");
-		const result = runCliSendToSubscriber(fixtures[user], fixtures, subject);
-		if (fixtures.listmonkMajor >= 7) {
-			expect(result.exitCode).not.toBe(0);
-			expect(result.output).toContain(denial(fixtures));
-			expect(result.output).toContain(hint);
-		} else {
-			expectCliSent(result);
-			await expectDelivered(fixtures.subscriberEmail, subject);
-		}
-	});
+	])(
+		"a subscriber send as $user follows the Listmonk release's permission check",
+		async ({ user, denial, hint }) => {
+			const subject = buildTestName("tx-least-privilege-denied");
+			const result = runCliSendToSubscriber(fixtures[user], fixtures, subject);
+			if (fixtures.listmonkMajor >= 7) {
+				expect(result.exitCode).not.toBe(0);
+				expect(result.output).toContain(denial(fixtures));
+				expect(result.output).toContain(hint);
+			} else {
+				expectCliSent(result);
+				await expectDelivered(fixtures.subscriberEmail, subject);
+			}
+		},
+		TEST_TIMEOUT_MS,
+	);
 });
