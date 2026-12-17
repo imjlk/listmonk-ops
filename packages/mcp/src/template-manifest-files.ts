@@ -106,34 +106,51 @@ async function readBoundedTextFile(
 	}
 }
 
+/** A template root resolved at startup. */
+export interface McpTemplateRoot {
+	/**
+	 * Real path of the root: the containment boundary, and the directory
+	 * relative paths resolve against.
+	 */
+	readonly realPath: string;
+	/**
+	 * The configured path made absolute, with symlinks left as written (for
+	 * example /tmp/templates on macOS, where /tmp links to /private/tmp).
+	 * Absolute paths may be written under it as well as under realPath.
+	 */
+	readonly configuredPath: string;
+}
+
 /**
  * Resolves the configured template root once at startup. Returns the real
- * path of an existing directory, or undefined when nothing is configured
- * (the feature stays disabled). Throws when a configured root is unusable.
+ * path of an existing directory and the configured path, or undefined when
+ * nothing is configured (the feature stays disabled). Throws when a
+ * configured root is unusable.
  */
 export function resolveMcpTemplateRoot(
 	explicit: string | undefined,
 	env: NodeJS.ProcessEnv = process.env,
-): string | undefined {
+): McpTemplateRoot | undefined {
 	const raw = (explicit ?? env[MCP_TEMPLATE_ROOT_ENV])?.trim();
 	if (!raw) return undefined;
 	const source = explicit !== undefined
 		? "templateRoot"
 		: MCP_TEMPLATE_ROOT_ENV;
-	let root: string;
+	const configuredPath = resolve(raw);
+	let realPath: string;
 	try {
-		root = realpathSync(resolve(raw));
+		realPath = realpathSync(configuredPath);
 	} catch {
 		throw new TypeError(
 			source + " must name an existing directory on the MCP server",
 		);
 	}
-	if (!statSync(root).isDirectory()) {
+	if (!statSync(realPath).isDirectory()) {
 		throw new TypeError(
 			source + " must name an existing directory on the MCP server",
 		);
 	}
-	return root;
+	return { realPath, configuredPath };
 }
 
 function isInside(root: string, target: string): boolean {
@@ -181,16 +198,19 @@ function rejected(message: string): McpTemplateFileError {
  * manifest arguments with the referenced files' text. Returns the arguments
  * unchanged when no entry references a file.
  *
- * Disabled (root undefined) unless the operator configured a root. Paths are
- * relative to that root; absolute paths are accepted only when they resolve
- * inside it. Paths that leave the root through .. or a symlink, non-regular
- * files, unreadable files, invalid UTF-8 and an entry that sets both the
- * inline and the file field are rejected before Listmonk is contacted.
- * Errors name the entry and field but never include file contents.
+ * Disabled (root undefined) unless the operator configured a root. Relative
+ * paths resolve against the root's real path. An absolute path must be
+ * written under the root, as configured or as its real path, and must
+ * resolve inside the real path. Other absolute paths are rejected without
+ * being looked up. Paths that leave the root through .. or a symlink,
+ * non-regular files, unreadable files, invalid UTF-8 and an entry that sets
+ * both the inline and the file field are rejected before Listmonk is
+ * contacted. Errors name the entry and field but never include file
+ * contents.
  */
 export async function expandMcpTemplateManifestFiles(
 	args: unknown,
-	root: string | undefined,
+	root: McpTemplateRoot | undefined,
 ): Promise<unknown> {
 	if (!hasFileReference(args)) return args;
 	if (root === undefined) {
@@ -213,11 +233,11 @@ export async function expandMcpTemplateManifestFiles(
 	}
 	let realRoot: string;
 	try {
-		realRoot = await realpath(root);
+		realRoot = await realpath(root.realPath);
 		// The root was resolved at startup and is the containment boundary.
 		// If its path now resolves elsewhere (for example it was replaced by a
 		// symlink), refuse instead of adopting the new destination.
-		if (realRoot !== root) throw new Error("template root moved");
+		if (realRoot !== root.realPath) throw new Error("template root moved");
 		if (!(await stat(realRoot)).isDirectory()) throw new Error("not a directory");
 	} catch {
 		throw new McpTemplateFileError(
@@ -260,7 +280,15 @@ export async function expandMcpTemplateManifestFiles(
 				? resolve(reference)
 				: resolve(realRoot, reference);
 			const outside = label + ": " + fileField + " must stay inside the MCP template root";
-			if (!isInside(realRoot, lexical)) throw rejected(outside);
+			// An absolute path may also be written under the configured path,
+			// which can run through a symlinked prefix such as macOS /tmp. The
+			// realpath check below still bounds it by the real root.
+			if (
+				!isInside(realRoot, lexical) &&
+				!(absolute && isInside(root.configuredPath, lexical))
+			) {
+				throw rejected(outside);
+			}
 			let target: string;
 			try {
 				target = await realpath(lexical);
