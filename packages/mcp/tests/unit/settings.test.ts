@@ -238,6 +238,32 @@ describe("legacy server config tool", () => {
 		});
 	});
 
+	test("never echoes a payload that arrives next to an error key", async () => {
+		const client = {
+			system: {
+				getConfig: async () => ({
+					data: listmonk62ServerConfig(),
+					error: undefined,
+				}),
+			},
+		} as unknown as ListmonkClient;
+
+		const result = await handleSettingsTools(
+			request("listmonk_get_server_config"),
+			client,
+		);
+
+		expect(result.isError).toBe(true);
+		const text = expectTextContent(result);
+		for (const secret of [
+			"stage-user",
+			"stage-basic-pass",
+			"trusted-redirect-token",
+		]) {
+			expect(text).not.toContain(secret);
+		}
+	});
+
 	test("keeps reporting API errors", async () => {
 		const client = {
 			system: {

@@ -324,7 +324,7 @@ async function createSubscriberListUnkeyed(
 		},
 	});
 
-	if (hasResponseError(response)) {
+	if ("error" in response) {
 		throw new Error(`Failed to create list: ${toErrorMessage(response.error)}`);
 	}
 	if (response.data !== undefined) {
@@ -405,7 +405,7 @@ export async function createSubscriberList(
 					},
 				};
 			}
-			if (hasResponseError(response)) {
+			if ("error" in response) {
 				return {
 					failure: {
 						error: new Error(
