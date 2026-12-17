@@ -278,6 +278,13 @@ docker compose up -d
 bun run stack:bootstrap-auth  # API 사용자와 토큰(/tmp/listmonk-ops-api-token) 준비
 ```
 
+다른 고정 Listmonk 릴리즈를 실행하려면 위 명령 전에 `LISTMONK_IMAGE`(예:
+`listmonk/listmonk:v7.0.0-beta.3`)를 export하세요. `docker compose`는 그
+이미지를 기동하고, `stack:bootstrap-auth`는 태그에 적힌 릴리즈를 기대합니다(태그에
+버전이 없으면 `LISTMONK_EXPECTED_VERSION`을 설정). Listmonk는 기동할 때
+데이터베이스를 마이그레이션하고 다운그레이드를 지원하지 않으므로, 이전 이미지로
+돌아가기 전에 `docker compose down -v`를 실행하세요.
+
 선택 검증:
 
 ```bash

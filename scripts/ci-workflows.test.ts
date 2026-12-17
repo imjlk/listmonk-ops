@@ -819,19 +819,23 @@ test("diagnostic and intermediate artifacts have bounded retention", () => {
 	);
 });
 
+/** An image reference pinned to an explicit tag, optionally with a digest. */
+const PINNED_IMAGE = /^[^\s:@]+:\w[\w.-]*(@sha256:[a-f0-9]{64})?$/;
+
 test("the local stack pins every service image to an explicit tag", () => {
 	// Renovate does not manage docker-compose.yml, so a floating tag would
-	// silently change the CI integration stack.
+	// silently change the CI integration stack. An image may come from an
+	// environment variable only through a pinned `${VAR:-default}`.
 	const compose = Bun.YAML.parse(read("docker-compose.yml")) as {
 		services: Record<string, { image?: unknown }>;
 	};
 	const services = Object.entries(compose.services);
 	expect(services.length).toBeGreaterThan(0);
 	for (const [name, service] of services) {
-		expect(service.image, name).toMatch(
-			/^[^\s:@]+:\w[\w.-]*(@sha256:[a-f0-9]{64})?$/,
-		);
-		expect(service.image, name).not.toMatch(/:latest$/);
+		const image = String(service.image);
+		const pinned = /^\$\{[A-Z][A-Z0-9_]*:-([^}]*)\}$/.exec(image)?.[1] ?? image;
+		expect(pinned, name).toMatch(PINNED_IMAGE);
+		expect(pinned, name).not.toMatch(/:latest(@|$)/);
 	}
 });
 

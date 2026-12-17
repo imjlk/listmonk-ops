@@ -281,6 +281,13 @@ docker compose up -d
 bun run stack:bootstrap-auth  # API user + token in /tmp/listmonk-ops-api-token
 ```
 
+To run another pinned Listmonk release, export `LISTMONK_IMAGE` (for example
+`listmonk/listmonk:v7.0.0-beta.3`) before these commands: `docker compose`
+starts that image, and `stack:bootstrap-auth` expects the release its tag
+names (set `LISTMONK_EXPECTED_VERSION` when the tag names none). Listmonk
+migrates the database when it starts and has no downgrade, so run
+`docker compose down -v` before going back to an older image.
+
 Optional checks:
 
 ```bash

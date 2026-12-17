@@ -19,7 +19,10 @@ services:
       - listmonk
 
   listmonk:
-    image: listmonk/listmonk:v6.2.0
+    # LISTMONK_IMAGE selects another pinned release; stack:bootstrap-auth then
+    # expects the version in its tag. Every start runs --upgrade, so a newer
+    # image migrates an existing database volume for good.
+    image: ${LISTMONK_IMAGE:-listmonk/listmonk:v6.2.0}
     container_name: ${LISTMONK_CONTAINER_NAME:-listmonk}
     depends_on:
       db:
