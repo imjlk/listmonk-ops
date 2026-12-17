@@ -140,7 +140,7 @@ async function deleteMediaIfPresent(mediaId: number | undefined): Promise<void> 
 
 describe("Media CLI and MCP parity", () => {
 
-	const { client, utils } = createMCPTestSuite();
+	const { client, utils, fixtures } = createMCPTestSuite();
 
 	test("should replay a CLI-keyed upload through MCP", async () => {
 		const filename = `${buildTestName("media-cross")}.gif`;
@@ -183,6 +183,7 @@ describe("Media CLI and MCP parity", () => {
 			const cliEnvelope = JSON.parse(
 				envelopeStart >= 0 ? stdout.slice(envelopeStart) : "{}",
 			) as { created?: boolean; media?: { id?: number } };
+			fixtures.track("media", cliEnvelope.media?.id);
 			expect(cliEnvelope.created).toBe(true);
 			expect(cliEnvelope.media?.id).toBeGreaterThan(0);
 
@@ -222,6 +223,7 @@ describe("Media CLI and MCP parity", () => {
 			await client.callTool("listmonk_upload_media", request),
 			"Failed to run the first keyed media upload",
 		);
+		fixtures.track("media", first.media?.id);
 		expect(first.created).toBe(true);
 		expect(first.media?.id).toBeGreaterThan(0);
 

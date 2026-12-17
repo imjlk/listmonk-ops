@@ -3,7 +3,7 @@ import { createMCPTestSuite } from "../mcp-helper.js";
 import { buildTestName } from "../setup.js";
 
 describe("Lists MCP Tools", () => {
-	const { client, utils } = createMCPTestSuite();
+	const { client, utils, fixtures } = createMCPTestSuite();
 	let testListId: number;
 
 	test("should list all lists", async () => {
@@ -36,14 +36,13 @@ describe("Lists MCP Tools", () => {
 			list?: { id?: number; name?: string; type?: string; optin?: string };
 			created?: boolean;
 		}>(result, "Failed to create list");
+		testListId = fixtures.track("list", output.list?.id);
 
 		expect(output.created).toBe(true);
 		expect(output.list).toHaveProperty("id");
 		expect(output.list?.name).toBe(listName);
 		expect(output.list?.type).toBe("private");
 		expect(output.list?.optin).toBe("single");
-
-		testListId = output.list?.id ?? 0;
 	});
 
 	test("should replay an identical keyed create without duplicating", async () => {
@@ -64,6 +63,7 @@ describe("Lists MCP Tools", () => {
 			await client.callTool("listmonk_create_list", request),
 			"Failed to run the first keyed create",
 		);
+		fixtures.track("list", first.list?.id);
 		expect(first.created).toBe(true);
 		expect(first.list?.id).toBeGreaterThan(0);
 
@@ -149,6 +149,7 @@ describe("Lists MCP Tools", () => {
 		});
 
 		utils.assertSuccess(result, "Failed to delete list");
+		fixtures.release("list", testListId);
 
 		// Just verify the delete operation succeeded - no need to test error message format
 		expect(result.isError).toBeFalsy();

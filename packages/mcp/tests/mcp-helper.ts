@@ -1,6 +1,12 @@
 import { createListmonkMCPServer } from "../src/server.js";
 import type { CallToolRequest, CallToolResult } from "../src/types/mcp.js";
-import { buildTestEmail, buildTestName, TEST_CONFIG } from "./setup.js";
+import {
+	buildTestEmail,
+	buildTestName,
+	createTestClient,
+	TEST_CONFIG,
+} from "./setup.js";
+import { type FixtureTracker, trackFixtures } from "./support/fixtures.js";
 import { textContent } from "./support/tool-result.js";
 
 const MCP_TEST_VERBOSE = process.env.MCP_TEST_VERBOSE === "1";
@@ -82,10 +88,14 @@ export class MCPTestClient {
 }
 
 /**
- * Test utilities for MCP operations
+ * Test utilities for MCP operations. The fixtures that the create helpers
+ * make are tracked for deletion.
  */
 export class MCPTestUtils {
-	constructor(private client: MCPTestClient) {}
+	constructor(
+		private client: MCPTestClient,
+		private fixtures: FixtureTracker,
+	) {}
 
 	/**
 	 * Assert that a tool call was successful
@@ -140,7 +150,9 @@ export class MCPTestUtils {
 			list?: unknown;
 		};
 		// The create result wraps the list record with a created flag.
-		return (output.list ?? output) as Record<string, unknown>;
+		const list = (output.list ?? output) as Record<string, unknown>;
+		this.fixtures.track("list", list.id);
+		return list;
 	}
 
 	/**
@@ -159,7 +171,9 @@ export class MCPTestUtils {
 			subscriber?: unknown;
 		};
 		// The create result wraps the subscriber record with a created flag.
-		return (output.subscriber ?? output) as Record<string, unknown>;
+		const subscriber = (output.subscriber ?? output) as Record<string, unknown>;
+		this.fixtures.track("subscriber", subscriber.id);
+		return subscriber;
 	}
 
 	/**
@@ -180,7 +194,9 @@ export class MCPTestUtils {
 			template?: unknown;
 		};
 		// The create result wraps the template record with a created flag.
-		return (output.template ?? output) as Record<string, unknown>;
+		const template = (output.template ?? output) as Record<string, unknown>;
+		this.fixtures.track("template", template.id);
+		return template;
 	}
 
 	/**
@@ -205,11 +221,14 @@ export class MCPTestUtils {
 }
 
 /**
- * Create a test client and utils
+ * Create a test client and utils. The fixtures that the utils create, and
+ * those a test passes to `fixtures.track`, are deleted after the tests of the
+ * describe block (or file) that calls this.
  */
 export function createMCPTestSuite() {
 	const client = new MCPTestClient();
-	const utils = new MCPTestUtils(client);
+	const fixtures = trackFixtures(createTestClient());
+	const utils = new MCPTestUtils(client, fixtures);
 
-	return { client, utils };
+	return { client, utils, fixtures };
 }

@@ -3,7 +3,7 @@ import { createMCPTestSuite } from "../mcp-helper.js";
 import { buildTestEmail, buildTestName } from "../setup.js";
 
 describe("Campaigns MCP Tools", () => {
-	const { client, utils } = createMCPTestSuite();
+	const { client, utils, fixtures } = createMCPTestSuite();
 	let testCampaignId: number;
 	let testListId: number;
 	let testTemplateId: number;
@@ -77,14 +77,13 @@ describe("Campaigns MCP Tools", () => {
 			};
 			created?: boolean;
 		}>(result, "Failed to create campaign");
+		testCampaignId = fixtures.track("campaign", createdCampaign.campaign?.id);
 
 		expect(createdCampaign.created).toBe(true);
 		expect(createdCampaign.campaign).toHaveProperty("id");
 		expect(createdCampaign.campaign?.name).toBe(campaignName);
 		expect(createdCampaign.campaign?.subject).toBe("Test Campaign Subject");
 		expect(createdCampaign.campaign?.status).toBe("draft");
-
-		testCampaignId = createdCampaign.campaign?.id ?? 0;
 	});
 
 	test("should get a specific campaign by ID", async () => {
@@ -102,7 +101,7 @@ describe("Campaigns MCP Tools", () => {
 		const createdCampaign = utils.assertSuccess<{ campaign?: { id?: number } }>(
 			createResult,
 		);
-		testCampaignId = createdCampaign.campaign?.id ?? 0;
+		testCampaignId = fixtures.track("campaign", createdCampaign.campaign?.id);
 		expect(testCampaignId).toBeGreaterThan(0);
 
 		// Then get it by ID
@@ -134,7 +133,7 @@ describe("Campaigns MCP Tools", () => {
 			}),
 			"Failed to create the clone source",
 		);
-		const sourceId = sourceCreate.campaign?.id ?? 0;
+		const sourceId = fixtures.track("campaign", sourceCreate.campaign?.id);
 		expect(sourceId).toBeGreaterThan(0);
 		const cloneName = buildTestName("keyed-clone");
 		const idempotencyKey = `e2e:${cloneName}`;
@@ -151,6 +150,7 @@ describe("Campaigns MCP Tools", () => {
 			await client.callTool("listmonk_clone_campaign", request),
 			"Failed to run the first keyed clone",
 		);
+		fixtures.track("campaign", first.campaign?.id);
 		expect(first.created).toBe(true);
 		expect(first.campaign?.id).toBeGreaterThan(0);
 		expect(first.campaign?.id).not.toBe(sourceId);
@@ -171,16 +171,6 @@ describe("Campaigns MCP Tools", () => {
 			name: `${cloneName}-conflict`,
 		});
 		utils.assertError(conflicting, "different create request");
-
-		// Clean up the clone and the source.
-		await client.callTool("listmonk_delete_campaign", {
-			id: String(first.campaign?.id),
-			confirm: true,
-		});
-		await client.callTool("listmonk_delete_campaign", {
-			id: String(sourceId),
-			confirm: true,
-		});
 	});
 
 	test("should replay an identical keyed create without duplicating", async () => {
@@ -203,6 +193,7 @@ describe("Campaigns MCP Tools", () => {
 			await client.callTool("listmonk_create_campaign", request),
 			"Failed to run the first keyed campaign create",
 		);
+		testCampaignId = fixtures.track("campaign", first.campaign?.id);
 		expect(first.created).toBe(true);
 		expect(first.campaign?.id).toBeGreaterThan(0);
 
@@ -222,8 +213,6 @@ describe("Campaigns MCP Tools", () => {
 			name: `${campaignName}-conflict`,
 		});
 		utils.assertError(conflicting, "different create request");
-
-		testCampaignId = first.campaign?.id ?? 0;
 	});
 
 	test("should send test campaign", async () => {
@@ -240,7 +229,10 @@ describe("Campaigns MCP Tools", () => {
 			const createdCampaign = utils.assertSuccess<{
 				campaign?: { id?: number };
 			}>(createResult);
-			testCampaignId = createdCampaign.campaign?.id ?? 0;
+			testCampaignId = fixtures.track(
+				"campaign",
+				createdCampaign.campaign?.id,
+			);
 			expect(testCampaignId).toBeGreaterThan(0);
 
 			const testEmail = buildTestEmail("campaign-test");
@@ -253,7 +245,13 @@ describe("Campaigns MCP Tools", () => {
 					lists: [testListId],
 				},
 			);
-			utils.assertSuccess(subscriberResult, "Failed to create test subscriber");
+			fixtures.track(
+				"subscriber",
+				utils.assertSuccess<{ subscriber?: { id?: number } }>(
+					subscriberResult,
+					"Failed to create test subscriber",
+				).subscriber?.id,
+			);
 
 			// Send test email through the shared operation contract
 		const result = await client.callTool("listmonk_test_campaign", {
@@ -278,7 +276,7 @@ describe("Campaigns MCP Tools", () => {
 		const createdCampaign = utils.assertSuccess<{ campaign?: { id?: number } }>(
 			createResult,
 		);
-		testCampaignId = createdCampaign.campaign?.id ?? 0;
+		testCampaignId = fixtures.track("campaign", createdCampaign.campaign?.id);
 		expect(testCampaignId).toBeGreaterThan(0);
 
 		// Delete it
@@ -288,6 +286,7 @@ describe("Campaigns MCP Tools", () => {
 		});
 
 		utils.assertSuccess(result, "Failed to delete campaign");
+		fixtures.release("campaign", testCampaignId);
 
 		// Verify it's gone
 		const getResult = await client.callTool("listmonk_get_campaign", {
