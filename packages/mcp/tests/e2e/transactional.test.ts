@@ -27,7 +27,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 describe("Transactional MCP Tool", () => {
-	const { client, utils } = createMCPTestSuite();
+	const { client, utils, fixtures } = createMCPTestSuite();
 
 	test("CLI and MCP inspect one record and require confirmation for operator reconciliation", async () => {
 		const key = buildTestName("reconcile");
@@ -100,6 +100,7 @@ describe("Transactional MCP Tool", () => {
 			"Failed to create transactional template",
 		).template as { id: number };
 		expect(template?.id).toBeDefined();
+		fixtures.track("template", template.id);
 
 		const sendResult = await client.callTool("listmonk_send_transactional", {
 			template_id: template.id,
@@ -161,6 +162,7 @@ describe("Transactional MCP Tool", () => {
 			"Failed to create external transactional template",
 		).template as { id: number };
 		expect(template?.id).toBeDefined();
+		fixtures.track("template", template.id);
 		try {
 			if (!TEST_CONFIG.apiToken) {
 				throw new Error("External SDK smoke requires a Listmonk API token");
@@ -221,6 +223,7 @@ describe("Transactional MCP Tool", () => {
 				deleteResult,
 				"Failed to delete external transactional template",
 			);
+			fixtures.release("template", template.id);
 		}
 	});
 
@@ -247,6 +250,7 @@ describe("Transactional MCP Tool", () => {
 			"Failed to create transactional idempotency template",
 		).template as { id: number };
 		expect(template?.id).toBeDefined();
+		fixtures.track("template", template.id);
 
 		const payload = {
 			template_id: template.id,

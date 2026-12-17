@@ -9,9 +9,11 @@ import { findMailpitMessages } from "./mailpit";
 import {
 	buildTestEmail,
 	buildTestName,
+	createTestClient,
 	MCP_TEST_TRANSACTIONAL_STORE_PATH,
 	TEST_CONFIG,
 } from "../setup";
+import { trackFixtures } from "../support/fixtures";
 import { textContent } from "../support/tool-result";
 
 const directory = await mkdtemp(
@@ -109,6 +111,8 @@ afterAll(async () => {
 });
 
 describe("Sequence CLI and MCP parity", () => {
+	const fixtures = trackFixtures(createTestClient);
+
 	test("shares durable state and delivers one message through Mailpit", async () => {
 		const recipient = buildTestEmail("sequence");
 		const subject = buildTestName("sequence-subject");
@@ -140,6 +144,7 @@ describe("Sequence CLI and MCP parity", () => {
 			}),
 		);
 		const subscriber = subscriberCreate.subscriber;
+		fixtures.track("subscriber", subscriber.id);
 		const template = parseMcpResult<{ template?: { id?: number } }>(
 			await request("listmonk_create_template", {
 				name: buildTestName("sequence-template"),
@@ -148,6 +153,7 @@ describe("Sequence CLI and MCP parity", () => {
 				body: "<p>Sequence parity delivery.</p>",
 			}),
 		).template as { id: number };
+		fixtures.track("template", template.id);
 
 		const created = parseCliResult<{
 			sequence: { id: string; current_revision: number };

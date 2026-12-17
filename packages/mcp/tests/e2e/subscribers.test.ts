@@ -4,7 +4,7 @@ import { buildTestEmail, buildTestName, isManagedTestEmail } from "../setup.js";
 import { expectTextContent } from "../support/tool-result.js";
 
 describe("Subscribers MCP Tools", () => {
-	const { client, utils } = createMCPTestSuite();
+	const { client, utils, fixtures } = createMCPTestSuite();
 	let testSubscriberId: number;
 	let testListId: number;
 
@@ -61,8 +61,10 @@ describe("Subscribers MCP Tools", () => {
 			lists: [testListId],
 		});
 
-		const createdSubscriber = utils.assertSuccess(createResult);
-		testSubscriberId = (createdSubscriber as { id: number }).id;
+		const created = utils.assertSuccess<{ subscriber?: { id?: number } }>(
+			createResult,
+		);
+		testSubscriberId = fixtures.track("subscriber", created.subscriber?.id);
 
 		// Test the search functionality - just verify it doesn't crash
 			const result = await client.callTool("listmonk_get_subscribers", {
@@ -101,14 +103,13 @@ describe("Subscribers MCP Tools", () => {
 			created: boolean;
 		}>(result, "Failed to create subscriber");
 		const createdSubscriber = created.subscriber;
+		testSubscriberId = fixtures.track("subscriber", createdSubscriber.id);
 
 		expect(created.created).toBe(true);
 		expect(createdSubscriber).toHaveProperty("id");
 		expect(createdSubscriber.email).toBe(email);
 		expect(createdSubscriber.name).toBe(name);
 		expect(createdSubscriber.status).toBe("enabled");
-
-		testSubscriberId = createdSubscriber.id as number;
 		expect(isManagedTestEmail(createdSubscriber.email)).toBe(true);
 	});
 
@@ -165,6 +166,7 @@ describe("Subscribers MCP Tools", () => {
 		});
 
 		utils.assertSuccess(result, "Failed to delete subscriber");
+		fixtures.release("subscriber", testSubscriberId);
 
 		// Just verify the delete operation succeeded
 		expect(result.isError).toBeFalsy();
@@ -208,11 +210,13 @@ describe("Subscribers MCP Tools", () => {
 			name: "First User",
 		});
 
-		const firstSubscriber = utils.assertSuccess(
-			result1,
-			"Failed to create first subscriber",
+		const firstSubscriber = utils.assertSuccess<{
+			subscriber?: { id?: number };
+		}>(result1, "Failed to create first subscriber");
+		testSubscriberId = fixtures.track(
+			"subscriber",
+			firstSubscriber.subscriber?.id,
 		);
-		testSubscriberId = (firstSubscriber as { id: number }).id;
 
 		// Try to create second subscriber with same email
 		const result2 = await client.callTool("listmonk_create_subscriber", {

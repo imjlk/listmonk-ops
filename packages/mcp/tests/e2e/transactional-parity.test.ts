@@ -129,7 +129,7 @@ function parseCliSentOutput(result: CliResult): {
 }
 
 describe("Transactional CLI and MCP parity", () => {
-	const { client, utils } = createMCPTestSuite();
+	const { client, utils, fixtures } = createMCPTestSuite();
 
 	test("uses the legacy password when the E2E token is unavailable", () => {
 		expect(
@@ -180,6 +180,7 @@ describe("Transactional CLI and MCP parity", () => {
 			"Failed to create transactional parity template",
 		).template as { id: number };
 		expect(template?.id).toBeDefined();
+		fixtures.track("template", template.id);
 
 		const cliSent = parseCliSentOutput(
 			runCliTransactionalSend({
