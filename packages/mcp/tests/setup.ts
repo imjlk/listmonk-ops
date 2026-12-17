@@ -11,11 +11,19 @@ import {
 	createIsolatedListmonkEnvironment,
 	isLoopbackListmonkUrl,
 } from "./local-target.js";
+import { expectData } from "./support/api-result.js";
+import {
+	deleteFixture,
+	errorMessage,
+	FIXTURE_DELETE_ORDER,
+	type FixtureKind,
+} from "./support/fixtures.js";
 
 const TESTS_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(TESTS_DIR, "../../..");
 const TEST_ENV_PATH = resolve(TESTS_DIR, ".env.test");
 const TEST_ENV_LOCAL_PATH = resolve(TESTS_DIR, ".env.test.local");
+// Rows per request of the cleanup sweep, which reads every page.
 const CLEANUP_PAGE_SIZE = 200;
 const LOCAL_TOKEN_PATH =
 	process.env.LISTMONK_TEST_TOKEN_FILE || "/tmp/listmonk-ops-api-token";
@@ -98,23 +106,6 @@ function readEnvValue(...keys: string[]): string | undefined {
 	}
 
 	return undefined;
-}
-
-function formatError(error: unknown): string {
-	if (error instanceof Error) {
-		return error.message;
-	}
-	if (error && typeof error === "object" && "message" in error) {
-		return String(error.message);
-	}
-	return String(error);
-}
-
-function hasResponseError<T>(response: {
-	data?: T;
-	error?: unknown;
-}): response is { data?: T; error: unknown } {
-	return "error" in response && response.error !== undefined;
 }
 
 function createResourceSlug(label: string): string {
@@ -266,131 +257,161 @@ export async function waitForListmonk(maxRetries = 30) {
 	return false;
 }
 
-// Clean up test data
-export async function cleanupTestData() {
+// Listmonk reads the subscriber `query` parameter as an SQL expression, so the
+// sweep reads only subscribers whose address holds the managed prefix. The
+// prefix has no LIKE wildcard (`%` or `_`).
+const MANAGED_SUBSCRIBER_QUERY = `subscribers.email LIKE '%${TEST_RESOURCE_PREFIX}-%'`;
+
+type ManagedFixture = { id: number; label: string };
+
+type PageResult<T> =
+	| { data: { results: T[]; total: number } }
+	| { error: unknown };
+
+// Read a paginated collection to its last page before anything is deleted,
+// so that a delete cannot shift a later page.
+async function readAllPages<T>(
+	collection: string,
+	readPage: (page: number) => Promise<PageResult<T>>,
+): Promise<T[]> {
+	const items: T[] = [];
+	for (let page = 1; ; page += 1) {
+		const { results, total } = expectData(
+			await readPage(page),
+			`Reading ${collection} page ${page}`,
+		);
+		items.push(...results);
+		if (results.length === 0 || items.length >= total) {
+			return items;
+		}
+	}
+}
+
+function managedFixtures<T extends { id?: number }>(
+	items: readonly T[],
+	labelOf: (item: T) => string | undefined,
+	isManaged: (label: string) => boolean,
+): ManagedFixture[] {
+	return items.flatMap((item) => {
+		const label = labelOf(item);
+		return typeof item.id === "number" &&
+			label !== undefined &&
+			isManaged(label)
+			? [{ id: item.id, label }]
+			: [];
+	});
+}
+
+async function readManagedFixtures(
+	client: ReturnType<typeof createTestClient>,
+	kind: FixtureKind,
+): Promise<ManagedFixture[]> {
+	switch (kind) {
+		case "campaign":
+			return managedFixtures(
+				await readAllPages("campaigns", (page) =>
+					client.campaign.list({
+						query: { page, per_page: CLEANUP_PAGE_SIZE },
+					}),
+				),
+				(campaign) => campaign.name,
+				isManagedTestName,
+			);
+		case "subscriber":
+			return managedFixtures(
+				await readAllPages("subscribers", (page) =>
+					client.subscriber.list({
+						query: {
+							page,
+							per_page: CLEANUP_PAGE_SIZE,
+							query: MANAGED_SUBSCRIBER_QUERY,
+						},
+					}),
+				),
+				(subscriber) => subscriber.email,
+				isManagedTestEmail,
+			);
+		case "list":
+			return managedFixtures(
+				await readAllPages("lists", (page) =>
+					client.list.list({ query: { page, per_page: CLEANUP_PAGE_SIZE } }),
+				),
+				(list) => list.name,
+				isManagedTestName,
+			);
+		case "template":
+			// Listmonk returns every template in one unpaginated response and
+			// reads no paging parameters for them.
+			return managedFixtures(
+				expectData(await client.template.list(), "Reading templates").results,
+				(template) => template.name,
+				isManagedTestName,
+			);
+		case "media":
+			// Listmonk narrows media to filenames holding the managed prefix.
+			return managedFixtures(
+				await readAllPages("media", (page) =>
+					client.media.list({
+						query: {
+							page,
+							per_page: CLEANUP_PAGE_SIZE,
+							query: TEST_RESOURCE_PREFIX,
+						},
+					}),
+				),
+				(mediaFile) => mediaFile.filename,
+				isManagedTestName,
+			);
+	}
+}
+
+/**
+ * Delete every managed (`lmops-e2e-` prefixed) fixture on the stack.
+ * Best-effort but visible: a collection that cannot be read or a fixture that
+ * cannot be deleted is reported with `console.warn`, and the sweep goes on.
+ */
+export async function cleanupTestData(): Promise<void> {
 	if (!isLoopbackListmonkUrl(TEST_CONFIG.baseUrl) && !allowRemoteE2E) {
 		console.warn("⚠️ Skipping cleanup for non-local MCP E2E target");
 		return;
 	}
 
 	const client = createTestClient();
-
-	try {
-		// Clean up tagged test campaigns.
-		const campaigns = await client.campaign.list({
-			query: { page: 1, per_page: CLEANUP_PAGE_SIZE },
-		});
-		if (hasResponseError(campaigns)) {
-			throw new Error(formatError(campaigns.error));
+	const removed: string[] = [];
+	for (const kind of FIXTURE_DELETE_ORDER) {
+		let fixtures: ManagedFixture[];
+		try {
+			fixtures = await readManagedFixtures(client, kind);
+		} catch (error) {
+			console.warn(
+				`⚠️ Could not read managed E2E ${kind} fixtures: ${errorMessage(error)}`,
+			);
+			continue;
 		}
-		if (campaigns.data?.results) {
-			for (const campaign of campaigns.data.results) {
-				if (
-					isManagedTestName(campaign.name) &&
-					typeof campaign.id === "number"
-				) {
-					try {
-						await client.campaign.delete({ path: { id: campaign.id } });
-					} catch {
-						// Ignore errors when cleaning up
-					}
-				}
+		let deleted = 0;
+		for (const fixture of fixtures) {
+			try {
+				await deleteFixture(client, kind, fixture.id);
+				deleted += 1;
+			} catch (error) {
+				console.warn(
+					`⚠️ E2E ${kind} ${fixture.id} (${fixture.label}) was not cleaned up: ${errorMessage(error)}`,
+				);
 			}
 		}
-
-		// Clean up tagged test lists.
-		const lists = await client.list.list({
-			query: { page: 1, per_page: CLEANUP_PAGE_SIZE },
-		});
-		if (hasResponseError(lists)) {
-			throw new Error(formatError(lists.error));
+		if (deleted > 0) {
+			removed.push(`${deleted} ${kind}`);
 		}
-		if (lists.data?.results) {
-			for (const list of lists.data.results) {
-				if (isManagedTestName(list.name) && typeof list.id === "number") {
-					try {
-						await client.list.delete({ path: { list_id: list.id } });
-					} catch {
-						// Ignore errors when cleaning up
-					}
-				}
-			}
-		}
-
-		// Clean up tagged test subscribers.
-		const subscribers = await client.subscriber.list({
-			query: { page: 1, per_page: CLEANUP_PAGE_SIZE },
-		});
-		if (hasResponseError(subscribers)) {
-			throw new Error(formatError(subscribers.error));
-		}
-		if (subscribers.data?.results) {
-			for (const subscriber of subscribers.data.results) {
-				if (
-					isManagedTestEmail(subscriber.email) &&
-					typeof subscriber.id === "number"
-				) {
-					try {
-						await client.subscriber.delete({ path: { id: subscriber.id } });
-					} catch {
-						// Ignore errors when cleaning up
-					}
-				}
-			}
-		}
-
-		// Clean up tagged test templates. Listmonk returns every template in one
-		// unpaginated response and reads no paging parameters for them.
-		const templates = await client.template.list();
-		if (hasResponseError(templates)) {
-			throw new Error(formatError(templates.error));
-		}
-		if (templates.data?.results) {
-			for (const template of templates.data.results) {
-				if (
-					isManagedTestName(template.name) &&
-					typeof template.id === "number"
-				) {
-					try {
-						await client.template.delete({ path: { id: template.id } });
-					} catch {
-						// Ignore errors when cleaning up
-					}
-				}
-			}
-		}
-
-		// Clean up tagged media fixtures. Media is paginated (20 per page by
-		// default), so narrow to the managed filename prefix and read one
-		// bounded page like the other collections.
-		const media = await client.media.list({
-			query: {
-				page: 1,
-				per_page: CLEANUP_PAGE_SIZE,
-				query: TEST_RESOURCE_PREFIX,
-			},
-		});
-		if (hasResponseError(media)) {
-			throw new Error(formatError(media.error));
-		}
-		for (const mediaFile of media.data?.results ?? []) {
-			if (
-				isManagedTestName(mediaFile.filename) &&
-				typeof mediaFile.id === "number"
-			) {
-				try {
-					await client.media.deleteById({ path: { id: mediaFile.id } });
-				} catch {
-					// Ignore errors when cleaning up.
-				}
-			}
-		}
-	} catch {
-		console.warn("⚠️ Some cleanup operations failed, continuing...");
+	}
+	if (removed.length > 0) {
+		console.log(`🧹 Removed managed E2E fixtures: ${removed.join(", ")}`);
 	}
 }
 
-// Setup and teardown for all tests
+// Bun attaches hooks that an imported module registers at module scope to the
+// first test file that imports it, so these run around that file only. Their
+// sweep removes what an interrupted earlier run left behind; every file
+// deletes the fixtures it creates itself (support/fixtures.ts).
 beforeAll(async () => {
 	console.log("🚀 Setting up E2E tests...");
 	const ready = await waitForListmonk();
