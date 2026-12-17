@@ -299,7 +299,10 @@ type CampaignUpdateBody = NonNullable<
 	Parameters<ListmonkClient["campaign"]["update"]>[0]["body"]
 >;
 type CampaignArchiveEcho = NonNullable<
-	Awaited<ReturnType<ListmonkClient["campaign"]["updateArchive"]>>["data"]
+	Extract<
+		Awaited<ReturnType<ListmonkClient["campaign"]["updateArchive"]>>,
+		{ data: unknown }
+	>["data"]
 >;
 type CampaignListOptions = Parameters<
 	ListmonkClient["campaign"]["list"]
@@ -520,7 +523,7 @@ async function createCampaignUnkeyed(
 	name: string,
 ): Promise<CampaignCreateResult> {
 	const response = await client.campaign.create({ body });
-	if ("error" in response && response.error !== undefined) {
+	if ("error" in response) {
 		throw new Error(
 			`Failed to create campaign: ${toResourceErrorMessage(response.error)}`,
 		);
@@ -605,7 +608,7 @@ export async function createCampaign(
 					},
 				};
 			}
-			if ("error" in response && response.error !== undefined) {
+			if ("error" in response) {
 				return {
 					failure: {
 						error: new Error(
@@ -1416,7 +1419,7 @@ async function issueCloneCreate(
 			failure: { error, definitive: isDefinitivePreDispatchError(error) },
 		};
 	}
-	if ("error" in createResponse && createResponse.error !== undefined) {
+	if ("error" in createResponse) {
 		return {
 			failure: {
 				error: new Error(
@@ -1465,7 +1468,7 @@ async function cloneCampaignUnkeyed(
 	const preExistingIds = await collectCampaignIdsByName(ctx.client, input.name);
 	const body = await buildCloneCreateBody(ctx.client, input);
 	const createResponse = await ctx.client.campaign.create({ body });
-	if ("error" in createResponse && createResponse.error !== undefined) {
+	if ("error" in createResponse) {
 		throw new Error(
 			`Failed to clone campaign: ${toResourceErrorMessage(createResponse.error)}`,
 		);

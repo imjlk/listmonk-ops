@@ -1,10 +1,10 @@
 import type { ListmonkClient, Subscriber } from "@listmonk-ops/openapi";
 import { describe, expect, mock, test } from "bun:test";
 import {
+	errorResponse,
 	listResponse,
 	okResponse,
 	responseWithoutData,
-	undeclaredErrorResponse,
 	unnormalizedListResponse,
 } from "./helpers/listmonk-responses";
 import {
@@ -589,7 +589,7 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("declines replays with unsubscribed memberships and tolerates bigint attributes", async () => {
-		const conflictResponse = undeclaredErrorResponse(
+		const conflictResponse = errorResponse(
 			{ message: "E-mail already exists." },
 			409,
 		);
@@ -640,7 +640,7 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("does not replay when the request carries unverifiable effects", async () => {
-		const conflictResponse = undeclaredErrorResponse(
+		const conflictResponse = errorResponse(
 			{ message: "E-mail already exists." },
 			409,
 		);
@@ -676,7 +676,7 @@ describe("shared CRUD resource operations", () => {
 	});
 
 	test("replays an identical subscriber create through its email conflict", async () => {
-		const conflictResponse = undeclaredErrorResponse(
+		const conflictResponse = errorResponse(
 			{ message: "E-mail already exists." },
 			409,
 		);
@@ -1916,7 +1916,7 @@ describe("shared CRUD resource operations", () => {
 	test("replays a nameless create against the name Listmonk derived", async () => {
 		const createSubscriber = mock<SubscriberClient["subscriber"]["create"]>(
 			async () =>
-				undeclaredErrorResponse({ message: "E-mail already exists." }, 409),
+				errorResponse({ message: "E-mail already exists." }, 409),
 		);
 		const listSubscribers = mock<SubscriberClient["subscriber"]["list"]>(
 			async () =>
@@ -1943,7 +1943,7 @@ describe("shared CRUD resource operations", () => {
 	test("declines a nameless replay when the stored name is not the derived one", async () => {
 		const createSubscriber = mock<SubscriberClient["subscriber"]["create"]>(
 			async () =>
-				undeclaredErrorResponse({ message: "E-mail already exists." }, 409),
+				errorResponse({ message: "E-mail already exists." }, 409),
 		);
 		const listSubscribers = mock<SubscriberClient["subscriber"]["list"]>(
 			async () =>

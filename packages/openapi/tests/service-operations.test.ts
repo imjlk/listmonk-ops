@@ -4,6 +4,7 @@ import {
 	createBounceOperations,
 	createSettingsOperations,
 } from "../src/client/service-operations";
+import { successData } from "./support/results";
 
 describe("Service operation factories", () => {
 	let server: ReturnType<typeof Bun.serve>;
@@ -36,7 +37,8 @@ describe("Service operation factories", () => {
 					url.pathname === "/api/settings/smtp/test"
 				) {
 					settingsTestSmtpRequests += 1;
-					return Response.json({ data: true });
+					// Listmonk 6.2 answers with the server's log lines.
+					return Response.json({ data: ["smtp test accepted"] });
 				}
 
 				return new Response("Not Found", { status: 404 });
@@ -142,7 +144,7 @@ describe("Service operation factories", () => {
 				note: "Include the literal [redacted] marker in this documentation example",
 			},
 		});
-		expect(updated.data).toBe(true);
+		expect(successData(updated)).toBe(true);
 		expect(settingsUpdateRequests).toBe(1);
 		const cssUpdated = await settings.update({
 			body: {
@@ -154,7 +156,7 @@ describe("Service operation factories", () => {
 				},
 			},
 		});
-		expect(cssUpdated.data).toBe(true);
+		expect(successData(cssUpdated)).toBe(true);
 		expect(settingsUpdateRequests).toBe(2);
 
 		// A body JSON cannot serialize passes the guard and fails in the
@@ -162,7 +164,6 @@ describe("Service operation factories", () => {
 		const cyclicBody: Record<string, unknown> = { "app.site_name": "Lists" };
 		cyclicBody.self = cyclicBody;
 		const cyclicUpdate = await settings.update({ body: cyclicBody });
-		// FlattenedResponse<boolean> omits the runtime error envelope.
 		expect("error" in cyclicUpdate).toBe(true);
 		if ("error" in cyclicUpdate) {
 			expect(cyclicUpdate.error).toBeDefined();
@@ -188,7 +189,7 @@ describe("Service operation factories", () => {
 		const tested = await settings.testSmtp({
 			body: { email: "ops@example.com", server: { password: "replacement-secret" } },
 		});
-		expect(tested.data).toBe(true);
+		expect(successData(tested)).toEqual(["smtp test accepted"]);
 		expect(settingsTestSmtpRequests).toBe(1);
 	});
 

@@ -562,7 +562,7 @@ async function createTemplateUnkeyed(
 	name: string,
 ): Promise<TemplateCreateResult> {
 	const response = await client.template.create({ body });
-	if ("error" in response && response.error !== undefined) {
+	if ("error" in response) {
 		throw new Error(
 			`Failed to create template: ${toResourceErrorMessage(response.error)}`,
 		);
@@ -647,7 +647,7 @@ export async function createTemplate(
 					},
 				};
 			}
-			if ("error" in response && response.error !== undefined) {
+			if ("error" in response) {
 				return {
 					failure: {
 						error: new Error(

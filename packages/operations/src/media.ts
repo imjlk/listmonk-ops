@@ -625,7 +625,7 @@ export async function uploadMediaFile(
 					},
 				};
 			}
-			if ("error" in response && response.error !== undefined) {
+			if ("error" in response) {
 				return {
 					failure: {
 						error: new Error(

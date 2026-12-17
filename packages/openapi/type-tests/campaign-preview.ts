@@ -13,6 +13,9 @@ export async function campaignPreviewContract(client: ListmonkClient) {
 		path: { id: 1 },
 		body: { body: "Hi", content_type: "plain" },
 	});
+	if ("error" in preview || "error" in text) {
+		return [];
+	}
 	const rendered: string[] = [preview.data, text.data];
 
 	const unknownFormat = {

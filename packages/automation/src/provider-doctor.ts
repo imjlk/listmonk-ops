@@ -1108,16 +1108,11 @@ function bounceItems(
 	return results as ReadonlyArray<Readonly<Record<string, unknown>>>;
 }
 
-function throwOnListmonkResponseError(
-	result: unknown,
+function throwOnListmonkResponseError<T>(
+	result: T,
 	operation: string,
-): void {
-	if (
-		typeof result === "object" &&
-		result !== null &&
-		"error" in result &&
-		(result as { error?: unknown }).error !== undefined
-	) {
+): asserts result is Exclude<T, { error: unknown }> {
+	if (typeof result === "object" && result !== null && "error" in result) {
 		throw new Error(
 			`${operation} failed. Verify Listmonk credentials and API availability.`,
 		);

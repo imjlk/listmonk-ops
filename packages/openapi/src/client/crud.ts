@@ -1,7 +1,6 @@
 import type { createClient } from "../../generated/client";
 import {
 	type CrudResult,
-	type FlattenedResponse,
 	type ListResult,
 	normalizeListResult,
 	transformResponse,
@@ -15,11 +14,11 @@ export interface CrudOperations<
 	GetByIdData,
 	DeleteData,
 > {
-	create(options: CreateData): Promise<FlattenedResponse<T>>;
+	create(options: CreateData): Promise<CrudResult<T>>;
 	list(options?: GetData): Promise<ListResult<T>>;
 	getById(options: GetByIdData): Promise<CrudResult<T>>;
 	update(options: UpdateData): Promise<CrudResult<T>>;
-	delete(options: DeleteData): Promise<FlattenedResponse<boolean>>;
+	delete(options: DeleteData): Promise<CrudResult<boolean>>;
 }
 
 export interface SdkOptions {
@@ -51,11 +50,11 @@ export function createCrudOperations<T>(
 	sdkOptions: SdkOptions,
 ): CrudOperations<T, unknown, unknown, unknown, unknown, unknown> {
 	return {
-		async create(options: unknown): Promise<FlattenedResponse<T>> {
+		async create(options: unknown): Promise<CrudResult<T>> {
 			const result = await resolvers.create(
 				mergeSdkOptions(sdkOptions, options),
 			);
-			return (await transformResponse(result)) as FlattenedResponse<T>;
+			return (await transformResponse(result)) as CrudResult<T>;
 		},
 
 		async list(options: unknown): Promise<ListResult<T>> {
@@ -79,11 +78,11 @@ export function createCrudOperations<T>(
 			return (await transformResponse(result)) as CrudResult<T>;
 		},
 
-		async delete(options: unknown): Promise<FlattenedResponse<boolean>> {
+		async delete(options: unknown): Promise<CrudResult<boolean>> {
 			const result = await resolvers.delete(
 				mergeSdkOptions(sdkOptions, options),
 			);
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 	};
 }

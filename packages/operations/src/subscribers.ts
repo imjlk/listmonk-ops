@@ -442,7 +442,7 @@ export async function createSubscriber(
 	const response = await client.subscriber.create({
 		body: { ...fields, lists: listIds } as SubscriberCreateBody,
 	});
-	if ("error" in response && response.error !== undefined) {
+	if ("error" in response) {
 		createError = new Error(
 			`Failed to create subscriber: ${toResourceErrorMessage(response.error)}`,
 			{ cause: response },

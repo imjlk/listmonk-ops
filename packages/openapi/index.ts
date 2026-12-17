@@ -10,8 +10,13 @@
 import type {
 	About,
 	Campaign,
+	CrudResult,
+	ErrorEnvelope,
+	FlattenedResponse,
 	List,
 	ListmonkClient,
+	ListPayload,
+	ListResult,
 	Subscriber,
 	Template,
 	UserRole,
@@ -58,6 +63,18 @@ export type {
  * Core entity types
  */
 export type { About, Campaign, List, Subscriber, Template };
+
+/**
+ * Client results. Methods resolve failures instead of rejecting, so narrow a
+ * `CrudResult` or `ListResult` with `"error" in result` before reading `data`.
+ */
+export type {
+	CrudResult,
+	ErrorEnvelope,
+	FlattenedResponse,
+	ListPayload,
+	ListResult,
+};
 
 export {
 	assertNoRedactedSettingsPlaceholders,

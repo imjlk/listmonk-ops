@@ -29,7 +29,7 @@ import type {
 	TransactionalSendParams,
 } from "./contracts";
 import type { SdkOptions } from "./crud";
-import type { CrudResult, FlattenedResponse } from "./response";
+import type { CrudResult } from "./response";
 import { normalizeListResult, transformResponse } from "./response";
 import { assertNoRedactedSettingsPlaceholders } from "./settings-redaction";
 
@@ -41,17 +41,17 @@ export function createImportOperations(
 			const result = await getImportSubscribers(sdkOptions);
 			return (await transformResponse(
 				result,
-			)) as FlattenedResponse<t.ImportStatus>;
+			)) as CrudResult<t.ImportStatus>;
 		},
 		async stop() {
 			const result = await stopImportSubscribers(sdkOptions);
 			return (await transformResponse(
 				result,
-			)) as FlattenedResponse<t.ImportStatus>;
+			)) as CrudResult<t.ImportStatus>;
 		},
 		async logs() {
 			const result = await getImportSubscriberLogs(sdkOptions);
-			return (await transformResponse(result)) as FlattenedResponse<string>;
+			return (await transformResponse(result)) as CrudResult<string>;
 		},
 		async start(params: ImportStartParams) {
 			const importParams = {
@@ -72,7 +72,7 @@ export function createImportOperations(
 			});
 			return (await transformResponse(
 				result,
-			)) as FlattenedResponse<t.ImportStatus>;
+			)) as CrudResult<t.ImportStatus>;
 		},
 	};
 }
@@ -94,11 +94,11 @@ export function createBounceOperations(
 		},
 		async delete(options: { query: { all?: boolean; id?: string } }) {
 			const result = await deleteBounces({ ...sdkOptions, ...options });
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 		async deleteById(options: { path: { id: number } }) {
 			const result = await deleteBounceById({ ...sdkOptions, ...options });
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 	};
 }
@@ -112,7 +112,7 @@ export function createMaintenanceOperations(
 				...sdkOptions,
 				path: options.path,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<{
+			return (await transformResponse(result)) as CrudResult<{
 				count?: number;
 			}>;
 		},
@@ -123,7 +123,7 @@ export function createMaintenanceOperations(
 				...sdkOptions,
 				query: options.query,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<{
+			return (await transformResponse(result)) as CrudResult<{
 				count?: number;
 			}>;
 		},
@@ -136,7 +136,7 @@ export function createMaintenanceOperations(
 				path: options.path,
 				query: options.query,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 	};
 }
@@ -150,7 +150,7 @@ export function createTransactionalOperations(
 				...sdkOptions,
 				body: options,
 			});
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 	};
 }
@@ -161,17 +161,21 @@ export function createSettingsOperations(
 	return {
 		async get() {
 			const result = await getSettings(sdkOptions);
-			return (await transformResponse(result)) as FlattenedResponse<t.Settings>;
+			return (await transformResponse(result)) as CrudResult<t.Settings>;
 		},
 		async update(options: { body: Record<string, unknown> }) {
 			assertNoRedactedSettingsPlaceholders(options.body, "update");
 			const result = await updateSettings({ ...sdkOptions, ...options });
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			// `{ needs_restart: true }` when a running campaign defers the restart.
+			return (await transformResponse(result)) as CrudResult<
+				boolean | { needs_restart: boolean }
+			>;
 		},
 		async testSmtp(options: { body: Record<string, unknown> }) {
 			assertNoRedactedSettingsPlaceholders(options.body, "test SMTP");
 			const result = await testSmtpSettings({ ...sdkOptions, ...options });
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			// The generated type says boolean; Listmonk 6.2 answers with log lines.
+			return (await transformResponse(result)) as CrudResult<string[]>;
 		},
 	};
 }
@@ -185,13 +189,13 @@ export function createDashboardOperations(
 			const result = await getDashboardCharts(mergedOptions);
 			return (await transformResponse(
 				result,
-			)) as FlattenedResponse<t.DashboardChart>;
+			)) as CrudResult<t.DashboardChart>;
 		},
 		async getCounts() {
 			const result = await getDashboardCounts(sdkOptions);
 			return (await transformResponse(
 				result,
-			)) as FlattenedResponse<t.DashboardCount>;
+			)) as CrudResult<t.DashboardCount>;
 		},
 	};
 }
@@ -202,21 +206,21 @@ export function createSystemOperations(
 	return {
 		async getAbout() {
 			const result = await getAboutInfo(sdkOptions);
-			return (await transformResponse(result)) as FlattenedResponse<t.About>;
+			return (await transformResponse(result)) as CrudResult<t.About>;
 		},
 		async getConfig() {
 			const result = await getServerConfig(sdkOptions);
 			return (await transformResponse(
 				result,
-			)) as FlattenedResponse<t.ServerConfig>;
+			)) as CrudResult<t.ServerConfig>;
 		},
 		async getLogs() {
 			const result = await getLogs(sdkOptions);
-			return (await transformResponse(result)) as FlattenedResponse<string[]>;
+			return (await transformResponse(result)) as CrudResult<string[]>;
 		},
 		async reload() {
 			const result = await reloadApp(sdkOptions);
-			return (await transformResponse(result)) as FlattenedResponse<boolean>;
+			return (await transformResponse(result)) as CrudResult<boolean>;
 		},
 	};
 }

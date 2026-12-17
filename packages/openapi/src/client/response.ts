@@ -1,10 +1,28 @@
+/** A successful call: Listmonk's `data` envelope unwrapped. */
 export type FlattenedResponse<T> = {
 	data: T;
 	request: Request;
 	response: Response;
 };
 
-export type CrudResult<T> = FlattenedResponse<T> | { error: unknown };
+/**
+ * A failed call. The client resolves failures instead of rejecting: an HTTP
+ * error status carries the parsed error body (usually `{ message }`) and the
+ * `response`; a request that never got a response, such as a refused
+ * connection or a timeout, carries the thrown error and no `response`.
+ */
+export type ErrorEnvelope = {
+	error: unknown;
+	request?: Request;
+	response?: Response;
+};
+
+/**
+ * What every client method except `list`-style reads, `getHealthCheck` and
+ * `getReadiness` resolves. Narrow it with `"error" in result` before reading
+ * `data`.
+ */
+export type CrudResult<T> = FlattenedResponse<T> | ErrorEnvelope;
 
 export type ListPayload<T> = {
 	results: T[];
@@ -13,12 +31,10 @@ export type ListPayload<T> = {
 	page: number;
 };
 
-export type ErrorEnvelope = {
-	error: unknown;
-	request?: Request;
-	response?: Response;
-};
-
+/**
+ * What `list`-style reads resolve. A failure still carries an empty `data`
+ * page next to `error`, so check `"error" in result` before trusting it.
+ */
 export type ListResult<T> = FlattenedResponse<ListPayload<T>> | (ErrorEnvelope & {
 	data: ListPayload<T>;
 });

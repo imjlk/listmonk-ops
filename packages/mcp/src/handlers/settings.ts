@@ -60,7 +60,13 @@ export const handleSettingsTools: HandlerFunction = withErrorHandler(
 			}
 
 			case "listmonk_get_server_config": {
+				const context = "Failed to fetch server config";
 				const response = await client.system.getConfig();
+				if ("error" in response) {
+					// Forward only the error: a payload next to an `error` key
+					// would otherwise leave here without the redaction below.
+					return handleDataResponse({ error: response.error }, context);
+				}
 				// The 6.2 server config echoes settings-derived URLs (app.root_url
 				// as root_url, security.trusted_urls as
 				// public_subscription.redirect_urls), so it gets the same
@@ -73,7 +79,7 @@ export const handleSettingsTools: HandlerFunction = withErrorHandler(
 								? undefined
 								: redactSettingsCredentials(response.data),
 					},
-					"Failed to fetch server config",
+					context,
 				);
 			}
 

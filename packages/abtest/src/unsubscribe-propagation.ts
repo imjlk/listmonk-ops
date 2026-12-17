@@ -593,7 +593,11 @@ export async function unsubscribeSubscribersFromLists(
 				`Failed to unsubscribe ${chunk.length} subscriber(s) from lists ${listIds.join(", ")}: ${failure}`,
 			);
 		}
-		if (!isRecord(response) || response.data !== true) {
+		if (
+			!isRecord(response) ||
+			"error" in response ||
+			response.data !== true
+		) {
 			throw new Error(
 				`Listmonk did not acknowledge unsubscribing ${chunk.length} subscriber(s) from lists ${listIds.join(", ")}`,
 			);

@@ -24,17 +24,8 @@ function request(
 	};
 }
 
-type SendTransactional = ListmonkClient["transactional"]["send"];
-
-/**
- * The OpenAPI client resolves a failed request to an `{ error }` envelope even
- * though `send` declares only its success shape, so a stub may return either.
- */
-type TransactionalStub = {
-	send?: (
-		...args: Parameters<SendTransactional>
-	) => Promise<Awaited<ReturnType<SendTransactional>> | { error: unknown }>;
-};
+/** `send` resolves a failed request as an `{ error }` result, so a stub may return either. */
+type TransactionalStub = Partial<ListmonkClient["transactional"]>;
 
 function clientWithTransactional(
 	transactional: TransactionalStub,

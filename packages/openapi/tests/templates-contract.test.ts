@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createListmonkClient } from "../index";
+import { successData } from "./support/results";
 
 type CapturedRequest = {
 	method: string;
@@ -114,7 +115,7 @@ describe("Template Operations Contract", () => {
 			},
 		});
 
-		expect(response.data.id).toBe(2);
+		expect(successData(response).id).toBe(2);
 		expect(requests[0]?.method).toBe("POST");
 		expect(requests[0]?.pathname).toBe("/api/templates");
 	});
@@ -141,7 +142,7 @@ describe("Template Operations Contract", () => {
 			path: { id: 1 },
 		});
 
-		expect(response.data).toEqual([]);
+		expect(successData(response)).toEqual([]);
 		expect(requests[0]?.method).toBe("PUT");
 		expect(requests[0]?.pathname).toBe("/api/templates/1/default");
 	});
