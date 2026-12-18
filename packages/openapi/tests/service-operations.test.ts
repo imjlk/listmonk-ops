@@ -10,10 +10,12 @@ describe("Service operation factories", () => {
 	let server: ReturnType<typeof Bun.serve>;
 	let settingsUpdateRequests: number;
 	let settingsTestSmtpRequests: number;
+	let settingsUpdateFailure: { status: number; message: string } | undefined;
 
 	beforeEach(() => {
 		settingsUpdateRequests = 0;
 		settingsTestSmtpRequests = 0;
+		settingsUpdateFailure = undefined;
 		server = Bun.serve({
 			port: 0,
 			fetch(request) {
@@ -30,6 +32,12 @@ describe("Service operation factories", () => {
 				}
 				if (request.method === "PUT" && url.pathname === "/api/settings") {
 					settingsUpdateRequests += 1;
+					if (settingsUpdateFailure !== undefined) {
+						return Response.json(
+							{ message: settingsUpdateFailure.message },
+							{ status: settingsUpdateFailure.status },
+						);
+					}
 					return Response.json({ data: true });
 				}
 				if (
@@ -169,6 +177,52 @@ describe("Service operation factories", () => {
 			expect(cyclicUpdate.error).toBeDefined();
 		}
 		expect(settingsUpdateRequests).toBe(2);
+	});
+
+	test("createSettingsOperations says what to change for Listmonk 7's settings update 400s", async () => {
+		const client = createClient({
+			baseUrl: `http://127.0.0.1:${server.port}/api`,
+		});
+		const settings = createSettingsOperations({ client });
+		const updateFailingWith = async (status: number, message: string) => {
+			settingsUpdateFailure = { status, message };
+			const result = await settings.update({
+				body: { "app.site_name": "Lists" },
+			});
+			if (!("error" in result)) {
+				throw new Error("Expected the update to fail");
+			}
+			expect(result.response?.status).toBe(status);
+			return result.error;
+		};
+
+		expect(await updateFailingWith(400, "Bad Request")).toEqual({
+			message:
+				"Bad Request. Listmonk 7 answers a bare Bad Request, naming no key, when a value has the wrong JSON type: it takes `app.from_email` as a list of addresses and `bounce.ses`, `bounce.sendgrid`, `upload.filesystem` and `upload.s3` as objects, where Listmonk 6.2 takes one address and flat keys",
+		});
+		expect(
+			await updateFailingWith(
+				400,
+				"bounce.sendgrid.key: must be a base64-encoded ECDSA public key",
+			),
+		).toEqual({
+			message:
+				'bounce.sendgrid.key: must be a base64-encoded ECDSA public key. Listmonk 7 checks the SendGrid key on every settings update, including a stored key it keeps because `bounce.sendgrid.key` arrived empty, so a key an earlier release saved in another format blocks every update: send a valid key, or clear the stored one with `PUT /api/settings/bounce.sendgrid` and the body `{"enabled": false, "key": ""}`, which replaces the key instead of keeping it',
+		});
+		// Messages that name what to change, and other statuses, pass through.
+		for (const [status, message] of [
+			[400, "upload.filesystem.upload_path: is required"],
+			[400, "bounce.sendgrid.key: is required"],
+			[
+				400,
+				"Unmarshal type error: expected=string, got=array, field=app.from_email, offset=137",
+			],
+			[403, "Bad Request"],
+			[500, "bounce.sendgrid.key: must be a base64-encoded ECDSA public key"],
+		] as const) {
+			expect(await updateFailingWith(status, message)).toEqual({ message });
+		}
+		expect(settingsUpdateRequests).toBe(7);
 	});
 
 	test("createSettingsOperations rejects redacted SMTP test credentials before sending", async () => {

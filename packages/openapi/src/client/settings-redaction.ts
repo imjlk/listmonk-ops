@@ -294,15 +294,18 @@ export function findRedactedSettingsPlaceholderPaths(
 export type RedactedSettingsWrite = "update" | "test SMTP";
 
 /**
- * Secrets that Listmonk 6.2's `PUT /api/settings` handler (`UpdateSettings`
- * in cmd/settings.go) copies from the stored settings when the request sends
+ * Secrets that Listmonk's `PUT /api/settings` handler (`UpdateSettings` in
+ * cmd/settings.go) copies from the stored settings when the request sends
  * them empty. The handler binds the request into a zeroed settings struct and
  * saves every key of it, so any other key is stored exactly as sent, and a
- * key left out of the request is reset to its zero value.
+ * key left out of the request is reset to its zero value. Listmonk 6.2 and 7
+ * keep the same secrets; Listmonk 7 moved the SendGrid key from
+ * `bounce.sendgrid_key` into the `bounce.sendgrid` object.
  */
 const SECRETS_KEPT_WHEN_EMPTY = new Set([
 	"upload.s3.aws_secret_access_key",
 	"bounce.sendgrid_key",
+	"bounce.sendgrid.key",
 	"bounce.azure.shared_secret",
 	"bounce.postmark.password",
 	"bounce.forwardemail.key",
@@ -352,7 +355,7 @@ function formatRedactedSettingsPlaceholderMessage(
 	const keptWhenEmpty = paths.filter(isSecretKeptWhenEmpty);
 	if (realValueOnly.length > 0) {
 		sentences.push(
-			`Send the real value for ${listPlaceholderPaths(realValueOnly)}: Listmonk 6.2 saves the whole settings document on update, so leaving a key out resets it instead of keeping the stored value.`,
+			`Send the real value for ${listPlaceholderPaths(realValueOnly)}: Listmonk saves the whole settings document on update, so leaving a key out resets it instead of keeping the stored value.`,
 		);
 	}
 	if (keptWhenEmpty.length > 0) {

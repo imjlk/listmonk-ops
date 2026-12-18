@@ -14,8 +14,9 @@ const runtimeBundleBudgetBytes = 27_500;
 // strict timeout/retry validation, and write guards for redirects and
 // redacted settings credentials, including encoded nested URL markers. The
 // settings guard names each offending key path and explains which secrets
-// Listmonk 6.2 keeps when sent empty.
-const enhancedClientBudgetBytes = 37_000;
+// Listmonk keeps when sent empty, and settings updates say what to change
+// for the 400s Listmonk 7 answers without saying.
+const enhancedClientBudgetBytes = 38_000;
 
 async function buildRuntimeArtifact(): Promise<void> {
 	await build({
