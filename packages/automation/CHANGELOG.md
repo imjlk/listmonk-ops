@@ -1,5 +1,11 @@
 # @listmonk-ops/automation
 
+## 0.15.3 — 2026-12-18
+
+### Patch changes
+
+- Updated dependencies: openapi@0.14.0, operations@0.25.2
+
 ## 0.15.2 — 2026-12-16
 
 ### Patch changes

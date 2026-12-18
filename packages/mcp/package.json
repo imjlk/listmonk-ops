@@ -1,6 +1,6 @@
 {
 	"name": "@listmonk-ops/mcp",
-	"version": "0.25.1",
+	"version": "0.25.2",
 	"description": "Listmonk Model Context Protocol Server using Hono",
 	"license": "MIT",
 	"repository": {
@@ -32,11 +32,11 @@
 		"prepublishOnly": "bun run test"
 	},
 	"dependencies": {
-		"@listmonk-ops/abtest": "workspace:^0.10.8",
-		"@listmonk-ops/automation": "workspace:^0.15.2",
+		"@listmonk-ops/abtest": "workspace:^0.10.9",
+		"@listmonk-ops/automation": "workspace:^0.15.3",
 		"@listmonk-ops/common": "workspace:^0.8.0",
-		"@listmonk-ops/openapi": "workspace:^0.13.1",
-		"@listmonk-ops/operations": "workspace:^0.25.1",
+		"@listmonk-ops/openapi": "workspace:^0.14.0",
+		"@listmonk-ops/operations": "workspace:^0.25.2",
 		"@modelcontextprotocol/sdk": "1.32.2",
 		"hono": "4.13.23"
 	},

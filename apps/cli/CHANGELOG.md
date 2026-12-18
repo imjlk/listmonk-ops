@@ -1,5 +1,11 @@
 # @listmonk-ops/cli
 
+## 0.24.3 — 2026-12-18
+
+### Patch changes
+
+- Updated dependencies: abtest@0.10.9, automation@0.15.3, openapi@0.14.0, operations@0.25.2
+
 ## 0.24.2 — 2026-12-16
 
 ### Patch changes
