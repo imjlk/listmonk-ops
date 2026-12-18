@@ -1068,7 +1068,9 @@ itself at its `send_at`, so to send one early run `campaigns unschedule`
 cancelled directly. Subscriber
 bulk operations chunk IDs (default 500 per chunk) and support
 `--dry-run`, `--max-items`, and `--continue-on-error`. Media uploads
-enforce a MIME allowlist and a 10 MiB size cap. Media listing is paginated by
+enforce a MIME allowlist and a 10 MiB size cap. Listmonk 7 also applies its
+own `upload.max_file_size`, which can be lower; see
+[Upgrading to Listmonk 7](docs/listmonk-7.md#settings). Media listing is paginated by
 Listmonk (newest first, 20 per page by default): `--page`/`--per-page` (MCP:
 `page`/`per_page`, positive integers only) select the page, `--query` (MCP:
 `query`) filters by a case-insensitive filename substring, and MCP results carry

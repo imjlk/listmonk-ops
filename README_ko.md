@@ -1044,7 +1044,10 @@ Listmonk는 `scheduled` 캠페인을 `send_at`에 직접 시작하므로 일찍 
 취소할 수 있습니다. 구독자 일괄 작업은 ID를 청크
 단위(기본 500개)로 나누며 `--dry-run`, `--max-items`,
 `--continue-on-error`를 지원합니다. 미디어 업로드는 MIME 허용 목록과
-10 MiB 크기 제한을 적용합니다. 미디어 목록은 Listmonk가 서버 측에서
+10 MiB 크기 제한을 적용합니다. Listmonk 7은 이보다 낮을 수 있는 자체
+`upload.max_file_size`도 적용합니다
+([Listmonk 7로 업그레이드](docs/listmonk-7_ko.md#설정) 참고). 미디어 목록은
+Listmonk가 서버 측에서
 페이지를 나눕니다(최신순, 기본 페이지당 20개). `--page`/`--per-page`(MCP:
 `page`/`per_page`, 양의 정수만 허용)로 페이지를 고르고, `--query`(MCP:
 `query`)는 대소문자를 구분하지 않는 파일명 부분 일치로 거르며, MCP 결과에는
