@@ -400,9 +400,12 @@ interface SettingsOperations {
 	 * Save the whole settings document. Throws a
 	 * `RedactedSettingsPlaceholderError` naming the offending keys, before
 	 * any request, when a value still holds the "[redacted]" placeholder of
-	 * a redacted settings read. Listmonk 6.2 restarts to apply the settings
-	 * and answers `true`; while a campaign is running it postpones the
-	 * restart and answers `{ needs_restart: true }` instead.
+	 * a redacted settings read. Listmonk restarts to apply the settings and
+	 * answers `true`; while a campaign is running it postpones the restart
+	 * and answers `{ needs_restart: true }` instead. When Listmonk 7 refuses
+	 * the document with a 400 that does not say what to change, such as a
+	 * bare "Bad Request" for a value of the wrong JSON type, `error.message`
+	 * ends with what to change.
 	 */
 	update(options: {
 		body: Record<string, unknown>;

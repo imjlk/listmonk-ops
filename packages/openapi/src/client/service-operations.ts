@@ -32,6 +32,7 @@ import type { SdkOptions } from "./crud";
 import type { CrudResult } from "./response";
 import { normalizeListResult, transformResponse } from "./response";
 import { assertNoRedactedSettingsPlaceholders } from "./settings-redaction";
+import { explainSettingsUpdateError } from "./settings-update-errors";
 
 export function createImportOperations(
 	sdkOptions: SdkOptions,
@@ -167,9 +168,11 @@ export function createSettingsOperations(
 			assertNoRedactedSettingsPlaceholders(options.body, "update");
 			const result = await updateSettings({ ...sdkOptions, ...options });
 			// `{ needs_restart: true }` when a running campaign defers the restart.
-			return (await transformResponse(result)) as CrudResult<
-				boolean | { needs_restart: boolean }
-			>;
+			return explainSettingsUpdateError(
+				(await transformResponse(result)) as CrudResult<
+					boolean | { needs_restart: boolean }
+				>,
+			);
 		},
 		async testSmtp(options: { body: Record<string, unknown> }) {
 			assertNoRedactedSettingsPlaceholders(options.body, "test SMTP");

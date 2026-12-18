@@ -172,7 +172,7 @@ describe("settings write placeholder guard", () => {
 		expect(document).toEqual(snapshot);
 	});
 
-	test("names the offending keys, never their values, with Listmonk 6.2 update guidance", () => {
+	test("names the offending keys, never their values, with update guidance", () => {
 		const error = placeholderError(
 			{
 				"app.root_url": "https://[redacted]@lists.example.com",
@@ -199,11 +199,26 @@ describe("settings write placeholder guard", () => {
 			"security.oidc.client_secret",
 		]);
 		expect(error.message).toBe(
-			'Cannot update settings: app.root_url, smtp[0].username, smtp[0].password, security.oidc.client_secret still hold the "[redacted]" placeholder that redacted settings reads return in place of credentials, so no request was sent. Listmonk would save the placeholder as the real value. Send the real value for app.root_url, smtp[0].username: Listmonk 6.2 saves the whole settings document on update, so leaving a key out resets it instead of keeping the stored value. For smtp[0].password, security.oidc.client_secret, send the real value or an empty string, which keeps the stored secret as long as the entry keeps its stored uuid.',
+			'Cannot update settings: app.root_url, smtp[0].username, smtp[0].password, security.oidc.client_secret still hold the "[redacted]" placeholder that redacted settings reads return in place of credentials, so no request was sent. Listmonk would save the placeholder as the real value. Send the real value for app.root_url, smtp[0].username: Listmonk saves the whole settings document on update, so leaving a key out resets it instead of keeping the stored value. For smtp[0].password, security.oidc.client_secret, send the real value or an empty string, which keeps the stored secret as long as the entry keeps its stored uuid.',
 		);
 		for (const value of ["lists.example.com", "smtp.postmarkapp.com", "2e8c0f4a"]) {
 			expect(error.message).not.toContain(value);
 		}
+	});
+
+	test("keeps the SendGrid key of Listmonk 6.2 and 7 with the secrets sent empty", () => {
+		const error = placeholderError(
+			{
+				"bounce.sendgrid_key": SETTINGS_REDACTED_VALUE,
+				"bounce.sendgrid": { enabled: true, key: SETTINGS_REDACTED_VALUE },
+			},
+			"update",
+		);
+
+		expect(error.paths).toEqual(["bounce.sendgrid_key", "bounce.sendgrid.key"]);
+		expect(error.message).toBe(
+			'Cannot update settings: bounce.sendgrid_key, bounce.sendgrid.key still hold the "[redacted]" placeholder that redacted settings reads return in place of credentials, so no request was sent. Listmonk would save the placeholder as the real value. For bounce.sendgrid_key, bounce.sendgrid.key, send the real value or an empty string, which keeps the stored secret.',
+		);
 	});
 
 	test("explains that the SMTP test never falls back to stored credentials", () => {

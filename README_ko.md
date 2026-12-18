@@ -1462,7 +1462,7 @@ read-only이며, 모든 MCP 도구는 `readOnlyHint`, `destructiveHint`,
   저장하는 코드도 가려진 읽기 결과를 그대로 다시 쓸 수 없습니다. 값 전체,
   URL userinfo, 자격 증명 파라미터 중 어디든 `[redacted]`가 남아 있으면
   클라이언트가 요청 전에 거부하고 해당 키 이름을 알려 줍니다. 각 값을 실제
-  값으로 바꾸세요. Listmonk 6.2는 설정 문서 전체를 저장하면서 빠진 키를
+  값으로 바꾸세요. Listmonk는 설정 문서 전체를 저장하면서 빠진 키를
   초기화하므로 키를 생략해도 저장된 값이 유지되지 않습니다. Listmonk가 직접
   가리는 비밀 값(`uuid`를 유지한 SMTP, messenger, bounce mailbox 항목의
   password와 S3, SendGrid, Azure, Postmark, ForwardEmail, Lettermint,
