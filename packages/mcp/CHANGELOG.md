@@ -1,5 +1,15 @@
 # @listmonk-ops/mcp
 
+## 0.25.2 — 2026-12-18
+
+### Fixed
+
+- [8591e59d](https://github.com/imjlk/listmonk-ops/commit/8591e59d9f9428d634c4ec80b550377e7d35d8e2) The MCP template manifest tools now accept an absolute `body_file` or `body_source_file` written under the template root as it was configured, when that path runs through a symlink. Before, a root configured as `/tmp/templates` on macOS, where `/tmp` links to `/private/tmp`, rejected `/tmp/templates/welcome.html` with "must stay inside the MCP template root". The same happened with a root under a deploy symlink. An absolute path may now be written under the configured root or under its real path, and its `realpath` must still resolve inside the real path resolved at startup. Other absolute paths are still rejected without being looked up, and `..` escapes, symlink escapes, Windows-absolute paths and the check for a root moved after startup are unchanged. — Thanks @imjlk!
+
+### Patch changes
+
+- Updated dependencies: abtest@0.10.9, automation@0.15.3, openapi@0.14.0, operations@0.25.2
+
 ## 0.25.1 — 2026-12-16
 
 ### Patch changes
