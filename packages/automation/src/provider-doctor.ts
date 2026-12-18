@@ -473,13 +473,15 @@ interface NativeBounceIntakeIssue {
 
 /**
  * Say why Listmonk would refuse events from an enabled native bounce
- * source. Listmonk 7 rejects every SES notification, the SNS subscription
- * confirmation included, whose topic is not in `bounce.ses.topic_arns`,
- * and every Azure event while `bounce.azure.shared_secret` is empty.
- * Earlier releases have no topic list and accept Azure events without a
- * secret, unauthenticated. Listmonk masks the secret, so only whether it is
- * set is read; topic ARNs are counted, never returned, because they name
- * the AWS account.
+ * source. Listmonk 6.2 and 7 cannot set up the SendGrid webhook without the
+ * key that verifies its events, so they reject every SendGrid event while
+ * it is empty. Listmonk 7 also rejects every SES notification, the SNS
+ * subscription confirmation included, whose topic is not in
+ * `bounce.ses.topic_arns`, and every Azure event while
+ * `bounce.azure.shared_secret` is empty. Earlier releases have no topic list
+ * and accept Azure events without a secret, unauthenticated. Listmonk masks
+ * the key and the secret, so only whether they are set is read; topic ARNs
+ * are counted, never returned, because they name the AWS account.
  */
 function nativeBounceIntakeIssue(
 	source: NativeBounceSource,
@@ -500,6 +502,20 @@ function nativeBounceIntakeIssue(
 			message:
 				"SES bounce handling is enabled, but bounce.ses.topic_arns lists no SNS topic, so Listmonk rejects every SES notification.",
 			details: { setting: "bounce.ses.topic_arns" },
+		};
+	}
+	if (source === "sendgrid") {
+		// Listmonk 7 keeps the key in the `bounce.sendgrid` object, and
+		// earlier releases in the flat `bounce.sendgrid_key`.
+		const sendgrid = settings["bounce.sendgrid"];
+		const { setting, key } = isSettingsObject(sendgrid)
+			? { setting: "bounce.sendgrid.key", key: sendgrid.key }
+			: { setting: "bounce.sendgrid_key", key: settings["bounce.sendgrid_key"] };
+		if (typeof key === "string" && key.trim() !== "") return undefined;
+		return {
+			status: "fail",
+			message: `SendGrid bounce handling is enabled, but ${setting} is empty, so Listmonk cannot set up its SendGrid webhook and rejects every SendGrid event.`,
+			details: { setting },
 		};
 	}
 	if (source !== "azure") return undefined;
@@ -750,10 +766,11 @@ export function inspectListmonkProviderSettings(
  * and the From address (the free-form strings pass through the shared
  * settings URL redaction), fingerprints SMTP usernames without returning
  * them, and never reads a password, key, or URL-valued setting. The bounce
- * checks also read whether the Azure shared secret is set, which Listmonk
- * returns masked, and whether any SES topic ARN is listed; neither value is
- * returned. The redacted `settings.get` document cannot be used instead
- * because the username fingerprints need the raw value.
+ * checks also read whether the SendGrid key and the Azure shared secret are
+ * set, which Listmonk returns masked, and whether any SES topic ARN is
+ * listed; none of these values is returned. The redacted `settings.get`
+ * document cannot be used instead because the username fingerprints need
+ * the raw value.
  */
 async function readListmonkSettings(
 	context: ProviderInspectionContext,

@@ -1046,6 +1046,66 @@ describe("provider and deliverability operations", () => {
 		expect(processingOff.configuration).not.toHaveProperty("details");
 	});
 
+	test("requires the SendGrid key on Listmonk 6.2 and 7", async () => {
+		const forms = [
+			{
+				settings: await listmonkSettingsFixture("v6.2.0"),
+				setting: "bounce.sendgrid_key",
+				emptyKey: { "bounce.sendgrid_key": "" },
+			},
+			{
+				settings: await listmonkSettingsFixture("v7.0.0-beta.3-upgraded"),
+				setting: "bounce.sendgrid.key",
+				emptyKey: { "bounce.sendgrid": { enabled: true, key: "" } },
+			},
+		];
+		for (const { settings, setting, emptyKey } of forms) {
+			// The fixtures hold a key, which Listmonk returns masked.
+			const withKey = await nativeBounceChecks(settings, "sendgrid");
+			expect(withKey).toMatchObject({
+				enabled: true,
+				provider: { status: "pass" },
+				configuration: { status: "pass" },
+			});
+			expect(JSON.stringify(withKey)).not.toContain("•");
+			// Without it, neither release can set up its SendGrid webhook, and
+			// both reject every SendGrid event.
+			const issue = { status: "fail", details: { setting } };
+			expect(
+				await nativeBounceChecks({ ...settings, ...emptyKey }, "sendgrid"),
+			).toMatchObject({
+				enabled: true,
+				provider: issue,
+				configuration: issue,
+				webhookHealthy: false,
+			});
+		}
+		// Listmonk always returns the key, so a document without one fails
+		// closed, in either form.
+		const withoutKey = [
+			[{ "bounce.sendgrid_enabled": true }, "bounce.sendgrid_key"],
+			[{ "bounce.sendgrid": { enabled: true } }, "bounce.sendgrid.key"],
+		] as const;
+		for (const [sendgrid, setting] of withoutKey) {
+			const issue = { status: "fail", details: { setting } };
+			expect(
+				await nativeBounceChecks(
+					{
+						"bounce.enabled": true,
+						"bounce.webhooks_enabled": true,
+						...sendgrid,
+					},
+					"sendgrid",
+				),
+			).toMatchObject({
+				enabled: true,
+				provider: issue,
+				configuration: issue,
+				webhookHealthy: false,
+			});
+		}
+	});
+
 	test("keeps webhook freshness unknown when the source is shared", async () => {
 		const secondary = providerProfileSchema.parse({
 			...profile,
