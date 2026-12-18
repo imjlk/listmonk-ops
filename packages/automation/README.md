@@ -154,6 +154,16 @@ is authoritative about whether a custom MAIL FROM domain exists. Profiles
 sharing a webhook source retain `unknown` freshness because the bounce source
 is not attributable. SES sandbox access is a readiness failure.
 
+The native bounce checks read both settings forms: Listmonk 6.2's flat
+`bounce.ses_enabled` and `bounce.sendgrid_enabled` switches, and Listmonk 7's
+`bounce.ses` and `bounce.sendgrid` objects. Listmonk 7 also rejects every SES
+notification until `bounce.ses.topic_arns` lists your SNS topic, and every
+Azure event while `bounce.azure.shared_secret` is empty, so the doctor fails
+an enabled source that lacks them. Upgrading from 6.2 keeps SES enabled with an
+empty topic list. Listmonk 6.2 accepts Azure events without a shared secret,
+unauthenticated, which is a warning. Topic ARNs and the secret never appear in
+the output.
+
 ## Persistent Store Paths
 
 Default local stores are under `~/.listmonk-ops/ops`.
