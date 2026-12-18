@@ -21,6 +21,10 @@
 - Listmonk 프로젝트: [listmonk.app](https://listmonk.app/)
 - 소스 코드: [knadh/listmonk](https://github.com/knadh/listmonk)
 
+로컬 스택과 필수 CI 체크는 Listmonk 6.2를 실행하며, CI는 Listmonk 7 beta도
+시험합니다. 운영 중인 Listmonk를 7로 업그레이드하기 전에
+[Listmonk 7로 업그레이드](docs/listmonk-7_ko.md)를 읽어 주세요.
+
 ## 구성 요소
 
 | 경로 | 역할 |
@@ -2296,7 +2300,10 @@ source를 공유하면 Listmonk event를 특정 profile에 귀속할 수 없으�
 freshness는 `unknown`으로 유지됩니다. 일시적인 DNS 오류는 `unknown`으로
 구분하고 SES sandbox 상태는 전체 준비 완료 판정을 차단합니다. Generic SMTP
 profile은 Listmonk, DNS, webhook 진단을 지원하고 provider API·quota probe는
-`unsupported`로 보고합니다.
+`unsupported`로 보고합니다. Native bounce 점검은 Listmonk 6.2와 Listmonk 7의
+설정을 모두 읽습니다. Listmonk 7에서 각 source에 필요한 설정은
+[Listmonk 7로 업그레이드](docs/listmonk-7_ko.md#native-bounce-webhook)에
+있습니다.
 
 ## OpenAPI 재생성 (Hey API)
 

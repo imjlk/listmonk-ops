@@ -21,6 +21,10 @@ This repository is designed for teams operating [Listmonk](https://listmonk.app/
 - Listmonk project: [listmonk.app](https://listmonk.app/)
 - Source code: [knadh/listmonk](https://github.com/knadh/listmonk)
 
+The local stack and the required CI checks run Listmonk 6.2, and CI also tries
+the Listmonk 7 beta. Before you upgrade a Listmonk you operate to 7, read
+[Upgrading to Listmonk 7](docs/listmonk-7.md).
+
 ## Components
 
 | Path | Purpose |
@@ -2414,6 +2418,9 @@ Transient DNS failures remain `unknown`, while SES sandbox access blocks the
 aggregate readiness result.
 Generic SMTP profiles support Listmonk, DNS, and webhook diagnostics; provider
 API and quota probes report `unsupported`.
+The native bounce checks read both Listmonk 6.2 and Listmonk 7 settings.
+[Upgrading to Listmonk 7](docs/listmonk-7.md#native-bounce-webhooks) lists
+what each source needs on Listmonk 7.
 
 ## OpenAPI Regeneration (Hey API)
 
