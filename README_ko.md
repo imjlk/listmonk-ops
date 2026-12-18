@@ -266,10 +266,19 @@ Listmonk는 다중 role 트랜잭션을 제공하지 않습니다. Apply가 일�
 또는 롤백에 사용합니다.
 
 일반적인 역할 분리를 위한 preset도 제공합니다. Transactional subscriber 전송
-runtime에는 `tx:send`와 `subscribers:manage`만, template provisioning에는
-`templates:get`과 `templates:manage`만 부여합니다. Role reconcile을 실행하는
-credential은 `roles:get`과 `roles:manage`가 필요한 별도 control-plane
-credential입니다. 이 권한을 runtime delivery role에 부여하지 마세요.
+runtime에는 `tx:send`, `subscribers:get`, `subscribers:manage`만, template
+provisioning에는 `templates:get`과 `templates:manage`만 부여합니다.
+Listmonk 7은 API 사용자에게 `subscribers:get`이 있고 subscriber가 속한 list
+중 하나를 읽을 수 있어야 그 subscriber에게 transactional 메시지를 보냅니다.
+따라서 전송용 사용자에게 해당 list에 `list:get`을 주는 list role이나
+`lists:get_all`도 부여하세요. Listmonk 6.2는 `tx:send`만 확인합니다.
+Listmonk 7이 둘 중 하나가 없어 전송을 거부하면 `tx send`와
+`listmonk_send_transactional`의 오류가 빠진 권한을 알려 줍니다.
+`@listmonk-ops/openapi/runtime` helper가 쓰는 external subscriber
+mode(`subscriber_mode: "external"`) 전송에는 `tx:send`만 필요합니다. Role
+reconcile을 실행하는 credential은 `roles:get`과 `roles:manage`가 필요한 별도
+control-plane credential입니다. 이 권한을 runtime delivery role에 부여하지
+마세요.
 
 `@listmonk-ops/openapi/sdk`의 runtime-neutral 생성 클라이언트는 표준 Fetch API를
 사용하므로 Workers 호환 런타임에서 소비할 수 있습니다. 파일 기반 registry
