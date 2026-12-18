@@ -67,6 +67,11 @@ PR validation:
 - `CI`
 - `Sampo Changeset Check`
 
+The `local-stack-smoke` job of `CI` also runs as
+`local-stack-smoke (Listmonk v7 beta)` against the next Listmonk release.
+A failure there does not fail `CI`. The job reports it in its run summary,
+and the release checks below do not copy it.
+
 After a merge to `main`:
 
 1. `CI` runs on `main`. `.github/workflows/sampo-release-publish.yml` starts
@@ -280,6 +285,13 @@ docker compose up -d
 ./setup-smtp.sh               # waits until Listmonk is healthy
 bun run stack:bootstrap-auth  # API user + token in /tmp/listmonk-ops-api-token
 ```
+
+To run another pinned Listmonk release, export `LISTMONK_IMAGE` (for example
+`listmonk/listmonk:v7.0.0-beta.3`) before these commands: `docker compose`
+starts that image, and `stack:bootstrap-auth` expects the release its tag
+names (set `LISTMONK_EXPECTED_VERSION` when the tag names none). Listmonk
+migrates the database when it starts and has no downgrade, so run
+`docker compose down -v` before going back to an older image.
 
 Optional checks:
 

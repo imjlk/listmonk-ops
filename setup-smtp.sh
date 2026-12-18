@@ -87,10 +87,13 @@ sleep 5
 # Configure SMTP settings for Mailpit
 echo "🔧 Configuring SMTP settings..."
 
-# Force update SMTP settings in database to match Mailpit
+# Force update SMTP settings in database to match Mailpit.
+# Set every duration Listmonk parses at startup: when msg_retry_delay is
+# missing, a settings read-and-save stores "" and Listmonk 6.2 then fails to
+# start ("time: invalid duration"). 10ms is Listmonk's own default.
 if "${COMPOSE[@]}" exec -T db psql -U listmonk -d listmonk -c "
-UPDATE settings 
-SET value = '[{\"name\": \"Mailpit SMTP\", \"uuid\": \"\", \"host\": \"mailpit\", \"port\": 1025, \"enabled\": true, \"password\": \"\", \"tls_type\": \"none\", \"username\": \"\", \"max_conns\": 10, \"idle_timeout\": \"15s\", \"wait_timeout\": \"5s\", \"auth_protocol\": \"none\", \"email_headers\": [], \"hello_hostname\": \"\", \"max_msg_retries\": 2, \"tls_skip_verify\": false}]'
+UPDATE settings
+SET value = '[{\"name\": \"Mailpit SMTP\", \"uuid\": \"\", \"host\": \"mailpit\", \"port\": 1025, \"enabled\": true, \"password\": \"\", \"tls_type\": \"none\", \"username\": \"\", \"max_conns\": 10, \"idle_timeout\": \"15s\", \"wait_timeout\": \"5s\", \"auth_protocol\": \"none\", \"email_headers\": [], \"hello_hostname\": \"\", \"max_msg_retries\": 2, \"msg_retry_delay\": \"10ms\", \"tls_skip_verify\": false}]'
 WHERE key = 'smtp';
 " >/dev/null 2>&1; then
 	echo "✅ SMTP settings updated in database"

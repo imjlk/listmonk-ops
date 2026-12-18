@@ -11,7 +11,8 @@ import {
 import { basename, dirname, join } from "node:path";
 import { isLoopbackHostname } from "./local-test-target";
 
-const EXPECTED_LISTMONK_VERSION = "6.2.0";
+// The release docker-compose.yml runs when LISTMONK_IMAGE is unset.
+const DEFAULT_LISTMONK_VERSION = "6.2.0";
 const MANAGED_API_USER_NAME = "listmonk-ops local test API";
 const apiUrl = (
 	process.env.LISTMONK_API_URL || "http://localhost:9000/api"
@@ -213,6 +214,32 @@ function persistToken(token: string): void {
 	}
 }
 
+/**
+ * The Listmonk release this stack should run: LISTMONK_EXPECTED_VERSION when
+ * set, otherwise the tag of LISTMONK_IMAGE (the image docker-compose.yml
+ * starts), otherwise the compose default.
+ */
+function expectedListmonkVersion(): string {
+	const explicit = process.env.LISTMONK_EXPECTED_VERSION?.trim();
+	if (explicit) {
+		return explicit.replace(/^v/, "");
+	}
+	const image = process.env.LISTMONK_IMAGE?.trim();
+	if (!image) {
+		return DEFAULT_LISTMONK_VERSION;
+	}
+	const version =
+		/:v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:@sha256:[0-9a-f]{64})?$/.exec(
+			image,
+		)?.[1];
+	if (version === undefined) {
+		throw new Error(
+			`Cannot read a Listmonk version from LISTMONK_IMAGE=${image}; set LISTMONK_EXPECTED_VERSION`,
+		);
+	}
+	return version;
+}
+
 function readCachedToken(): string | undefined {
 	if (!existsSync(tokenFile)) {
 		return undefined;
@@ -230,8 +257,33 @@ function readCachedToken(): string | undefined {
 	return cachedToken || undefined;
 }
 
+const expectedVersion = expectedListmonkVersion();
+
+/**
+ * Fail unless the stack runs the expected release. Every run checks, including
+ * one that reuses a valid token, so a LISTMONK_IMAGE change without a
+ * restart is caught.
+ */
+async function assertExpectedRelease(auth?: TokenAuth): Promise<void> {
+	const about = await requestJson<{
+		version?: string;
+		data?: { version?: string };
+	}>("/about", {}, auth);
+	// Listmonk returns /about without the usual `data` envelope; accept both.
+	const version = about.version ?? about.data?.version;
+	if (version?.replace(/^v/, "") !== expectedVersion) {
+		throw new Error(
+			`Expected Listmonk ${expectedVersion}, received ${version || "unknown"}; recreate the stack with this LISTMONK_IMAGE (docker compose up -d), or set LISTMONK_IMAGE (or LISTMONK_EXPECTED_VERSION) to the release it runs`,
+		);
+	}
+}
+
 const suppliedToken = process.env.LISTMONK_API_TOKEN?.trim();
 if (suppliedToken && (await tokenIsValid(suppliedToken))) {
+	await assertExpectedRelease({
+		username: targetUsername,
+		token: suppliedToken,
+	});
 	persistToken(suppliedToken);
 	console.log(`Validated Listmonk API token for ${targetUsername}`);
 	process.exit(0);
@@ -239,17 +291,13 @@ if (suppliedToken && (await tokenIsValid(suppliedToken))) {
 
 const cachedToken = readCachedToken();
 if (cachedToken && (await tokenIsValid(cachedToken))) {
+	await assertExpectedRelease({ username: targetUsername, token: cachedToken });
 	persistToken(cachedToken);
 	console.log(`Reused local Listmonk API token for ${targetUsername}`);
 	process.exit(0);
 }
 
-const about = await requestJson<{ version?: string }>("/about");
-if (about.version?.replace(/^v/, "") !== EXPECTED_LISTMONK_VERSION) {
-	throw new Error(
-		`Expected Listmonk ${EXPECTED_LISTMONK_VERSION}, received ${about.version || "unknown"}`,
-	);
-}
+await assertExpectedRelease();
 
 const usersResponse = await requestJson<{ data?: ApiUser[] }>("/users");
 const existingUser = usersResponse.data?.find(
@@ -284,5 +332,5 @@ if (!(await tokenIsValid(generatedToken))) {
 
 persistToken(generatedToken);
 console.log(
-	`Provisioned ${targetUsername} for Listmonk ${EXPECTED_LISTMONK_VERSION}; token saved to ${tokenFile}`,
+	`Provisioned ${targetUsername} for Listmonk ${expectedVersion}; token saved to ${tokenFile}`,
 );

@@ -67,6 +67,11 @@ PR 검증:
 - `CI`
 - `Sampo Changeset Check`
 
+`CI`의 `local-stack-smoke` 작업은 다음 Listmonk 릴리즈를 대상으로
+`local-stack-smoke (Listmonk v7 beta)`로도 실행됩니다. 이 작업이 실패해도
+`CI`는 실패하지 않습니다. 실패는 작업의 실행 요약에 보고되며, 아래 릴리즈
+체크에도 복사되지 않습니다.
+
 `main` 머지 후:
 
 1. `main`에서 `CI`가 실행됩니다. `.github/workflows/sampo-release-publish.yml`는
@@ -277,6 +282,13 @@ docker compose up -d
 ./setup-smtp.sh               # Listmonk가 healthy 상태가 될 때까지 대기
 bun run stack:bootstrap-auth  # API 사용자와 토큰(/tmp/listmonk-ops-api-token) 준비
 ```
+
+다른 고정 Listmonk 릴리즈를 실행하려면 위 명령 전에 `LISTMONK_IMAGE`(예:
+`listmonk/listmonk:v7.0.0-beta.3`)를 export하세요. `docker compose`는 그
+이미지를 기동하고, `stack:bootstrap-auth`는 태그에 적힌 릴리즈를 기대합니다(태그에
+버전이 없으면 `LISTMONK_EXPECTED_VERSION`을 설정). Listmonk는 기동할 때
+데이터베이스를 마이그레이션하고 다운그레이드를 지원하지 않으므로, 이전 이미지로
+돌아가기 전에 `docker compose down -v`를 실행하세요.
 
 선택 검증:
 

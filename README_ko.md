@@ -84,10 +84,12 @@ export LISTMONK_API_TOKEN_FILE=/tmp/listmonk-ops-api-token
 bun run cli -- status
 ```
 
-`stack:bootstrap-auth`는 loopback이 아닌 URL을 거부합니다. 아직 유효한 캐시 토큰은
-그대로 쓰고, 그렇지 않으면 로컬 관리자 계정으로 로그인해 관리용 `api-admin` API
-사용자를 다시 만듭니다. 토큰은 `/tmp/listmonk-ops-api-token`에 `0600` 권한으로
-저장됩니다(경로는 `LISTMONK_TEST_TOKEN_FILE`로 변경). CLI와 MCP 서버의 기본값이
+`stack:bootstrap-auth`는 loopback이 아닌 URL을 거부하고, `/api/about`이 기대한
+Listmonk 릴리즈(`LISTMONK_IMAGE` 태그, 없으면 compose 기본값 6.2.0)를 보고하지
+않으면 중단합니다. 아직 유효한 캐시 토큰은 그대로 쓰고, 그렇지 않으면 로컬
+관리자 계정으로 로그인해 관리용 `api-admin` API 사용자를 다시 만듭니다. 토큰은
+`/tmp/listmonk-ops-api-token`에 `0600` 권한으로 저장됩니다(경로는
+`LISTMONK_TEST_TOKEN_FILE`로 변경). CLI와 MCP 서버의 기본값이
 `http://localhost:9000/api`와 `api-admin` 사용자명이므로, 로컬 스택에서는 토큰
 파일만 지정하면 됩니다.
 
