@@ -276,9 +276,10 @@ Two generic permission presets cover common separation-of-duty boundaries:
 transactional subscriber delivery uses only `tx:send`, `subscribers:get` and
 `subscribers:manage`, while template provisioning uses only `templates:get`
 and `templates:manage`. Listmonk 7 refuses a transactional send to a
-subscriber unless the API user has `subscribers:get` and can read one of that
-subscriber's lists, so also give the delivery user a list role with `list:get`
-on those lists, or `lists:get_all`. Listmonk 6.2 checks only `tx:send`. When
+subscriber unless the API user has `subscribers:get` (or
+`subscribers:get_all`) and can read one of that subscriber's lists, so also
+give the delivery user a list role with `list:get` on those lists, or
+`lists:get_all`. Listmonk 6.2 checks only `tx:send`. When
 Listmonk 7 refuses a send for either reason, the error from `tx send` and
 `listmonk_send_transactional` names the missing grant. Sends in the external
 subscriber mode (`subscriber_mode: "external"`), which the

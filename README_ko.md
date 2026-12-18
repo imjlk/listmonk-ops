@@ -272,8 +272,9 @@ Listmonk는 다중 role 트랜잭션을 제공하지 않습니다. Apply가 일�
 일반적인 역할 분리를 위한 preset도 제공합니다. Transactional subscriber 전송
 runtime에는 `tx:send`, `subscribers:get`, `subscribers:manage`만, template
 provisioning에는 `templates:get`과 `templates:manage`만 부여합니다.
-Listmonk 7은 API 사용자에게 `subscribers:get`이 있고 subscriber가 속한 list
-중 하나를 읽을 수 있어야 그 subscriber에게 transactional 메시지를 보냅니다.
+Listmonk 7은 API 사용자에게 `subscribers:get`(또는 `subscribers:get_all`)이
+있고 subscriber가 속한 list 중 하나를 읽을 수 있어야 그 subscriber에게
+transactional 메시지를 보냅니다.
 따라서 전송용 사용자에게 해당 list에 `list:get`을 주는 list role이나
 `lists:get_all`도 부여하세요. Listmonk 6.2는 `tx:send`만 확인합니다.
 Listmonk 7이 둘 중 하나가 없어 전송을 거부하면 `tx send`와

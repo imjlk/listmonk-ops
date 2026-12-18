@@ -30,8 +30,8 @@ beta이며, 이 문서의 내용은 모두 v7.0.0-beta.3에서 확인했습니�
 ## 설정
 
 Listmonk 7은 `app.from_email`을 주소 목록으로 저장하고, `bounce.ses`,
-`bounce.sendgrid`, `upload.filesystem`, `upload.s3`를 6.2처럼 여러 키로
-나누지 않고 객체 하나로 저장합니다. `listmonk-cli settings get`, MCP 도구
+`bounce.sendgrid`, `upload.filesystem`, `upload.s3`를 6.2의 개별 키 대신
+객체로 저장합니다. `listmonk-cli settings get`, MCP 도구
 `listmonk_get_settings`, deliverability doctor는 두 형태를 모두 읽습니다.
 `client.settings.update()`를 호출하는 코드는 서버가 돌려준 형태로 보내야
 합니다. Listmonk 7이 무엇을 거부하고 클라이언트가 오류에 무엇을 덧붙이는지는
