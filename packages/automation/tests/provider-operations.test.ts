@@ -330,6 +330,59 @@ function contextWithSettings(
 }
 
 /**
+ * `GET /api/settings` documents from local Listmonk stacks: v6.2.0 with
+ * SES, SendGrid and Azure bounces enabled, the same database after the
+ * upgrade to v7.0.0-beta.3, and a fresh v7.0.0-beta.3 install. Listmonk
+ * masks the secrets with "•"; the From address and the Azure header name
+ * were replaced.
+ */
+async function listmonkSettingsFixture(
+	name: "v6.2.0" | "v7.0.0-beta.3-upgraded" | "v7.0.0-beta.3-fresh",
+): Promise<Record<string, unknown>> {
+	return (await Bun.file(
+		new URL(`./fixtures/listmonk-settings/${name}.json`, import.meta.url),
+	).json()) as Record<string, unknown>;
+}
+
+type NativeBounceSource = "ses" | "sendgrid" | "azure";
+
+/**
+ * Run the status and webhook operations for a generic SMTP profile whose
+ * bounces come from `source`, and pick out the native bounce checks.
+ */
+async function nativeBounceChecks(
+	settings: Readonly<Record<string, unknown>>,
+	source: NativeBounceSource,
+) {
+	const bounceProfile = providerProfileSchema.parse({
+		id: `${source}-bounces`,
+		kind: "smtp",
+		sending_domain: "news.example.com",
+		smtp_hosts: ["mailpit"],
+		webhook_source: source,
+	});
+	const operationContext = contextWithSettings(settings, {
+		profiles: [bounceProfile],
+	});
+	const input = { provider_id: bounceProfile.id };
+	const status = await invokeProviderStatusOperation(operationContext, input);
+	const webhook = await invokeProviderWebhookStatusOperation(
+		operationContext,
+		input,
+	);
+	return {
+		enabled: status.listmonk?.provider_bounce_enabled,
+		provider: status.checks.find(
+			({ id }) => id === `listmonk.bounce-provider.${source}`,
+		),
+		configuration: webhook.checks.find(
+			({ id }) => id === "webhook.configuration",
+		),
+		webhookHealthy: webhook.healthy,
+	};
+}
+
+/**
  * The resolved context an operation hands to `inspectProviderDns` once it has
  * selected a profile. DNS inspection reads only `now`, `dns`, and
  * `dnsInspectionTimeoutMs`.
@@ -717,7 +770,8 @@ describe("provider and deliverability operations", () => {
 			],
 			["lettermint", "bounce.lettermint_enabled", "bounce.lettermint"],
 			["postmark", "bounce.postmark_enabled", "bounce.postmark"],
-			["sendgrid", "bounce.sendgrid_enabled", undefined],
+			["sendgrid", "bounce.sendgrid_enabled", "bounce.sendgrid"],
+			["ses", "bounce.ses_enabled", "bounce.ses"],
 		] as const;
 		for (const [source, directSetting, nestedSetting] of nativeSettings) {
 			const smtpProfile = providerProfileSchema.parse({
@@ -840,6 +894,137 @@ describe("provider and deliverability operations", () => {
 				status: "unknown",
 			}),
 		);
+	});
+
+	test("reads native bounce settings from real Listmonk 6.2 and 7 documents", async () => {
+		const sources = ["ses", "sendgrid", "azure"] as const;
+		const listmonk62 = await listmonkSettingsFixture("v6.2.0");
+		for (const source of sources) {
+			expect(await nativeBounceChecks(listmonk62, source)).toMatchObject({
+				enabled: true,
+				provider: { status: "pass" },
+				configuration: { status: "pass" },
+			});
+		}
+
+		// The upgrade carries every switch over, but SES keeps an empty
+		// topic list, and Listmonk 7 then rejects every SES notification.
+		const upgraded = await listmonkSettingsFixture("v7.0.0-beta.3-upgraded");
+		const sesIssue = {
+			status: "fail",
+			details: { setting: "bounce.ses.topic_arns" },
+		};
+		expect(await nativeBounceChecks(upgraded, "ses")).toMatchObject({
+			enabled: true,
+			provider: sesIssue,
+			configuration: sesIssue,
+			webhookHealthy: false,
+		});
+		for (const source of ["sendgrid", "azure"] as const) {
+			expect(await nativeBounceChecks(upgraded, source)).toMatchObject({
+				enabled: true,
+				provider: { status: "pass" },
+				configuration: { status: "pass" },
+			});
+		}
+
+		const fresh = await listmonkSettingsFixture("v7.0.0-beta.3-fresh");
+		for (const source of sources) {
+			expect(await nativeBounceChecks(fresh, source)).toMatchObject({
+				enabled: false,
+				provider: {
+					status: "fail",
+					message: `${source.toUpperCase()} bounce handling is disabled.`,
+				},
+				configuration: { status: "fail" },
+			});
+		}
+	});
+
+	test("requires what Listmonk 7 needs to accept SES and Azure bounce events", async () => {
+		const listmonk62 = await listmonkSettingsFixture("v6.2.0");
+		const upgraded = await listmonkSettingsFixture("v7.0.0-beta.3-upgraded");
+		const passing = {
+			provider: { status: "pass" },
+			configuration: { status: "pass" },
+		};
+		const topicArn = "arn:aws:sns:ap-northeast-2:123456789012:bounces";
+		const withTopic = await nativeBounceChecks(
+			{ ...upgraded, "bounce.ses": { enabled: true, topic_arns: [topicArn] } },
+			"ses",
+		);
+		expect(withTopic).toMatchObject(passing);
+		// A topic ARN names the AWS account, so it is never returned.
+		expect(JSON.stringify(withTopic)).not.toContain("123456789012");
+		// Listmonk trims each ARN and ignores blank ones.
+		expect(
+			await nativeBounceChecks(
+				{ ...upgraded, "bounce.ses": { enabled: true, topic_arns: [" "] } },
+				"ses",
+			),
+		).toMatchObject({
+			provider: { status: "fail" },
+			configuration: { status: "fail" },
+		});
+		// Both forms present: every switch must be on, as before.
+		expect(
+			await nativeBounceChecks(
+				{ ...listmonk62, "bounce.ses": { enabled: false, topic_arns: [] } },
+				"ses",
+			),
+		).toMatchObject({ enabled: false, provider: { status: "fail" } });
+
+		const withoutSecret = (settings: Record<string, unknown>) => ({
+			...settings,
+			"bounce.azure": {
+				enabled: true,
+				shared_secret: "",
+				shared_secret_header: "",
+			},
+		});
+		const secretDetails = { setting: "bounce.azure.shared_secret" };
+		// Listmonk 7 rejects every Azure event without a secret.
+		expect(
+			await nativeBounceChecks(withoutSecret(upgraded), "azure"),
+		).toMatchObject({
+			provider: { status: "fail", details: secretDetails },
+			configuration: { status: "fail", details: secretDetails },
+			webhookHealthy: false,
+		});
+		// Listmonk 6.2 accepts them, unauthenticated.
+		expect(
+			await nativeBounceChecks(withoutSecret(listmonk62), "azure"),
+		).toMatchObject({
+			provider: { status: "warn", details: secretDetails },
+			configuration: { status: "warn", details: secretDetails },
+			webhookHealthy: true,
+		});
+		// Without either form the release is unknown, so it fails closed.
+		expect(
+			await nativeBounceChecks(
+				withoutSecret({
+					"bounce.enabled": true,
+					"bounce.webhooks_enabled": true,
+				}),
+				"azure",
+			),
+		).toMatchObject({
+			provider: { status: "fail" },
+			configuration: { status: "fail" },
+		});
+		// With bounce processing off, the webhook check still names that.
+		const processingOff = await nativeBounceChecks(
+			{ ...withoutSecret(upgraded), "bounce.enabled": false },
+			"azure",
+		);
+		expect(processingOff).toMatchObject({
+			provider: { status: "fail", details: secretDetails },
+			configuration: {
+				status: "fail",
+				message: "Listmonk provider webhook processing is incomplete.",
+			},
+		});
+		expect(processingOff.configuration).not.toHaveProperty("details");
 	});
 
 	test("keeps webhook freshness unknown when the source is shared", async () => {
