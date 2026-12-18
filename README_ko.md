@@ -21,6 +21,10 @@
 - Listmonk 프로젝트: [listmonk.app](https://listmonk.app/)
 - 소스 코드: [knadh/listmonk](https://github.com/knadh/listmonk)
 
+로컬 스택과 필수 CI 체크는 Listmonk 6.2를 실행하며, CI는 Listmonk 7 beta도
+테스트합니다. 운영 중인 Listmonk를 7로 업그레이드하기 전에
+[Listmonk 7로 업그레이드](docs/listmonk-7_ko.md)를 읽어 주세요.
+
 ## 구성 요소
 
 | 경로 | 역할 |
@@ -268,8 +272,9 @@ Listmonk는 다중 role 트랜잭션을 제공하지 않습니다. Apply가 일�
 일반적인 역할 분리를 위한 preset도 제공합니다. Transactional subscriber 전송
 runtime에는 `tx:send`, `subscribers:get`, `subscribers:manage`만, template
 provisioning에는 `templates:get`과 `templates:manage`만 부여합니다.
-Listmonk 7은 API 사용자에게 `subscribers:get`이 있고 subscriber가 속한 list
-중 하나를 읽을 수 있어야 그 subscriber에게 transactional 메시지를 보냅니다.
+Listmonk 7은 API 사용자에게 `subscribers:get`(또는 `subscribers:get_all`)이
+있고 subscriber가 속한 list 중 하나를 읽을 수 있어야 그 subscriber에게
+transactional 메시지를 보냅니다.
 따라서 전송용 사용자에게 해당 list에 `list:get`을 주는 list role이나
 `lists:get_all`도 부여하세요. Listmonk 6.2는 `tx:send`만 확인합니다.
 Listmonk 7이 둘 중 하나가 없어 전송을 거부하면 `tx send`와
@@ -1039,7 +1044,10 @@ Listmonk는 `scheduled` 캠페인을 `send_at`에 직접 시작하므로 일찍 
 취소할 수 있습니다. 구독자 일괄 작업은 ID를 청크
 단위(기본 500개)로 나누며 `--dry-run`, `--max-items`,
 `--continue-on-error`를 지원합니다. 미디어 업로드는 MIME 허용 목록과
-10 MiB 크기 제한을 적용합니다. 미디어 목록은 Listmonk가 서버 측에서
+10 MiB 크기 제한을 적용합니다. Listmonk 7은 이보다 낮을 수 있는 자체
+`upload.max_file_size`도 적용합니다
+([Listmonk 7로 업그레이드](docs/listmonk-7_ko.md#설정) 참고). 미디어 목록은
+Listmonk가 서버 측에서
 페이지를 나눕니다(최신순, 기본 페이지당 20개). `--page`/`--per-page`(MCP:
 `page`/`per_page`, 양의 정수만 허용)로 페이지를 고르고, `--query`(MCP:
 `query`)는 대소문자를 구분하지 않는 파일명 부분 일치로 거르며, MCP 결과에는
@@ -2296,7 +2304,10 @@ source를 공유하면 Listmonk event를 특정 profile에 귀속할 수 없으�
 freshness는 `unknown`으로 유지됩니다. 일시적인 DNS 오류는 `unknown`으로
 구분하고 SES sandbox 상태는 전체 준비 완료 판정을 차단합니다. Generic SMTP
 profile은 Listmonk, DNS, webhook 진단을 지원하고 provider API·quota probe는
-`unsupported`로 보고합니다.
+`unsupported`로 보고합니다. Native bounce 점검은 Listmonk 6.2와 Listmonk 7의
+설정을 모두 읽습니다. Listmonk 7에서 각 source에 필요한 설정은
+[Listmonk 7로 업그레이드](docs/listmonk-7_ko.md#native-bounce-webhook)에
+있습니다.
 
 ## OpenAPI 재생성 (Hey API)
 

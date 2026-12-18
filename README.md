@@ -21,6 +21,10 @@ This repository is designed for teams operating [Listmonk](https://listmonk.app/
 - Listmonk project: [listmonk.app](https://listmonk.app/)
 - Source code: [knadh/listmonk](https://github.com/knadh/listmonk)
 
+The local stack and the required CI checks run Listmonk 6.2, and CI also tries
+the Listmonk 7 beta. Before you upgrade a Listmonk you operate to 7, read
+[Upgrading to Listmonk 7](docs/listmonk-7.md).
+
 ## Components
 
 | Path | Purpose |
@@ -272,9 +276,10 @@ Two generic permission presets cover common separation-of-duty boundaries:
 transactional subscriber delivery uses only `tx:send`, `subscribers:get` and
 `subscribers:manage`, while template provisioning uses only `templates:get`
 and `templates:manage`. Listmonk 7 refuses a transactional send to a
-subscriber unless the API user has `subscribers:get` and can read one of that
-subscriber's lists, so also give the delivery user a list role with `list:get`
-on those lists, or `lists:get_all`. Listmonk 6.2 checks only `tx:send`. When
+subscriber unless the API user has `subscribers:get` (or
+`subscribers:get_all`) and can read one of that subscriber's lists, so also
+give the delivery user a list role with `list:get` on those lists, or
+`lists:get_all`. Listmonk 6.2 checks only `tx:send`. When
 Listmonk 7 refuses a send for either reason, the error from `tx send` and
 `listmonk_send_transactional` names the missing grant. Sends in the external
 subscriber mode (`subscriber_mode: "external"`), which the
@@ -1063,7 +1068,9 @@ itself at its `send_at`, so to send one early run `campaigns unschedule`
 cancelled directly. Subscriber
 bulk operations chunk IDs (default 500 per chunk) and support
 `--dry-run`, `--max-items`, and `--continue-on-error`. Media uploads
-enforce a MIME allowlist and a 10 MiB size cap. Media listing is paginated by
+enforce a MIME allowlist and a 10 MiB size cap. Listmonk 7 also applies its
+own `upload.max_file_size`, which can be lower; see
+[Upgrading to Listmonk 7](docs/listmonk-7.md#settings). Media listing is paginated by
 Listmonk (newest first, 20 per page by default): `--page`/`--per-page` (MCP:
 `page`/`per_page`, positive integers only) select the page, `--query` (MCP:
 `query`) filters by a case-insensitive filename substring, and MCP results carry
@@ -2414,6 +2421,9 @@ Transient DNS failures remain `unknown`, while SES sandbox access blocks the
 aggregate readiness result.
 Generic SMTP profiles support Listmonk, DNS, and webhook diagnostics; provider
 API and quota probes report `unsupported`.
+The native bounce checks read both Listmonk 6.2 and Listmonk 7 settings.
+[Upgrading to Listmonk 7](docs/listmonk-7.md#native-bounce-webhooks) lists
+what each source needs on Listmonk 7.
 
 ## OpenAPI Regeneration (Hey API)
 

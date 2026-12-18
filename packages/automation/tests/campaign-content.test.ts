@@ -161,6 +161,22 @@ test("credential and tracking links are never included in the link-check set", (
 	expect(result.linksToCheck).toEqual([]);
 	expect(result.skippedControlLinks).toBe(links.length);
 });
+// docs/listmonk-7.md relies on this: with signed links on, Listmonk 7 adds
+// `exp` and `sig` to the subscriber links it renders.
+test("Listmonk 7 signed subscriber links still count and are never checked", () => {
+	const signed = "exp=1798761600&sig=q1w2e3r4t5y6u7i8o9p0-_AbCdEfGhIjKlMnOpQrStU";
+	const links = [
+		`${route}?${signed}`,
+		`https://newsletter.test/subscription/optin/00000000-0000-0000-0000-000000000000?${signed}`,
+		`https://newsletter.test/campaign/00000000-0000-0000-0000-000000000001/00000000-0000-0000-0000-000000000000?${signed}`,
+	];
+	const result = inspectRenderedCampaignContent(
+		links.map((href) => `<a href="${href}">Link</a>`).join(""),
+	);
+	expect(result.hasUnsubscribeLink).toBe(true);
+	expect(result.linksToCheck).toEqual([]);
+	expect(result.skippedControlLinks).toBe(links.length);
+});
 test("ordinary author and zipcode parameters remain eligible for link checks", () => {
 	const links = [
 		"https://example.test/article?author=alice",
