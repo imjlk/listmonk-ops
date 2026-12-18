@@ -333,8 +333,9 @@ function contextWithSettings(
  * `GET /api/settings` documents from local Listmonk stacks: v6.2.0 with
  * SES, SendGrid and Azure bounces enabled, the same database after the
  * upgrade to v7.0.0-beta.3, and a fresh v7.0.0-beta.3 install. Listmonk
- * masks the secrets with "•"; the From address and the Azure header name
- * were replaced.
+ * masks the secrets with "•". In the 6.2 and upgraded documents the From
+ * address and the Azure header name were replaced; the fresh install keeps
+ * Listmonk's defaults.
  */
 async function listmonkSettingsFixture(
 	name: "v6.2.0" | "v7.0.0-beta.3-upgraded" | "v7.0.0-beta.3-fresh",
@@ -956,16 +957,19 @@ describe("provider and deliverability operations", () => {
 		expect(withTopic).toMatchObject(passing);
 		// A topic ARN names the AWS account, so it is never returned.
 		expect(JSON.stringify(withTopic)).not.toContain("123456789012");
-		// Listmonk trims each ARN and ignores blank ones.
-		expect(
-			await nativeBounceChecks(
-				{ ...upgraded, "bounce.ses": { enabled: true, topic_arns: [" "] } },
-				"ses",
-			),
-		).toMatchObject({
-			provider: { status: "fail" },
-			configuration: { status: "fail" },
-		});
+		// Listmonk trims each ARN and ignores blank ones, and returns an unset
+		// list as null.
+		for (const topicArns of [[" "], null]) {
+			expect(
+				await nativeBounceChecks(
+					{ ...upgraded, "bounce.ses": { enabled: true, topic_arns: topicArns } },
+					"ses",
+				),
+			).toMatchObject({
+				provider: { status: "fail" },
+				configuration: { status: "fail" },
+			});
+		}
 		// Both forms present: every switch must be on, as before.
 		expect(
 			await nativeBounceChecks(
@@ -999,6 +1003,21 @@ describe("provider and deliverability operations", () => {
 			configuration: { status: "warn", details: secretDetails },
 			webhookHealthy: true,
 		});
+		// The flat `bounce.azure.*` keys count too.
+		const { "bounce.azure": _azure, ...upgradedFlatAzure } = upgraded;
+		upgradedFlatAzure["bounce.azure.enabled"] = true;
+		expect(
+			await nativeBounceChecks(upgradedFlatAzure, "azure"),
+		).toMatchObject({
+			enabled: true,
+			provider: { status: "fail", details: secretDetails },
+		});
+		expect(
+			await nativeBounceChecks(
+				{ ...upgradedFlatAzure, "bounce.azure.shared_secret": "shared-secret" },
+				"azure",
+			),
+		).toMatchObject(passing);
 		// Without either form the release is unknown, so it fails closed.
 		expect(
 			await nativeBounceChecks(
