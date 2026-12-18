@@ -159,10 +159,12 @@ The native bounce checks read both settings forms: Listmonk 6.2's flat
 `bounce.ses` and `bounce.sendgrid` objects. Listmonk 7 also rejects every SES
 notification until `bounce.ses.topic_arns` lists your SNS topic, and every
 Azure event while `bounce.azure.shared_secret` is empty, so the doctor fails
-an enabled source that lacks them. Upgrading from 6.2 keeps SES enabled with an
-empty topic list. Listmonk 6.2 accepts Azure events without a shared secret,
-unauthenticated, which is a warning. Topic ARNs and the secret never appear in
-the output.
+an enabled SES source with no topic ARN and an enabled Azure source with no
+secret. It cannot tell whether a listed ARN is the topic your SES
+notifications use, so check the list yourself if SES bounces still do not
+arrive. Upgrading from 6.2 keeps SES enabled with an empty topic list.
+Listmonk 6.2 accepts Azure events without a shared secret, unauthenticated,
+which is a warning. Topic ARNs and the secret never appear in the output.
 
 ## Persistent Store Paths
 
