@@ -141,10 +141,10 @@ Use `client.subscriber.listRaw()` when a caller must validate pagination
 completeness itself. It preserves the original subscriber `results` and
 `total` fields instead of applying the tolerant defaults used by `list()`.
 
-`client.settings.update()` sends the whole settings document. Listmonk 6.2
-saves every key of it and resets keys left out, so send a complete document
-with real values. The client refuses, before any request, a value that still
-holds the `[redacted]` placeholder of a redacted `settings.get` read. Only the
+`client.settings.update()` sends the whole settings document. Listmonk saves
+every key of it and resets keys left out, so send a complete document with
+real values. The client refuses, before any request, a value that still holds
+the `[redacted]` placeholder of a redacted `settings.get` read. Only the
 secrets Listmonk masks itself (SMTP, messenger, and bounce-mailbox passwords
 of entries that keep their `uuid`, and the S3, SendGrid, Azure, Postmark,
 ForwardEmail, Lettermint, hCaptcha, and OIDC secrets) keep their stored value
@@ -152,6 +152,16 @@ when sent as an empty string, which is how the Listmonk admin UI submits the
 `•` masks that `client.settings.get()` returns for them.
 `client.settings.testSmtp()` authenticates only with the credentials it is
 given.
+
+Listmonk 7 changed the shape of some settings: `app.from_email` is a list of
+addresses, and `bounce.ses`, `bounce.sendgrid`, `upload.filesystem`, and
+`upload.s3` are objects instead of Listmonk 6.2's flat keys, so the SendGrid
+key moved from `bounce.sendgrid_key` to `bounce.sendgrid.key`. Send each key
+in the shape the release you update returns from `client.settings.get()`.
+Listmonk 7 refuses a value of the wrong JSON type with a bare `Bad Request`
+that names no key, and refuses every update while it stores a SendGrid key
+that is not a base64-encoded ECDSA public key; for both, `error.message` ends
+with what to change.
 
 Example:
 

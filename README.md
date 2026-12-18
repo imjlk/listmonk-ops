@@ -1540,8 +1540,8 @@ store and confirmation gate were removed:
   redacted read back either: the client refuses, before any request, a
   document in which a value still holds `[redacted]` (as the whole value, URL
   userinfo, or a credential parameter) and names those keys. Replace each with
-  the real value. Leaving a key out does not keep it, because Listmonk 6.2
-  saves the whole document and resets omitted keys; only the secrets it masks
+  the real value. Leaving a key out does not keep it, because Listmonk saves
+  the whole document and resets omitted keys; only the secrets it masks
   itself (SMTP, messenger, and bounce-mailbox passwords of entries that keep
   their `uuid`, and the S3, SendGrid, Azure, Postmark, ForwardEmail,
   Lettermint, hCaptcha, and OIDC secrets) keep their stored value when sent as
