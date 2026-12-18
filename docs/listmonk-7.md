@@ -63,9 +63,10 @@ worked on 6.2 can reject every event afterwards.
   a base64-encoded ECDSA public key: the key SendGrid gives you to verify its
   signed event webhook. Without a valid key, neither release sets up the
   SendGrid webhook, and Listmonk answers every SendGrid event with
-  `Unknown service.` (HTTP 400). Listmonk 6.2 saved a key in any format. Listmonk 7 refuses every settings
-  update while it stores a key in another format, and the error from
-  `client.settings.update()` says how to replace or clear it.
+  `Unknown service.` (HTTP 400). Listmonk 6.2 saved a key in any format.
+  Listmonk 7 refuses every settings update while it stores a key in another
+  format, and the error from `client.settings.update()` says how to replace
+  or clear it.
 
 On Listmonk 7, the deliverability doctor fails an enabled SES source with no
 topic ARN and an enabled Azure source without a secret, and on both releases
@@ -77,9 +78,9 @@ see
 ## Transactional sends to subscribers
 
 Listmonk 7 sends a transactional message to a subscriber only when the API
-user has `subscribers:get` and can read one of that subscriber's lists;
-Listmonk 6.2 checks only `tx:send`. This applies to `tx send`,
-`listmonk_send_transactional` and sequence delivery, which send to
+user has `subscribers:get` or `subscribers:get_all` and can read one of that
+subscriber's lists; Listmonk 6.2 checks only `tx:send`. This applies to
+`tx send`, `listmonk_send_transactional` and sequence delivery, which send to
 subscribers, but not to sends in the external subscriber mode.
 [Least-privilege user roles](../README.md#least-privilege-user-roles) lists
 the grants, and the error from `tx send` and `listmonk_send_transactional`

@@ -22,7 +22,7 @@
 - 소스 코드: [knadh/listmonk](https://github.com/knadh/listmonk)
 
 로컬 스택과 필수 CI 체크는 Listmonk 6.2를 실행하며, CI는 Listmonk 7 beta도
-시험합니다. 운영 중인 Listmonk를 7로 업그레이드하기 전에
+테스트합니다. 운영 중인 Listmonk를 7로 업그레이드하기 전에
 [Listmonk 7로 업그레이드](docs/listmonk-7_ko.md)를 읽어 주세요.
 
 ## 구성 요소

@@ -5,8 +5,8 @@ Listmonk 7은 일부 설정의 저장 형태, 받아들이는 native webhook eve
 바꿉니다. 이 문서는 listmonk-ops로 운영하는 Listmonk를 업그레이드하기 전과
 후에 할 일과 listmonk-ops가 알려 주는 내용을 정리합니다. Listmonk 7은 아직
 beta이며, 이 문서의 내용은 모두 v7.0.0-beta.3에서 확인했습니다. CI도 이
-릴리즈를 실패해도 CI가 실패하지 않는 항목으로 시험하며, 로컬 스택과 필수
-체크는 Listmonk 6.2를 실행합니다.
+릴리즈를 테스트하지만, 그 항목은 실패해도 CI를 실패시키지 않습니다. 로컬
+스택과 필수 체크는 Listmonk 6.2를 실행합니다.
 
 ## 업그레이드 전
 
@@ -30,8 +30,8 @@ beta이며, 이 문서의 내용은 모두 v7.0.0-beta.3에서 확인했습니�
 ## 설정
 
 Listmonk 7은 `app.from_email`을 주소 목록으로 저장하고, `bounce.ses`,
-`bounce.sendgrid`, `upload.filesystem`, `upload.s3`를 6.2의 평평한 키 대신
-객체로 저장합니다. `listmonk-cli settings get`, MCP 도구
+`bounce.sendgrid`, `upload.filesystem`, `upload.s3`를 6.2처럼 여러 키로
+나누지 않고 객체 하나로 저장합니다. `listmonk-cli settings get`, MCP 도구
 `listmonk_get_settings`, deliverability doctor는 두 형태를 모두 읽습니다.
 `client.settings.update()`를 호출하는 코드는 서버가 돌려준 형태로 보내야
 합니다. Listmonk 7이 무엇을 거부하고 클라이언트가 오류에 무엇을 덧붙이는지는
@@ -61,8 +61,8 @@ Listmonk 7은 deliverability doctor가 점검하는 native bounce webhook에 더
   `bounce.azure.shared_secret: is required`로 거부합니다. Secret을 설정하거나
   source를 끄세요.
 - **SendGrid.** `bounce.sendgrid.key`(6.2에서는 `bounce.sendgrid_key`)는
-  base64로 인코딩한 ECDSA 공개 키, 즉 SendGrid가 서명된 event webhook을
-  검증하라고 제공하는 키여야 합니다. 유효한 키가 없으면 두 릴리즈 모두
+  base64로 인코딩한 ECDSA 공개 키, 즉 SendGrid가 서명된 event webhook
+  검증용으로 제공하는 키여야 합니다. 유효한 키가 없으면 두 릴리즈 모두
   SendGrid webhook을 구성하지 않으며, Listmonk는 모든 SendGrid event에
   `Unknown service.`(HTTP 400)로 응답합니다. Listmonk 6.2는 어떤 형식의 키든
   저장했습니다. Listmonk 7은 다른 형식의 키가 저장되어 있는 동안 모든 설정
@@ -78,11 +78,12 @@ secret이 없는 활성 Azure source를 실패로 판정하고, 두 릴리즈 �
 
 ## Subscriber 대상 transactional 전송
 
-Listmonk 7은 API 사용자에게 `subscribers:get`이 있고 subscriber가 속한 list
-중 하나를 읽을 수 있을 때만 그 subscriber에게 transactional 메시지를
-보냅니다. Listmonk 6.2는 `tx:send`만 확인합니다. 이 조건은 subscriber에게
-보내는 `tx send`, `listmonk_send_transactional`, sequence 전송에 적용되고,
-external subscriber mode 전송에는 적용되지 않습니다. 부여할 권한은
+Listmonk 7은 API 사용자에게 `subscribers:get` 또는 `subscribers:get_all`이
+있고 subscriber가 속한 list 중 하나를 읽을 수 있을 때만 그 subscriber에게
+transactional 메시지를 보냅니다. Listmonk 6.2는 `tx:send`만 확인합니다. 이
+조건은 subscriber에게 보내는 `tx send`, `listmonk_send_transactional`,
+sequence 전송에 적용되고, external subscriber mode 전송에는 적용되지
+않습니다. 부여할 권한은
 [최소 권한 user role](../README_ko.md#최소-권한-user-role)에 있으며,
 `tx send`와 `listmonk_send_transactional`의 오류가 빠진 권한을 알려 줍니다.
 
@@ -94,8 +95,8 @@ API에 별도 스위치 `app.enable_public_subscription_api`를 두며, 새로 �
 때와 업그레이드한 뒤 모두 꺼져 있습니다. 꺼져 있는 동안 이 API는
 `That feature is not available.`(HTTP 400)로 응답하고, 구독 폼은 계속
 `app.enable_public_subscription_page`를 따릅니다. 이 API를 호출하는 CLI
-명령이나 MCP 도구는 없으므로, 생성된 SDK의 `handlePublicSubscription` 등으로
-여러분의 사이트가 이 API에 요청을 보낼 때만 스위치를 켜세요.
+명령이나 MCP 도구는 없으므로, 운영하는 사이트가 생성된 SDK의
+`handlePublicSubscription` 등으로 이 API에 요청을 보낼 때만 스위치를 켜세요.
 
 ## 서명된 링크
 
@@ -113,7 +114,7 @@ subscription, opt-in, 서명된 링크를 요청하지 않습니다.
 
 ## 관리자 UI
 
-Listmonk 7은 관리자 UI를 새로 만들었고 일부 페이지의 주소가 바뀌었습니다.
+Listmonk 7은 관리자 UI를 교체했고 일부 페이지의 주소가 바뀌었습니다.
 예를 들어 template은 `/admin/campaigns/templates` 대신 `/admin/templates`에
 있으며, Listmonk 7은 예전 경로에 오류 페이지로 응답합니다. 관리자 UI를
 가리키는 북마크와 runbook 링크를 갱신하세요. `/admin`과
