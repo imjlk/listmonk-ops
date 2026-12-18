@@ -37,6 +37,28 @@ await writeFile(
 	"utf8",
 );
 
+const NATIVE_BOUNCE_SOURCES = ["ses", "sendgrid", "azure"] as const;
+const nativeBounceConfigPath = join(directory, "native-bounce-providers.json");
+// setup.ts's `setDefaultTimeout` applies only in the first test file that
+// imports it, so a test here that needs more than Bun's 5 s says so.
+const TEST_TIMEOUT_MS = 30_000;
+
+await writeFile(
+	nativeBounceConfigPath,
+	JSON.stringify({
+		schema_version: 1,
+		profiles: NATIVE_BOUNCE_SOURCES.map((source) => ({
+			id: `local-${source}-bounces`,
+			kind: "smtp",
+			messenger: "email",
+			sending_domain: "example.com",
+			smtp_hosts: ["mailpit"],
+			webhook_source: source,
+		})),
+	}),
+	"utf8",
+);
+
 function credential(): string {
 	return TEST_CONFIG.apiToken || TEST_CONFIG.password;
 }
@@ -173,4 +195,81 @@ describe("Provider CLI and MCP parity", () => {
 			}
 		}
 	});
+
+	test.each([...NATIVE_BOUNCE_SOURCES])(
+		"reads the native %s bounce switch of the running Listmonk release",
+		async (source) => {
+			const previousPath = process.env.LISTMONK_OPS_PROVIDER_CONFIG;
+			process.env.LISTMONK_OPS_PROVIDER_CONFIG = nativeBounceConfigPath;
+			try {
+				const server = createListmonkMCPServer({
+					baseUrl: TEST_CONFIG.baseUrl,
+					username: TEST_CONFIG.username,
+					password: TEST_CONFIG.password,
+					apiToken: TEST_CONFIG.apiToken,
+					auditStorePath: join(directory, `native-bounce-${source}-audit.json`),
+				});
+				const providerId = `local-${source}-bounces`;
+				type Status = {
+					listmonk?: Record<string, unknown>;
+					checks: Array<{ id: string; status: string }>;
+				};
+				const cliStatus = parseCliResult<Status>(
+					Bun.spawnSync(
+						[
+							"bun",
+							cliEntry,
+							"--format",
+							"json",
+							"providers",
+							"status",
+							"--provider-id",
+							providerId,
+						],
+						{
+							cwd: projectRoot,
+							env: {
+								...process.env,
+								BUN_FORCE_COLOR: "0",
+								LISTMONK_API_URL: TEST_CONFIG.baseUrl,
+								LISTMONK_USERNAME: TEST_CONFIG.username,
+								LISTMONK_API_TOKEN: credential(),
+								LISTMONK_OPS_PROVIDER_CONFIG: nativeBounceConfigPath,
+							},
+							stdout: "pipe",
+							stderr: "pipe",
+						},
+					),
+				);
+				const mcpStatus = parseMcpResult<Status>(
+					await server.callTool({
+						method: "tools/call",
+						params: {
+							name: "listmonk_providers_status",
+							arguments: { provider_id: providerId },
+						},
+					}),
+				);
+
+				expect(mcpStatus.listmonk).toEqual(cliStatus.listmonk);
+				expect(mcpStatus.checks).toEqual(cliStatus.checks);
+				// Listmonk 6.2 stores the SES and SendGrid switches as flat keys
+				// and Listmonk 7 as objects; either way one is read.
+				expect(typeof cliStatus.listmonk?.provider_bounce_enabled).toBe(
+					"boolean",
+				);
+				const bounceCheck = cliStatus.checks.find(
+					({ id }) => id === `listmonk.bounce-provider.${source}`,
+				);
+				expect(bounceCheck?.status).toBeOneOf(["pass", "warn", "fail"]);
+			} finally {
+				if (previousPath === undefined) {
+					delete process.env.LISTMONK_OPS_PROVIDER_CONFIG;
+				} else {
+					process.env.LISTMONK_OPS_PROVIDER_CONFIG = previousPath;
+				}
+			}
+		},
+		TEST_TIMEOUT_MS,
+	);
 });

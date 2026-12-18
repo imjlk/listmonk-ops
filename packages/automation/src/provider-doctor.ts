@@ -373,19 +373,26 @@ const NATIVE_BOUNCE_SETTING_BY_SOURCE = {
 		directKeys: ["bounce.postmark_enabled"],
 		nestedKey: "bounce.postmark",
 	},
+	// Listmonk 7 moved these two switches into objects: `bounce.sendgrid`
+	// holds `enabled` and `key`, and `bounce.ses` holds `enabled` and
+	// `topic_arns`. Earlier releases keep the flat keys.
 	sendgrid: {
 		directKeys: ["bounce.sendgrid_enabled"],
+		nestedKey: "bounce.sendgrid",
 	},
 	ses: {
 		directKeys: ["bounce.ses_enabled"],
+		nestedKey: "bounce.ses",
 	},
 } as const;
+
+type NativeBounceSource = keyof typeof NATIVE_BOUNCE_SETTING_BY_SOURCE;
 
 function providerBounceSetting(
 	profile: ProviderProfile,
 ):
 	| {
-			source: keyof typeof NATIVE_BOUNCE_SETTING_BY_SOURCE;
+			source: NativeBounceSource;
 			directKeys: readonly string[];
 			nestedKey?: string | undefined;
 	  }
@@ -394,7 +401,7 @@ function providerBounceSetting(
 		profile.kind === "ses" ? "ses" : profileWebhookSource(profile)
 	).toLowerCase();
 	if (!Object.hasOwn(NATIVE_BOUNCE_SETTING_BY_SOURCE, source)) return undefined;
-	const nativeSource = source as keyof typeof NATIVE_BOUNCE_SETTING_BY_SOURCE;
+	const nativeSource = source as NativeBounceSource;
 	return {
 		source: nativeSource,
 		...NATIVE_BOUNCE_SETTING_BY_SOURCE[nativeSource],
@@ -426,6 +433,121 @@ function providerBounceEnabled(
 
 function missingProviderBounceConfigurationMessage(source: string): string {
 	return `Listmonk did not return ${source.toUpperCase()} bounce handling configuration.`;
+}
+
+function isSettingsObject(
+	value: unknown,
+): value is Readonly<Record<string, unknown>> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Whether a settings document has Listmonk 7's `bounce.ses` and
+ * `bounce.sendgrid` objects (true) or the flat switches of earlier releases
+ * (false). Listmonk returns one form or the other in every document;
+ * undefined means the document has neither.
+ */
+function hasNestedBounceSettings(
+	settings: Readonly<Record<string, unknown>>,
+): boolean | undefined {
+	if (
+		isSettingsObject(settings["bounce.ses"]) ||
+		isSettingsObject(settings["bounce.sendgrid"])
+	) {
+		return true;
+	}
+	if (
+		Object.hasOwn(settings, "bounce.ses_enabled") ||
+		Object.hasOwn(settings, "bounce.sendgrid_enabled")
+	) {
+		return false;
+	}
+	return undefined;
+}
+
+interface NativeBounceIntakeIssue {
+	status: "fail" | "warn";
+	message: string;
+	details: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Say why Listmonk would refuse events from an enabled native bounce
+ * source. Listmonk 6.2 and 7 cannot set up the SendGrid webhook without the
+ * key that verifies its events, so they reject every SendGrid event while
+ * it is empty. Listmonk 7 also rejects every SES notification, the SNS
+ * subscription confirmation included, whose topic is not in
+ * `bounce.ses.topic_arns`, and every Azure event while
+ * `bounce.azure.shared_secret` is empty. Earlier releases have no topic list
+ * and accept Azure events without a secret, unauthenticated. Listmonk masks
+ * the key and the secret, so only whether they are set is read; topic ARNs
+ * are counted, never returned, because they name the AWS account.
+ */
+function nativeBounceIntakeIssue(
+	source: NativeBounceSource,
+	settings: Readonly<Record<string, unknown>>,
+): NativeBounceIntakeIssue | undefined {
+	if (source === "ses") {
+		const ses = settings["bounce.ses"];
+		if (!isSettingsObject(ses)) return undefined;
+		// Listmonk trims each ARN and ignores blank ones.
+		const hasTopicArn =
+			Array.isArray(ses.topic_arns) &&
+			ses.topic_arns.some(
+				(arn) => typeof arn === "string" && arn.trim() !== "",
+			);
+		if (hasTopicArn) return undefined;
+		return {
+			status: "fail",
+			message:
+				"SES bounce handling is enabled, but bounce.ses.topic_arns lists no SNS topic, so Listmonk rejects every SES notification.",
+			details: { setting: "bounce.ses.topic_arns" },
+		};
+	}
+	if (source === "sendgrid") {
+		// Listmonk 7 keeps the key in the `bounce.sendgrid` object, and
+		// earlier releases in the flat `bounce.sendgrid_key`.
+		const sendgrid = settings["bounce.sendgrid"];
+		const { setting, key } = isSettingsObject(sendgrid)
+			? { setting: "bounce.sendgrid.key", key: sendgrid.key }
+			: { setting: "bounce.sendgrid_key", key: settings["bounce.sendgrid_key"] };
+		if (typeof key === "string" && key.trim() !== "") return undefined;
+		return {
+			status: "fail",
+			message: `SendGrid bounce handling is enabled, but ${setting} is empty, so Listmonk cannot set up its SendGrid webhook and rejects every SendGrid event.`,
+			details: { setting },
+		};
+	}
+	if (source !== "azure") return undefined;
+	const azure = settings["bounce.azure"];
+	const secret = isSettingsObject(azure)
+		? azure.shared_secret
+		: settings["bounce.azure.shared_secret"];
+	if (typeof secret === "string" && secret.trim() !== "") return undefined;
+	const details = { setting: "bounce.azure.shared_secret" };
+	switch (hasNestedBounceSettings(settings)) {
+		case true:
+			return {
+				status: "fail",
+				message:
+					"Azure bounce handling is enabled, but bounce.azure.shared_secret is empty, so Listmonk rejects every Azure event.",
+				details,
+			};
+		case false:
+			return {
+				status: "warn",
+				message:
+					"Azure bounce handling is enabled without bounce.azure.shared_secret, so Listmonk accepts Azure events from anyone who can reach its webhook URL. Listmonk 7 rejects them instead.",
+				details,
+			};
+		default:
+			return {
+				status: "fail",
+				message:
+					"Azure bounce handling is enabled without bounce.azure.shared_secret. Listmonk 7 rejects every Azure event without one, and earlier releases accept them unauthenticated.",
+				details,
+			};
+	}
 }
 
 function smtpRecords(
@@ -643,9 +765,12 @@ export function inspectListmonkProviderSettings(
  * `inspectListmonkProviderSettings` projects it into booleans, hostnames,
  * and the From address (the free-form strings pass through the shared
  * settings URL redaction), fingerprints SMTP usernames without returning
- * them, and never reads a password, key, or URL-valued setting; the webhook
- * check reads only booleans. The redacted `settings.get` document cannot
- * be used instead because the username fingerprints need the raw value.
+ * them, and never reads a password, key, or URL-valued setting. The bounce
+ * checks also read whether the SendGrid key and the Azure shared secret are
+ * set, which Listmonk returns masked, and whether any SES topic ARN is
+ * listed; none of these values is returned. The redacted `settings.get`
+ * document cannot be used instead because the username fingerprints need
+ * the raw value.
  */
 async function readListmonkSettings(
 	context: ProviderInspectionContext,
@@ -661,6 +786,7 @@ async function readListmonkSettings(
 function settingsChecks(
 	profile: ProviderProfile,
 	snapshot: ProviderListmonkSnapshot,
+	settings: Readonly<Record<string, unknown>>,
 ): DoctorCheck[] {
 	const inspectedFromDomains =
 		snapshot.from_domains ??
@@ -779,12 +905,19 @@ function settingsChecks(
 	if (nativeBounceSetting !== undefined) {
 		const bounceSource = nativeBounceSetting.source;
 		const providerBounceValue = snapshot.provider_bounce_enabled;
+		const intakeIssue =
+			providerBounceValue === true
+				? nativeBounceIntakeIssue(bounceSource, settings)
+				: undefined;
 		let providerBounceStatus: DoctorCheckStatus;
 		let providerBounceMessage: string;
 		if (providerBounceValue === undefined) {
 			providerBounceStatus = "unknown";
 			providerBounceMessage =
 				missingProviderBounceConfigurationMessage(bounceSource);
+		} else if (intakeIssue !== undefined) {
+			providerBounceStatus = intakeIssue.status;
+			providerBounceMessage = intakeIssue.message;
 		} else if (providerBounceValue) {
 			providerBounceStatus = "pass";
 			providerBounceMessage = `${bounceSource.toUpperCase()} bounce handling is enabled.`;
@@ -796,6 +929,7 @@ function settingsChecks(
 			id: `listmonk.bounce-provider.${bounceSource}`,
 			status: providerBounceStatus,
 			message: providerBounceMessage,
+			...(intakeIssue === undefined ? {} : { details: intakeIssue.details }),
 		});
 	}
 	return checks;
@@ -936,12 +1070,13 @@ export async function inspectProviderStatus(
 	let listmonk: ProviderListmonkSnapshot | undefined;
 	const checks: DoctorCheck[] = [];
 	try {
+		const settings = await readListmonkSettings(context);
 		listmonk = inspectListmonkProviderSettings(
 			profile,
-			await readListmonkSettings(context),
+			settings,
 			context.profiles ?? [profile],
 		);
-		checks.push(...settingsChecks(profile, listmonk));
+		checks.push(...settingsChecks(profile, listmonk, settings));
 	} catch (error) {
 		checks.push({
 			id: "listmonk.settings",
@@ -1183,8 +1318,13 @@ export async function inspectProviderWebhook(
 	const bounceWebhooks = settingBoolean(settings, "bounce.webhooks_enabled");
 	const providerEnabled = providerBounceEnabled(profile, settings);
 	const nativeBounceSetting = providerBounceSetting(profile);
+	const intakeIssue =
+		nativeBounceSetting !== undefined && providerEnabled === true
+			? nativeBounceIntakeIssue(nativeBounceSetting.source, settings)
+			: undefined;
 	let configurationStatus: DoctorCheckStatus;
 	let configurationMessage: string;
+	let configurationDetails: Readonly<Record<string, unknown>> | undefined;
 	if (!bounceProcessing || !bounceWebhooks || providerEnabled === false) {
 		configurationStatus = "fail";
 		configurationMessage =
@@ -1197,6 +1337,10 @@ export async function inspectProviderWebhook(
 		configurationMessage = missingProviderBounceConfigurationMessage(
 			nativeBounceSetting.source,
 		);
+	} else if (intakeIssue !== undefined) {
+		configurationStatus = intakeIssue.status;
+		configurationMessage = intakeIssue.message;
+		configurationDetails = intakeIssue.details;
 	} else {
 		configurationStatus = "pass";
 		configurationMessage =
@@ -1207,6 +1351,9 @@ export async function inspectProviderWebhook(
 			id: "webhook.configuration",
 			status: configurationStatus,
 			message: configurationMessage,
+			...(configurationDetails === undefined
+				? {}
+				: { details: configurationDetails }),
 		},
 		{
 			id: "webhook.freshness",
