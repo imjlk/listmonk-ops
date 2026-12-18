@@ -1,5 +1,11 @@
 # @listmonk-ops/mcp
 
+## 0.25.3 — 2026-12-18
+
+### Patch changes
+
+- Updated dependencies: abtest@0.10.10, automation@0.15.4, openapi@0.14.1, operations@0.25.3
+
 ## 0.25.2 — 2026-12-18
 
 ### Fixed
