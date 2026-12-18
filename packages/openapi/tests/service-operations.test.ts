@@ -4,6 +4,7 @@ import {
 	createBounceOperations,
 	createSettingsOperations,
 } from "../src/client/service-operations";
+import { explainSettingsUpdateError } from "../src/client/settings-update-errors";
 import { successData } from "./support/results";
 
 describe("Service operation factories", () => {
@@ -259,5 +260,23 @@ describe("Service operation factories", () => {
 		expect(response.data.total).toBe(1);
 		expect(response.data.per_page).toBe(20);
 		expect(response.data.page).toBe(2);
+	});
+});
+
+describe("explainSettingsUpdateError", () => {
+	test("leaves alone a result whose status or message it cannot read", () => {
+		// A request that never got a response carries no status.
+		const unanswered = { error: new Error("Bad Request") };
+		expect(explainSettingsUpdateError(unanswered)).toBe(unanswered);
+		for (const error of ["Bad Request", { message: 42 }, null]) {
+			const result = { error, response: new Response(null, { status: 400 }) };
+			expect(explainSettingsUpdateError(result)).toBe(result);
+		}
+		const saved = {
+			data: true,
+			request: new Request("http://127.0.0.1/api/settings"),
+			response: new Response(null, { status: 200 }),
+		};
+		expect(explainSettingsUpdateError(saved)).toBe(saved);
 	});
 });
