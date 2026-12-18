@@ -23,6 +23,11 @@ beta이며, 이 문서의 내용은 모두 v7.0.0-beta.3에서 확인했습니�
 - 이미지를 특정 릴리즈로 고정하세요. Listmonk의 `docker-compose.yml`은
   `listmonk/listmonk:latest`를 쓰므로, 그대로 쓰면 새 이미지를 pull한 뒤 다음
   기동 때 데이터베이스가 업그레이드됩니다.
+- 커스터마이즈한 template을 갱신하세요. Listmonk를 `--static-dir`로 실행하면
+  그 안의 template은 Listmonk 7이 이름을 바꾼 i18n 키를 씁니다. 예를 들어
+  opt-in 메일의 `email.optin.confirmSub`는 이제
+  `globals.buttons.confirmSubscription`입니다. 배포할 Listmonk 7 릴리즈의
+  `static` 디렉터리와 template을 비교하세요.
 
 로컬 스택에서 Listmonk 7을 시험하려면 [CONTRIBUTING_ko.md](../CONTRIBUTING_ko.md)의
 설명대로 `LISTMONK_IMAGE`를 설정하세요.
@@ -41,6 +46,16 @@ Listmonk 7은 키 하나만 바꾸는 갱신을 포함해 모든 설정 갱신�
 전체를 검증합니다. 따라서 저장된 값 하나가 유효하지 않으면 고칠 때까지 모든
 갱신이 막힙니다. 6.2 설치에서 넘어올 수 있는 그런 값은 두 가지입니다. 다른
 형식의 SendGrid 키와 secret이 없는 Azure source입니다(아래 참고).
+
+Listmonk 7은 `upload.max_file_size`도 적용해, 이보다 큰 media 업로드에 HTTP
+413으로 응답합니다. Listmonk 6.2는 이 설정을 저장했지만(기본값 5000 KB) API
+업로드에는 적용하지 않았습니다. 업그레이드는 저장된 값을 유지하며, Listmonk
+2.5 이전에 만든 설치처럼 저장된 값이 없을 때만 새 Listmonk 7 설치의 기본값인
+25000 KB를 넣습니다. 5000 KB가 남은 설치에서는 10 MiB까지 받는
+`listmonk-cli media upload`와 `listmonk_upload_media`도 한도를 올리기 전까지
+5000 KB를 넘는 파일에서 `File exceeds the maximum upload size of 5000 KB.`로
+실패합니다. 한도는 예를 들어 `PUT /api/settings/upload.max_file_size`에 새
+값을 KB 단위로 보내 올립니다.
 
 ## Native bounce webhook
 

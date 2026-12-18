@@ -21,6 +21,11 @@ fail CI; the local stack and the required checks run Listmonk 6.2.
 - Pin the image to a release. Listmonk's `docker-compose.yml` uses
   `listmonk/listmonk:latest`, so with it, pulling a newer image upgrades the
   database at the next start.
+- Update customized templates. If Listmonk runs with `--static-dir`, the
+  templates there use i18n keys that Listmonk 7 renamed: the opt-in e-mail's
+  `email.optin.confirmSub`, for example, is now
+  `globals.buttons.confirmSubscription`. Compare your templates with the
+  `static` directory of the Listmonk 7 release you deploy.
 
 To try Listmonk 7 on the local stack, set `LISTMONK_IMAGE` as
 [CONTRIBUTING.md](../CONTRIBUTING.md) describes.
@@ -39,6 +44,17 @@ Listmonk 7 validates the whole settings document on every update, a
 single-key update included, so one invalid stored value blocks every update
 until it is fixed. A 6.2 install can carry over two such values: a SendGrid
 key in another format and an Azure source without a secret (see below).
+
+Listmonk 7 also applies `upload.max_file_size` and answers a larger media
+upload with HTTP 413. Listmonk 6.2 stored that setting, 5000 KB by default,
+without applying it to API uploads. The upgrade keeps the stored value. It
+sets 25000 KB, the default of a new Listmonk 7 install, only where no value is
+stored, as in an install created before Listmonk 2.5. Where 5000 KB remains,
+`listmonk-cli media upload` and `listmonk_upload_media`, which accept files up
+to 10 MiB, fail for a file over 5000 KB with
+`File exceeds the maximum upload size of 5000 KB.` until you raise the limit,
+for example with `PUT /api/settings/upload.max_file_size` and the new value in
+KB as the body.
 
 ## Native bounce webhooks
 
